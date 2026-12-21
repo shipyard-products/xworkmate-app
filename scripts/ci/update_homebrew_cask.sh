@@ -9,8 +9,8 @@ ARM64_DMG_PATH=""
 X86_64_DMG_PATH=""
 VERSION=""
 RELEASE_TAG=""
-TAP_REPO="${HOMEBREW_TAP_REPO:-ai-workspace-lab/homebrew-tap}"
-SOURCE_REPO="${GITHUB_REPOSITORY:-ai-workspace-lab/xworkmate-app}"
+TAP_REPO="${HOMEBREW_TAP_REPO:-shipyard-kit/homebrew-tap}"
+SOURCE_REPO="${GITHUB_REPOSITORY:-shipyard-products/xworkmate-app}"
 OUTPUT_PATH=""
 DRY_RUN=false
 
@@ -24,8 +24,8 @@ Options:
   --x86_64-dmg <path>  Path to the macOS x86_64 .dmg release artifact
   --version <ver>      Display version for the cask (required, e.g. 1.2.0)
   --tag <tag>          GitHub release tag (required, e.g. v1.2.0)
-  --tap-repo <repo>    Target Homebrew tap repo (default: ai-workspace-lab/homebrew-tap)
-  --source-repo <repo> Source GitHub repo (default: ai-workspace-lab/xworkmate-app)
+  --tap-repo <repo>    Target Homebrew tap repo (default: shipyard-kit/homebrew-tap)
+  --source-repo <repo> Source GitHub repo (default: shipyard-products/xworkmate-app)
   --output <path>      Write generated cask to this path instead of/before pushing
   --dry-run            Generate cask without cloning or pushing to the tap repo
   -h, --help           Show this help message
