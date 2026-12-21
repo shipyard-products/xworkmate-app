@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/branding/xmate_desktop_logo.png" alt="XWorkmate Logo" width="140"/>
+</p>
+
 ![XWorkmate App](./assets/product.png)
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-2ea44f.svg)](./LICENSE) [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B.svg?logo=flutter&logoColor=white)](https://flutter.dev/) [![Dart](https://img.shields.io/badge/Dart-3.x-0175C2.svg?logo=dart&logoColor=white)](https://dart.dev/) [![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.1-111827.svg)](https://github.com/ai-workspace-lab/deepseek-harness) [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-111827.svg)](./README.md)
