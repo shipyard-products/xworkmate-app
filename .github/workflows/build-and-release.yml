@@ -48,6 +48,10 @@ on:
         description: "Publish RPM sources to Open Build Service (OBS)"
         type: boolean
         default: true
+      verify_vault_only:
+        description: "Verify Vault OIDC login and secret read access only (skip build/release)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,8 +62,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify-vault:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_vault_only }}
+    runs-on: ubuntu-22.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Verify OIDC login and policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          oidc="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=vault" | jq -r .value)"
+          payload="$(jq -n --arg jwt "$oidc" '{role:"github-actions-xworkmate-app",jwt:$jwt}')"
+          token="$(curl -fsS -X POST -d "$payload" https://vault.svc.plus/v1/auth/jwt/login | jq -r .auth.client_token)"
+          echo "::add-mask::$token"
+          echo "Vault OIDC login succeeded."
+          for vpath in kv/data/prod/platform/storage/cloudflare-r2 kv/data/prod/platform/storage/aliyun-oss kv/data/prod/platform/distribution/dispatch-token kv/data/github-actions/xworkmate-app; do
+            curl -fsS -H "X-Vault-Token: $token" "https://vault.svc.plus/v1/$vpath" | jq -e '.data.data | length > 0' >/dev/null
+            echo "Read access verified for $vpath"
+          done
+          echo "OIDC login and xworkmate-app policy read capability verified."
+
   prepare:
-    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.verify_vault_only) && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || (github.event_name == 'pull_request' && github.base_ref == 'main')) }}
     runs-on: ubuntu-22.04
     needs:
       - verify
@@ -99,6 +125,7 @@ jobs:
         run: bash ./scripts/ci/compute_release_metadata.sh
 
   verify:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.verify_vault_only) }}
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout source
@@ -118,7 +145,7 @@ jobs:
         run: bash ./scripts/ci/run_flutter_ci_suite.sh
 
   build:
-    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || (github.event_name == 'pull_request' && github.base_ref == 'main') }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.verify_vault_only) && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || (github.event_name == 'pull_request' && github.base_ref == 'main')) }}
     name: Build ${{ matrix.platform }} ${{ matrix.package }}
     strategy:
       fail-fast: false
@@ -346,7 +373,7 @@ jobs:
     # Do not require needs.build.result != 'cancelled': unsupported macOS
     # runner labels cancel those matrix legs and poison the aggregate result
     # even when the linux leg uploaded linux-source-packages successfully.
-    if: ${{ always() && !cancelled() }}
+    if: ${{ always() && !cancelled() && !(github.event_name == 'workflow_dispatch' && inputs.verify_vault_only) }}
     runs-on: ubuntu-22.04
     outputs:
       ready: ${{ steps.check.outputs.ready }}
