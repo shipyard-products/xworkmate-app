@@ -205,14 +205,29 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       'project-development-standard',
       'programming-paradigms',
     ])
+    expect((staticArchTemplate.requiredSkills ?? []).map((s) => s.id)).toEqual([
+      'ci-cd-workflow-spec',
+      'project-development-standard',
+      'programming-paradigms',
+      'github-actions',
+      'postgresql-development',
+      'gitops-canonical-resource-delivery',
+      'ansible-playbook',
+      'config-as-code-spec',
+      'iac-hcl',
+      'infrastructure-as-code-spec',
+      'execution-ownership-migration',
+    ])
     expect(staticArchTemplate.workspaces?.map((w) => w.id)).toEqual([
       'app-repo',
       'gitops-repo',
+      'iac-playbooks',
       'shared-workflows',
     ])
     expect((staticArchTemplate.knowledgeBases ?? []).map((kb) => kb.id)).toEqual([
       'static-governance-matrix',
       'ci-cd-workflow-standards',
+      'repo-layout-iac-ansible-specs',
       'deja-tech-debt-baselines',
     ])
     expect((staticArchTemplate.automations ?? []).map((a) => a.id)).toEqual([
@@ -261,7 +276,28 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       'multi-platform-release-loop',
       'static-analysis-arch-governance',
     ])
-    for (const q of ['opengrep', 'knip', 'squawk', 'kubelinter', 'quality-auditor']) {
+    for (const q of [
+      'opengrep',
+      'knip',
+      'squawk',
+      'kubelinter',
+      'quality-auditor',
+      'ansible-lint',
+      'yamllint',
+      'molecule',
+      'ls-lint',
+      'tofu',
+      'tflint',
+      'terraform-docs',
+      'checkov',
+      'trivy',
+      'conftest',
+      'ansible-playbook',
+      'config-as-code-spec',
+      'iac-hcl',
+      'infrastructure-as-code-spec',
+      'execution-ownership-migration',
+    ]) {
       expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { query: q }).map((s) => s.id)).toContain(
         'static-analysis-arch-governance',
       )

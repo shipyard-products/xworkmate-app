@@ -591,9 +591,9 @@ export const CURATED_AGENT_TEAM_SCENARIOS: readonly AgentTeamScenarioTemplate[] 
     titleEn: 'Static Analysis, Code Quality & Architecture Governance Loop',
     coverImageUrl: CURATED_SCENARIO_ARTWORK['static-analysis-arch-governance'],
     summaryZh:
-      '基于纯开源 CLI 工具栈按「PR 质量门禁 / 架构约束棘轮 / 周度清理巡检」三层职责矩阵执行 4-Bot 静态治理，覆盖死代码清理、依赖边界、高危 SQL/GitOps 校验与 90 天重构热点排序。',
+      '基于纯开源 CLI 工具栈按「PR 质量门禁 / 架构约束棘轮 / 周度清理巡检」三层职责矩阵执行 4-Bot 静态治理，覆盖死代码清理、依赖边界、高危 SQL/GitOps、Ansible/IaC（ansible-lint / tflint / Checkov / Trivy）与跨仓目录布局契约（ls-lint / Conftest）及 90 天重构热点排序。',
     summaryEn:
-      'Run a pure open-source CLI 4-bot governance loop across PR quality gates, architecture boundary ratchets, and weekly tech-debt audits covering dead code, dependency boundaries, risky SQL/GitOps checks, and 90-day churn hotspots.',
+      'Run a pure open-source CLI 4-bot governance loop across PR quality gates, architecture boundary ratchets, and weekly tech-debt audits covering dead code, dependency boundaries, risky SQL/GitOps, Ansible/IaC (ansible-lint / tflint / Checkov / Trivy), cross-repo directory-layout contracts (ls-lint / Conftest), and 90-day churn hotspots.',
     deliverableZh:
       '三层静态治理矩阵 + 统一周报 Issue（可删 Top 10 / 重构热点 Top 10 / 架构债） + 隔离 worktree 修复 PR + 人工放行检查单',
     deliverableEn:
@@ -618,23 +618,29 @@ export const CURATED_AGENT_TEAM_SCENARIOS: readonly AgentTeamScenarioTemplate[] 
       { id: 'github-actions', label: 'github-actions' },
       { id: 'postgresql-development', label: 'postgresql-development' },
       { id: 'gitops-canonical-resource-delivery', label: 'gitops-canonical-resource-delivery' },
+      { id: 'ansible-playbook', label: 'ansible-playbook' },
+      { id: 'config-as-code-spec', label: 'config-as-code-spec' },
+      { id: 'iac-hcl', label: 'iac-hcl' },
+      { id: 'infrastructure-as-code-spec', label: 'infrastructure-as-code-spec' },
+      { id: 'execution-ownership-migration', label: 'execution-ownership-migration' },
     ],
     workspaces: [
       { id: 'app-repo', labelZh: '应用业务主仓 (TS / Go)', labelEn: 'Application Repo (TS / Go)', pathHint: 'app-repo', role: 'worktree', readOnly: false },
       { id: 'gitops-repo', labelZh: 'GitOps 与基础设施声明仓', labelEn: 'GitOps Declarations Repo', pathHint: 'gitops', role: 'worktree', readOnly: false },
+      { id: 'iac-playbooks', labelZh: 'IaC 与 Ansible Playbooks 仓', labelEn: 'IaC & Ansible Playbooks Repo', pathHint: 'iac-playbooks', role: 'worktree', readOnly: false },
       { id: 'shared-workflows', labelZh: '共享复用工作流与规则仓', labelEn: 'Shared Workflows & Rules Repo', pathHint: '.github', role: 'reference', readOnly: true },
     ],
     promptZh:
       '请作为 AgentTeams Captain 启动「静态分析、代码质量与架构约束治理闭环」4-Bot 协同 DAG（零常驻服务、纯开源 CLI 优先、写操作与规则升级停在人工审批闸门）：\n' +
-      '1. quality-auditor（只读质量与死代码审计）：盘点目标仓库既有 CI 与静态检查缺口，运行 Knip / deadcode / golangci-lint / jscpd / gitleaks / actionlint 并结合 90 天 git log Churn 输出「可立刻删除 Top 10」与「重构热点 Top 10」，显式标注 ok/skipped/failed 严禁假绿；\n' +
-      '2. arch-guard（只读架构边界与配置/SQL 守卫）：运行 dependency-cruiser / golangci-lint depguard、Opengrep、SQLFluff / Squawk 与 kubeconform / KubeLinter / flux-local 核查跨层依赖、历史遗留模式、高危 DDL 与 GitOps 合规性（尊重 YAML-only 等仓库硬约束）；\n' +
-      '3. cleanup-fixer（隔离 worktree 增量落地）：在独立 worktree 按 Phase 1->3 小步提交规则配置、共享复用工作流或高置信度死代码清理补丁，跑通 typecheck、单测与回归检查；\n' +
+      '1. quality-auditor（只读质量与死代码审计）：盘点目标仓库既有 CI 与静态检查缺口，运行 Knip / deadcode / golangci-lint / jscpd / gitleaks / actionlint 以及 yamllint / ansible-lint / ansible-playbook --syntax-check / ansible-test / tofu fmt -check (validate) / ls-lint，并结合 90 天 git log Churn 输出「可立刻删除 Top 10」与「重构热点 Top 10」，显式标注 ok/skipped/failed 严禁假绿；\n' +
+      '2. arch-guard（只读架构边界与配置/SQL 守卫）：运行 dependency-cruiser / golangci-lint depguard、Opengrep、SQLFluff / Squawk、kubeconform / KubeLinter / flux-local 以及 tflint / terraform-docs --output-check / Checkov / Trivy (trivy config) / Conftest (OPA/Rego) / molecule 与仓内目录布局契约测试，核查跨层依赖、历史遗留模式、高危 DDL、IaC/Ansible 安全规范与跨仓目录结构合规性（尊重 YAML-only 等仓库硬约束）；\n' +
+      '3. cleanup-fixer（隔离 worktree 增量落地）：在独立 worktree 按 Phase 1->3 小步提交规则配置、目录布局契约（.ls-lint.yml、Conftest/布局契约测试）、Ansible/IaC lint 配置、共享复用工作流或高置信度死代码清理补丁，跑通 typecheck、单测与回归检查；\n' +
       '4. governance-gatekeeper（治理闸门与人工审批）：渲染统一周报 Issue 草案（含趋势、Top 10 与执行完整性），在合入清理 PR、升级规则为 PR Blocking 阻断、调整分支保护或发布 DB 只读索引清理建议前停在人工确认闸门。',
     promptEn:
       'Act as AgentTeams Captain and launch the "Static Analysis, Code Quality & Architecture Governance Loop" 4-bot DAG (zero always-on servers, pure open-source CLI stack, human-gated writes and blocking upgrades):\n' +
-      '1. quality-auditor (read-only quality & dead-code audit): inventory existing CI and static check gaps, run Knip / deadcode / golangci-lint / jscpd / gitleaks / actionlint plus 90-day git log churn scoring to emit Deletable Top 10 and Refactor Hotspots Top 10 with explicit ok/skipped/failed completeness (zero false greens);\n' +
-      '2. arch-guard (read-only architecture, SQL & GitOps guard): run dependency-cruiser / golangci-lint depguard, Opengrep, SQLFluff / Squawk, and kubeconform / KubeLinter / flux-local to verify layer boundaries, legacy patterns, risky DDL, and GitOps compliance (respecting repo constraints such as YAML-only);\n' +
-      '3. cleanup-fixer (isolated worktree): apply minimal Phase 1-3 tool configs, reusable workflow wiring, or verified low-risk dead-code cleanup PRs inside an isolated worktree and pass typecheck, unit, and regression checks;\n' +
+      '1. quality-auditor (read-only quality & dead-code audit): inventory existing CI and static check gaps, run Knip / deadcode / golangci-lint / jscpd / gitleaks / actionlint plus yamllint / ansible-lint / ansible-playbook --syntax-check / ansible-test / tofu fmt -check (validate) / ls-lint and 90-day git log churn scoring to emit Deletable Top 10 and Refactor Hotspots Top 10 with explicit ok/skipped/failed completeness (zero false greens);\n' +
+      '2. arch-guard (read-only architecture, SQL, IaC & GitOps guard): run dependency-cruiser / golangci-lint depguard, Opengrep, SQLFluff / Squawk, kubeconform / KubeLinter / flux-local, plus tflint / terraform-docs --output-check / Checkov / Trivy (trivy config) / Conftest (OPA/Rego) / molecule and repository layout contract tests to verify layer boundaries, legacy patterns, risky DDL, IaC/Ansible posture, and directory-layout compliance (respecting repo constraints such as YAML-only);\n' +
+      '3. cleanup-fixer (isolated worktree): apply minimal Phase 1-3 tool configs, directory-layout contracts (.ls-lint.yml, Conftest/layout contract tests), Ansible/IaC lint configs, reusable workflow wiring, or verified low-risk dead-code cleanup PRs inside an isolated worktree and pass typecheck, unit, and regression checks;\n' +
       '4. governance-gatekeeper (human approval gate): render the unified weekly audit Issue draft with execution completeness and pause at the human approval gate before merging cleanup PRs, promoting rules to PR blocking, changing branch protection, or recommending DB index drops.',
     ...CURATED_SCENARIO_CONFIG_DIMENSIONS['static-analysis-arch-governance'],
     source: 'curated',
