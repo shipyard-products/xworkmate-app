@@ -861,6 +861,14 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
         readOnly: true,
       },
       {
+        id: 'repo-layout-iac-ansible-specs',
+        labelZh: 'Ansible / IaC 与跨仓目录布局契约规范',
+        labelEn: 'Ansible / IaC & Cross-Repo Layout Contract Specs',
+        sourceHint: 'execution-ownership-migration / config-as-code-spec / infrastructure-as-code-spec',
+        scope: 'shared',
+        readOnly: true,
+      },
+      {
         id: 'deja-tech-debt-baselines',
         labelZh: '/deja 历史技术债基线、豁免白名单与清理复盘库',
         labelEn: '/deja Tech-Debt Baselines, Waivers & Cleanup History',
@@ -954,9 +962,9 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
     ],
     collaboration: {
       topologyZh:
-        'quality-auditor (只读质量/死代码) + arch-guard (只读架构/SQL/GitOps) -> cleanup-fixer (worktree 增量修复) -> governance-gatekeeper (人工闸门)',
+        'quality-auditor (只读质量/死代码) + arch-guard (只读架构/SQL/GitOps/IaC/Ansible/Layout) -> cleanup-fixer (worktree 增量修复) -> governance-gatekeeper (人工闸门)',
       topologyEn:
-        'quality-auditor (Read-Only Quality & Dead Code) + arch-guard (Read-Only Arch/SQL/GitOps) -> cleanup-fixer (Worktree Fix PR) -> governance-gatekeeper (Human Gate)',
+        'quality-auditor (Read-Only Quality & Dead Code) + arch-guard (Read-Only Arch/SQL/GitOps/IaC/Ansible/Layout) -> cleanup-fixer (Worktree Fix PR) -> governance-gatekeeper (Human Gate)',
       threadIsolation: true,
       mentionOnly: true,
       maxBotRelays: 4,
@@ -965,9 +973,9 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
       approvalGateEn:
         'Pause at human approval gate before merging dead-code deletion PRs, promoting warning rules to PR blocking, modifying branch protection, or recommending DB index drops',
       offlineDegradationZh:
-        '当 GitHub MCP 或远端连接离线时，自动降级为纯本地开源 CLI（knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / flux-local / gitleaks / actionlint）执行并输出离线 Markdown 周报',
+        '当 GitHub MCP 或远端连接离线时，自动降级为纯本地开源 CLI（knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / kubeconform / flux-local / gitleaks / actionlint / ansible-lint / yamllint / ansible-playbook / ansible-test / molecule / ls-lint / tofu / tflint / terraform-docs / checkov / trivy / conftest）执行并输出离线 Markdown 周报',
       offlineDegradationEn:
-        'When GitHub MCP or remote connectivity is offline, degrade cleanly to local pure open-source CLIs (knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / flux-local / gitleaks / actionlint) and emit an offline Markdown digest',
+        'When GitHub MCP or remote connectivity is offline, degrade cleanly to local pure open-source CLIs (knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / kubeconform / flux-local / gitleaks / actionlint / ansible-lint / yamllint / ansible-playbook / ansible-test / molecule / ls-lint / tofu / tflint / terraform-docs / checkov / trivy / conftest) and emit an offline Markdown digest',
     },
   },
 })
