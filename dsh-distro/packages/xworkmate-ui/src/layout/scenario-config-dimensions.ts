@@ -842,6 +842,134 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
         'When optional remote MCPs (whywontai / adspirer-analytics / semrush) are unauthenticated or offline, degrade cleanly to local curl / Googlebot UA probes, robots.txt / sitemap.xml / llms.txt parsing, and Chrome DevTools static preview audits',
     },
   },
+  'static-analysis-arch-governance': {
+    knowledgeBases: [
+      {
+        id: 'static-governance-matrix',
+        labelZh: '三层静态分析矩阵与三阶段演进规范',
+        labelEn: '3-Layer Static Analysis Matrix & 3-Phase Rollout Spec',
+        sourceHint: 'static-analysis-arch-governance',
+        scope: 'shared',
+        readOnly: true,
+      },
+      {
+        id: 'ci-cd-workflow-standards',
+        labelZh: 'CI/CD 防假绿、SHA 固定与复用工作流规范',
+        labelEn: 'CI/CD Anti-False-Green, Pinned SHA & Reusable Workflow Spec',
+        sourceHint: 'ci-cd-workflow-spec',
+        scope: 'shared',
+        readOnly: true,
+      },
+      {
+        id: 'deja-tech-debt-baselines',
+        labelZh: '/deja 历史技术债基线、豁免白名单与清理复盘库',
+        labelEn: '/deja Tech-Debt Baselines, Waivers & Cleanup History',
+        sourceHint: 'dsh-deja',
+        scope: 'local',
+        readOnly: false,
+      },
+    ],
+    automations: [
+      {
+        id: 'weekly-static-debt-audit',
+        labelZh: '每周一 01:30 UTC 全仓静态清理巡检与 90 天热点汇总',
+        labelEn: 'Weekly Monday 01:30 UTC Static Debt Audit & 90d Hotspots',
+        schedule: '30 1 * * 1',
+        owner: 'xworkmate',
+        mode: 'read-only',
+      },
+      {
+        id: 'pr-quality-arch-gate',
+        labelZh: 'PR Layer 1 代码质量门禁与 Layer 2 架构边界棘轮',
+        labelEn: 'PR Layer 1 Code Quality Gate & Layer 2 Architecture Ratchet',
+        schedule: 'manual',
+        owner: 'shared',
+        mode: 'read-only',
+      },
+      {
+        id: 'cleanup-rule-rollout-gate',
+        labelZh: '人工触发清理 PR 合入、阻断规则升级与分支保护调整',
+        labelEn: 'Human-Triggered Cleanup PR Merge, Blocking Rule Upgrade & Branch Protection',
+        schedule: 'manual',
+        owner: 'xworkmate',
+        mode: 'human-gated',
+      },
+    ],
+    taskIngestions: [
+      {
+        id: 'github-pr-static-gate',
+        labelZh: 'GitHub PR 静态门禁与架构违规事件接入',
+        labelEn: 'GitHub PR Static Gate & Architecture Violation Events',
+        source: 'GitHub Actions / dsh-connectors',
+        triggerType: 'webhook',
+        targetHint: 'quality-auditor',
+      },
+      {
+        id: 'weekly-tech-debt-cron',
+        labelZh: '周度定时静态巡检与统一周报 Issue 轮询',
+        labelEn: 'Weekly Scheduled Static Audit & Unified Issue Digest',
+        source: 'GitHub Actions schedule',
+        triggerType: 'poll',
+        targetHint: 'arch-guard',
+      },
+      {
+        id: 'manual-arch-audit-brief',
+        labelZh: '人工发起跨仓静态盘点或阶段推进 Brief',
+        labelEn: 'Manual Cross-Repo Static Audit or Phase Rollout Brief',
+        source: 'XWorkmate Governance Brief',
+        triggerType: 'manual',
+        targetHint: 'quality-auditor',
+      },
+    ],
+    mcpServices: [
+      {
+        id: 'github-mcp',
+        label: 'GitHub MCP',
+        endpoint: 'https://api.githubcopilot.com/mcp/',
+        authRef: 'GITHUB_TOKEN / OIDC',
+        readOnly: true,
+        required: true,
+      },
+    ],
+    messageChannels: [
+      {
+        id: 'dsh-static-governance-thread',
+        labelZh: 'XWorkmate 静态治理主会话 Thread',
+        labelEn: 'XWorkmate Static Governance Thread',
+        provider: 'dsh',
+        target: '#static-governance',
+        botIdentity: '@Governance-Captain',
+        mode: 'Local Session Thread',
+      },
+      {
+        id: 'slack-arch-governance-gate',
+        labelZh: 'Slack #eng-governance（可选 · Socket Mode 审批与周报）',
+        labelEn: 'Slack #eng-governance (Optional · Socket Mode Gate & Digest)',
+        provider: 'slack',
+        target: '#eng-governance',
+        botIdentity: '@XWorkmate Governance',
+        mode: '可选 · Socket Mode (dsh-slack)',
+        authRef: 'DSH_SLACK_TOKEN（可选）',
+      },
+    ],
+    collaboration: {
+      topologyZh:
+        'quality-auditor (只读质量/死代码) + arch-guard (只读架构/SQL/GitOps) -> cleanup-fixer (worktree 增量修复) -> governance-gatekeeper (人工闸门)',
+      topologyEn:
+        'quality-auditor (Read-Only Quality & Dead Code) + arch-guard (Read-Only Arch/SQL/GitOps) -> cleanup-fixer (Worktree Fix PR) -> governance-gatekeeper (Human Gate)',
+      threadIsolation: true,
+      mentionOnly: true,
+      maxBotRelays: 4,
+      approvalGateZh:
+        '合并删代码 PR、将告警规则升级为 PR Blocking 阻断、修改分支保护或输出 DB 索引清理动作前必须停在人工审批闸门',
+      approvalGateEn:
+        'Pause at human approval gate before merging dead-code deletion PRs, promoting warning rules to PR blocking, modifying branch protection, or recommending DB index drops',
+      offlineDegradationZh:
+        '当 GitHub MCP 或远端连接离线时，自动降级为纯本地开源 CLI（knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / flux-local / gitleaks / actionlint）执行并输出离线 Markdown 周报',
+      offlineDegradationEn:
+        'When GitHub MCP or remote connectivity is offline, degrade cleanly to local pure open-source CLIs (knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / flux-local / gitleaks / actionlint) and emit an offline Markdown digest',
+    },
+  },
 })
 
 function str(value: unknown): string {
