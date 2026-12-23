@@ -994,6 +994,142 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
         'When GitHub MCP or remote connectivity is offline, degrade cleanly to local pure open-source CLIs (knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / kubeconform / flux-local / gitleaks / actionlint / ansible-lint / yamllint / ansible-playbook / ansible-test / molecule / ls-lint / tofu / tflint / terraform-docs / checkov / trivy / conftest) and emit an offline Markdown digest',
     },
   },
+  'pg-dba-audit-optimization': {
+    knowledgeBases: [
+      {
+        id: 'pg-dba-audit-matrix',
+        labelZh: '标准开源 PostgreSQL DBA 工具矩阵（零云锁定）',
+        labelEn: 'Standard Open-Source PostgreSQL DBA Matrix (Zero Lock-In)',
+        sourceHint: 'pg-dba-audit-optimization',
+        scope: 'shared',
+        readOnly: true,
+      },
+      {
+        id: 'pg-incident-case-archive',
+        labelZh: 'PG 17 锁等待复盘与容量审计档案',
+        labelEn: 'PG 17 Lock Pileup & Capacity Audit Case Archive',
+        sourceHint: '2026-12-23-pg-advisory-lock-pileup-and-dba-audit',
+        scope: 'shared',
+        readOnly: true,
+      },
+      {
+        id: 'deja-pg-waivers',
+        labelZh: '/deja SQL 历史基线冻结与豁免库',
+        labelEn: '/deja SQL Baseline Freeze & Waiver History',
+        sourceHint: 'dsh-deja',
+        scope: 'local',
+        readOnly: false,
+      },
+    ],
+    automations: [
+      {
+        id: 'weekly-pg-readonly-audit',
+        labelZh: '每周一 02:30 UTC 只读 PG 健康/索引/膨胀快照',
+        labelEn: 'Weekly Monday 02:30 UTC Read-Only PG Health & Bloat Snapshot',
+        schedule: '30 2 * * 1',
+        owner: 'xworkmate',
+        mode: 'read-only',
+      },
+      {
+        id: 'pr-sql-diff-lint',
+        labelZh: 'PR 新增迁移 diff-only Squawk（阻断）与 SQLFluff 检查',
+        labelEn: 'PR Diff-Only Squawk (Blocking) & SQLFluff Migration Gate',
+        schedule: 'manual',
+        owner: 'shared',
+        mode: 'read-only',
+      },
+      {
+        id: 'pg-dba-mutation-gate',
+        labelZh: '删索引 / 分区归档 / 参数调优人工审批门禁',
+        labelEn: 'Human-Gated Index Drop, Partitioning & Config Tuning',
+        schedule: 'manual',
+        owner: 'xworkmate',
+        mode: 'human-gated',
+      },
+    ],
+    taskIngestions: [
+      {
+        id: 'pg-slow-lock-alert',
+        labelZh: '慢 SQL / advisory 锁等待 / Exporter 兼容性告警接入',
+        labelEn: 'Slow SQL, Advisory Lock & Exporter Compatibility Alerts',
+        source: 'Prometheus / pg_stat_checkpointer',
+        triggerType: 'webhook',
+        targetHint: 'query-lock-profiler',
+      },
+      {
+        id: 'weekly-pg-stats-poll',
+        labelZh: '周度只读 PG 系统统计视图巡检轮询',
+        labelEn: 'Weekly Read-Only PG System Stats Poll',
+        source: 'GitHub Actions / Vault OIDC Readonly Role',
+        triggerType: 'poll',
+        targetHint: 'pg-health-auditor',
+      },
+      {
+        id: 'manual-dba-audit-brief',
+        labelZh: '人工发起迁移评审、容量盘点或事故复盘 Brief',
+        labelEn: 'Manual Migration Review, Capacity or Incident Audit Brief',
+        source: 'XWorkmate DBA Brief',
+        triggerType: 'manual',
+        targetHint: 'pg-health-auditor',
+      },
+    ],
+    mcpServices: [
+      {
+        id: 'postgres-mcp',
+        label: 'Postgres MCP Pro (Standard PG Read-Only)',
+        endpoint: 'stdio://uvx postgres-mcp --access-mode=restricted',
+        authRef: 'PG_READONLY_REPLICA_DSN (Vault/OIDC)',
+        readOnly: true,
+        required: false,
+      },
+      {
+        id: 'github-mcp',
+        label: 'GitHub MCP',
+        endpoint: 'https://api.githubcopilot.com/mcp/',
+        authRef: 'GITHUB_TOKEN / OIDC',
+        readOnly: true,
+        required: true,
+      },
+    ],
+    messageChannels: [
+      {
+        id: 'dsh-pg-dba-thread',
+        labelZh: 'XWorkmate PG DBA 审计主会话 Thread',
+        labelEn: 'XWorkmate PG DBA Audit Thread',
+        provider: 'dsh',
+        target: '#pg-dba-audit',
+        botIdentity: '@DBA-Captain',
+        mode: 'Local Session Thread',
+      },
+      {
+        id: 'slack-pg-dba-gate',
+        labelZh: 'Slack #pg-dba-ops（可选 · 人工审批与周报）',
+        labelEn: 'Slack #pg-dba-ops (Optional · Approval Gate & Digest)',
+        provider: 'slack',
+        target: '#pg-dba-ops',
+        botIdentity: '@XWorkmate DBA',
+        mode: '可选 · Socket Mode (dsh-slack)',
+        authRef: 'DSH_SLACK_TOKEN（可选）',
+      },
+    ],
+    collaboration: {
+      topologyZh:
+        'pg-health-auditor (只读健康/膨胀/外键) + query-lock-profiler (慢SQL/锁等待/虚拟索引) -> migration-fixer (worktree 迁移与 manifest 复验) -> dba-gatekeeper (人工审批闸门)',
+      topologyEn:
+        'pg-health-auditor (Health/Bloat/FK) + query-lock-profiler (Slow SQL/Locks/HypoPG) -> migration-fixer (Worktree Migration & Manifest) -> dba-gatekeeper (Human Gate)',
+      threadIsolation: true,
+      mentionOnly: true,
+      maxBotRelays: 4,
+      approvalGateZh:
+        '执行 DROP INDEX CONCURRENTLY、清理无主键历史表、分区切换、VACUUM FULL 或 ALTER SYSTEM 参数修改前必须停在人工审批闸门',
+      approvalGateEn:
+        'Pause at human approval gate before DROP INDEX CONCURRENTLY, legacy table drops, partitioning cutovers, VACUUM FULL, or ALTER SYSTEM changes',
+      offlineDegradationZh:
+        '当 postgres-mcp 或直连不可用时，自动降级为只读 psql 系统视图脚本（pg_stat_statements / pg_stat_user_* / pg_locks / pg_stat_checkpointer）+ pg_activity / pgBadger / PgHero / PEV2 与本地 squawk / sqlfluff CLI',
+      offlineDegradationEn:
+        'When postgres-mcp or direct connectivity is unavailable, degrade cleanly to read-only psql catalog scripts (pg_stat_statements / pg_stat_user_* / pg_locks / pg_stat_checkpointer) plus pg_activity / pgBadger / PgHero / PEV2 and local squawk / sqlfluff CLIs',
+    },
+  },
 })
 
 function str(value: unknown): string {
