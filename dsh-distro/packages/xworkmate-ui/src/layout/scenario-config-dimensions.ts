@@ -954,6 +954,14 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
         readOnly: true,
         required: true,
       },
+      {
+        id: 'postgres-mcp',
+        label: 'Postgres MCP Pro (Standard PG Read-Only DBA)',
+        endpoint: 'stdio://uvx postgres-mcp --access-mode=restricted',
+        authRef: 'PG_READONLY_REPLICA_DSN (Vault/OIDC)',
+        readOnly: true,
+        required: false,
+      },
     ],
     messageChannels: [
       {
@@ -989,9 +997,9 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
       approvalGateEn:
         'Pause at human approval gate before merging dead-code deletion PRs, promoting warning rules to PR blocking, modifying branch protection, or recommending DB index drops',
       offlineDegradationZh:
-        '当 GitHub MCP 或远端连接离线时，自动降级为纯本地开源 CLI（knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / kubeconform / flux-local / gitleaks / actionlint / ansible-lint / yamllint / ansible-playbook / ansible-test / molecule / ls-lint / tofu / tflint / terraform-docs / checkov / trivy / conftest）执行并输出离线 Markdown 周报',
+        '当 GitHub MCP 或可选 postgres-mcp 离线时，自动降级为纯本地开源 CLI（knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / kubeconform / flux-local / gitleaks / actionlint / ansible-lint / yamllint / ansible-playbook / ansible-test / molecule / ls-lint / tofu / tflint / terraform-docs / checkov / trivy / conftest）与标准 PostgreSQL 只读统计视图/DBA 工具（psql + pg_stat_statements / pg_stat_user_* / pg_locks / pg_activity / pgBadger / PgHero / PEV2）执行并输出离线 Markdown 周报',
       offlineDegradationEn:
-        'When GitHub MCP or remote connectivity is offline, degrade cleanly to local pure open-source CLIs (knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / kubeconform / flux-local / gitleaks / actionlint / ansible-lint / yamllint / ansible-playbook / ansible-test / molecule / ls-lint / tofu / tflint / terraform-docs / checkov / trivy / conftest) and emit an offline Markdown digest',
+        'When GitHub MCP or optional postgres-mcp is offline, degrade cleanly to local pure open-source CLIs (knip / deadcode / golangci-lint / jscpd / depcruise / opengrep / sqlfluff / squawk / kubelinter / kubeconform / flux-local / gitleaks / actionlint / ansible-lint / yamllint / ansible-playbook / ansible-test / molecule / ls-lint / tofu / tflint / terraform-docs / checkov / trivy / conftest) plus standard PostgreSQL read-only views/DBA tools (psql + pg_stat_statements / pg_stat_user_* / pg_locks / pg_activity / pgBadger / PgHero / PEV2) and emit an offline Markdown digest',
     },
   },
 })
