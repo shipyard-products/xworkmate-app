@@ -319,6 +319,15 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { query: 'dsh-release-agent-loop' }).map((s) => s.id)).toEqual([
       'multi-platform-release-loop',
     ])
+    for (const q of ['dsh-release-orchestrator', 'release-orchestrator', 'release-orchestrator-mcp', 'release-guardrails.md', 'shipyard-kit/distribution']) {
+      expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { query: q }).map((s) => s.id)).toContain(
+        'multi-platform-release-loop',
+      )
+    }
+    const releaseScenario = CURATED_AGENT_TEAM_SCENARIOS.find((s) => s.id === 'multi-platform-release-loop')
+    expect(releaseScenario?.promptZh).toContain('release-matrix.json')
+    expect(releaseScenario?.promptZh).toContain('WiX 5.0.2')
+    expect(releaseScenario?.promptEn).toContain('?product=xconnect')
     expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { query: 'dsh-connector-owl' }).map((s) => s.id)).toEqual([
       'sre-closed-loop',
       'daily-briefing-cron',

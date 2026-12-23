@@ -462,6 +462,14 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
         scope: 'local',
         readOnly: true,
       },
+      {
+        id: 'shipyard-release-guardrails',
+        labelZh: 'Shipyard 五端发版红线、Matrix 双端注册与插件宿主边界',
+        labelEn: 'Shipyard 5-Platform Guardrails, Dual Matrix Sync & Plugin Host Rules',
+        sourceHint: 'shipyard-products/dsh-release-orchestrator/integrations/agy-plugin/rules/release-guardrails.md',
+        scope: 'shared',
+        readOnly: true,
+      },
     ],
     automations: [
       {
@@ -488,6 +496,14 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
         label: 'GitHub Releases / Actions MCP',
         endpoint: 'https://api.githubcopilot.com/mcp/',
         authRef: 'GITHUB_TOKEN / OIDC',
+        readOnly: false,
+        required: true,
+      },
+      {
+        id: 'release-orchestrator-mcp',
+        label: 'Release Orchestrator MCP (ro)',
+        endpoint: 'stdio://@ai-workspace-lab/release-orchestrator-mcp',
+        authRef: 'VAULT_OIDC / LOCAL_KEYCHAIN',
         readOnly: false,
         required: true,
       },
