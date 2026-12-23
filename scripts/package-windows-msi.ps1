@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $sourceDir = Join-Path $root "build\windows\x64\runner\Release"
+$iconPath = Join-Path $root "windows\runner\resources\app_icon.ico"
 $distDir = Join-Path $root "dist\windows"
 $wxsPath = Join-Path $root "packaging\windows\main.wxs"
 $metadataScript = (Join-Path $root "scripts\ci\build_version.py").Replace('\', '/')
@@ -31,6 +32,7 @@ Compress-Archive -Path (Join-Path $sourceDir '*') -DestinationPath $zipPath
 & wix build $wxsPath `
   -arch x64 `
   -d SourceDir=$sourceDir `
+  -d IconPath=$iconPath `
   -d ProductVersion=$platformReleaseVersion `
   -o $msiPath
 if ($LASTEXITCODE -ne 0) {

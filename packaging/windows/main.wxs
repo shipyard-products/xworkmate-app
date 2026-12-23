@@ -16,7 +16,7 @@
       <ComponentGroupRef Id="ApplicationFiles" />
     </Feature>
 
-    <Icon Id="AppIcon.ico" SourceFile="$(var.SourceDir)\resources\app_icon.ico" />
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
   </Package>
 
