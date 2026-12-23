@@ -431,33 +431,35 @@ export const CURATED_AGENT_TEAM_SCENARIOS: readonly AgentTeamScenarioTemplate[] 
     ],
     recommendedPlugins: [
       { id: '@nanmicoder/dsh-agent-teams', label: 'AgentTeams', required: true },
+      { id: '@ai-workspace-lab/dsh-release-orchestrator', label: 'dsh-release-orchestrator', required: true },
       { id: '@ai-workspace-lab/dsh-release-agent-loop', label: 'dsh-release-agent-loop' },
       { id: '@ai-workspace-lab/dsh-subagent-acp', label: 'dsh-subagent-acp' },
       { id: '@ai-workspace-lab/dsh-connectors', label: 'dsh-connectors' },
       { id: 'dsh-slack', label: 'dsh-slack' },
     ],
     requiredSkills: [
+      { id: 'release-orchestrator', label: 'release-orchestrator', required: true },
       { id: 'app-store-release-playbook', label: 'app-store-release-playbook', required: true },
       { id: 'ci-cd-workflow-spec', label: 'ci-cd-workflow-spec' },
       { id: 'multi-environment-delivery-and-release', label: 'multi-environment-delivery-and-release' },
     ],
     workspaces: [
-      { id: 'xworkmate-app', labelZh: 'XWorkmate 构建工作树', labelEn: 'XWorkmate Worktree', pathHint: 'xworkmate-app', role: 'worktree', readOnly: false },
-      { id: 'distribution', labelZh: 'Distribution 分发目录', labelEn: 'Distribution Catalog', pathHint: 'distribution', role: 'worktree', readOnly: false },
-      { id: 'xworkmate-bridge', labelZh: 'Bridge 兼容校验仓', labelEn: 'Bridge Repo', pathHint: 'xworkmate-bridge', role: 'reference', readOnly: true },
+      { id: 'xworkmate-app', labelZh: 'XWorkmate 构建工作树', labelEn: 'XWorkmate Worktree', pathHint: 'shipyard-products/xworkmate-app', role: 'worktree', readOnly: false },
+      { id: 'distribution', labelZh: 'Distribution 分发目录', labelEn: 'Distribution Catalog', pathHint: 'shipyard-kit/distribution', role: 'worktree', readOnly: false },
+      { id: 'xworkmate-bridge', labelZh: 'Bridge 兼容校验仓', labelEn: 'Bridge Repo', pathHint: 'shipyard-products/xworkmate-bridge', role: 'reference', readOnly: true },
     ],
     promptZh:
-      '请作为 AgentTeams Captain 启动「五端协同构建 & 合规发版闭环」，严格按 4 阶段 DAG 协同调度：\n' +
-      '1. Preflight（只读）：核对 pubspec.yaml 版本号与 Build ID 在 macOS、iOS、Android、Windows、Linux 五端原生配置的一致性，检查 Fastforge / Flutter / Signing 就绪状态并阻断重复 Tag；\n' +
-      '2. Builder（隔离 worktree + 混合节点）：并行调度本地 Mac（macOS dmg/pkg/zip & iOS ipa）、远程 Linux（Linux appimage/deb/rpm & Android apk/aab）与远程 Windows（exe/msix/zip），跑通 flutter analyze / flutter test / go test 并记录 64 位 SHA256；\n' +
-      '3. QA-Compliance（只读）：审查 Apple App Store（2.1 / 3.1.1 / 5.4 / 5.1.1(v)）、Google Play Data Safety 与 Windows MSIX 清单，核验全量产物 SHA256 台账；\n' +
-      '4. Publisher（人工审批闸门）：停在 awaiting_human_approval 等待人工放行，确认后提交 Distribution 目录 PR、抽检公开下载链接 HTTP 200/302 与 SHA256 一致性并输出脱敏发版报告。',
+      '请作为 AgentTeams Captain 启动「五端协同构建 & 合规发版闭环」，严格遵循 shipyard-products / shipyard-kit / cloud-neutral-infra 组织边界并按 4 阶段 DAG 协同调度：\n' +
+      '1. Preflight（只读）：核对 pubspec.yaml 版本号与 Build ID 在 macOS、iOS、Android、Windows、Linux 五端原生配置的一致性（严格排除鸿蒙），检查 Vault OIDC / Fastforge / Signing 就绪状态并阻断重复 Tag；\n' +
+      '2. Builder（隔离 worktree + 混合节点）：并行调度本地 Mac 或 macos-15/macos-latest（避开已退役 macos-14，取消同 SHA 重复 main push，托管 macOS 队列超时用 gh run rerun --failed 恢复）、Linux（deb/rpm/tar.gz & Android apk/aab）与 Windows（WiX 5.0.2 msi/zip 并校验 $LASTEXITCODE），跑通回归测试并记录 64 位 SHA256；\n' +
+      '3. QA-Compliance（只读）：审查 Apple App Store（2.1 / 3.1.1 / 5.4 / 5.1.1(v)，确保 ?product=xconnect 下载页纯净隔离）、Google Play Upload Key 与 Windows MSIX 清单，核验全量产物 SHA256 台账与 AGY/Codex/GPT Actions 原生插件清单（排除已归档包）；\n' +
+      '4. Publisher（人工审批闸门）：停在 awaiting_human_approval 等待人工放行，确认后同步 R2/OSS stable release-matrix.json（双端登记 portal channels-types.ts 与 gitops download-channels-configmap.yaml）、触发 shipyard-kit/distribution 同步、等待新发 npm 包 0.0.0-stage 传播后校验公开下载链接 HTTP 200 与 SHA256 并输出脱敏发版报告。',
     promptEn:
-      'Act as AgentTeams Captain and launch the "5-Platform Build, Test & Release Loop" 4-stage DAG:\n' +
-      '1. Preflight (read-only): verify pubspec.yaml version+build parity across macOS, iOS, Android, Windows, and Linux native configs, validate Fastforge/SDK readiness, and prevent immutable tag collisions;\n' +
-      '2. Builder (isolated worktree + hybrid nodes): fan out builds and test suites across local Mac (macOS dmg/pkg/zip & iOS ipa), remote Linux (Linux appimage/deb/rpm & Android apk/aab), and remote Windows (exe/msix/zip), recording 64-char SHA256 digests;\n' +
-      '3. QA-Compliance (read-only): audit Apple App Store (2.1, 3.1.1, 5.4, 5.1.1(v)), Google Play Data Safety, and Windows MSIX identity alongside the SHA256 artifact ledger;\n' +
-      '4. Publisher (Human Approval Gate): pause at awaiting_human_approval for sign-off before opening the Distribution catalog PR, verifying public HTTP 200/302 + SHA256 parity, and emitting a redacted release report.',
+      'Act as AgentTeams Captain and launch the "5-Platform Build, Test & Release Loop" 4-stage DAG across canonical shipyard-products / shipyard-kit / cloud-neutral-infra repos:\n' +
+      '1. Preflight (read-only): verify pubspec.yaml version+build parity across macOS, iOS, Android, Windows, and Linux (strictly excluding HarmonyOS), validate Vault OIDC / Fastforge / signing readiness, and prevent immutable tag collisions;\n' +
+      '2. Builder (isolated worktree + hybrid nodes): fan out builds on macos-15/macos-latest (never retired macos-14; cancel duplicate main-push runs on tagged SHAs and recover hosted macOS pool timeouts via gh run rerun --failed), Linux (deb/rpm/tar.gz & Android apk/aab), and Windows (WiX 5.0.2 msi/zip with $LASTEXITCODE checks), recording 64-char SHA256 digests;\n' +
+      '3. QA-Compliance (read-only): audit Apple App Store (2.1, 3.1.1, 5.4, 5.1.1(v), keeping ?product=xconnect isolated from plugin tabs), Google Play Upload Key, Windows MSIX identity, SHA256 ledger, and verified native AGY/Codex/GPT Actions plugin manifests (excluding archived packages);\n' +
+      '4. Publisher (Human Approval Gate): pause at awaiting_human_approval before syncing dual-mirror R2/OSS stable release-matrix.json (registered in both portal channels-types.ts and gitops download-channels-configmap.yaml), dispatching shipyard-kit/distribution, verifying npm 0.0.0-stage promotion + HTTP 200/SHA256 parity, and emitting a redacted release report.',
     ...CURATED_SCENARIO_CONFIG_DIMENSIONS['multi-platform-release-loop'],
     source: 'curated',
   },
