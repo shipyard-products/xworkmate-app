@@ -28,8 +28,8 @@ afterEach(() => {
 })
 
 describe('AgentTeams Scenario Catalog domain & view', () => {
-  it('defines 10 curated AgentTeams scenario templates with unique ids, role flows, deliverables, plugins, skills, and workspaces', () => {
-    expect(CURATED_AGENT_TEAM_SCENARIOS).toHaveLength(10)
+  it('defines 11 curated AgentTeams scenario templates with unique ids, role flows, deliverables, plugins, skills, and workspaces', () => {
+    expect(CURATED_AGENT_TEAM_SCENARIOS).toHaveLength(11)
     expect(CURATED_AGENT_TEAM_SCENARIOS.map((item) => item.id)).toEqual([
       'sre-closed-loop',
       'daily-briefing-cron',
@@ -41,6 +41,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       'finops-cost-governance',
       'web-growth-seo-ads-loop',
       'static-analysis-arch-governance',
+      'pg-dba-audit-optimization',
     ])
 
     for (const template of CURATED_AGENT_TEAM_SCENARIOS) {
@@ -270,7 +271,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
   })
 
   it('filters scenarios by category and query across Chinese, English, roles, plugins, skills, and workspaces', () => {
-    expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'all' })).toHaveLength(10)
+    expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'all' })).toHaveLength(11)
     expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'engineering' }).map((s) => s.id)).toEqual([
       'multi-repo-pr-review',
       'multi-platform-release-loop',
@@ -471,14 +472,14 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     ]
 
     const merged = mergeAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, customList)
-    expect(merged).toHaveLength(11)
+    expect(merged).toHaveLength(12)
     expect(merged[0].titleZh).toBe('定制 SRE 闭环')
     expect(merged[0].source).toBe('custom')
-    expect(merged[10].id).toBe('custom-extra')
+    expect(merged[11].id).toBe('custom-extra')
     expect(CURATED_AGENT_TEAM_SCENARIOS[0].titleZh).toBe('观测驱动 SRE 自动闭环')
 
     const restored = mergeAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, [])
-    expect(restored).toHaveLength(10)
+    expect(restored).toHaveLength(11)
     expect(restored[0].titleZh).toBe('观测驱动 SRE 自动闭环')
   })
 
@@ -531,7 +532,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     expect(selectConversationPanel).toHaveBeenCalledTimes(2)
   })
 
-  it('renders 10 curated cards, human-gate badges, role chains, plugins, skills, workspaces, and bot-team.catalog extra slot cards', () => {
+  it('renders 11 curated cards, human-gate badges, role chains, plugins, skills, workspaces, and bot-team.catalog extra slot cards', () => {
     const html = renderToStaticMarkup(
       createElement(AgentTeamsCatalogSection, {
         locale: 'zh',
@@ -540,10 +541,10 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     )
 
     expect(html).toContain('data-xw-scenario-catalog="true"')
-    expect(html.match(/data-xw-scenario-card=/g)).toHaveLength(10)
-    expect(html.match(/data-xw-scenario-visual="true"/g)).toHaveLength(10)
-    expect(html.match(/data-xw-scenario-cover=/g)).toHaveLength(10)
-    expect(html.match(/data-xw-scenario-hover-detail=/g)).toHaveLength(10)
+    expect(html.match(/data-xw-scenario-card=/g)).toHaveLength(11)
+    expect(html.match(/data-xw-scenario-visual="true"/g)).toHaveLength(11)
+    expect(html.match(/data-xw-scenario-cover=/g)).toHaveLength(11)
+    expect(html.match(/data-xw-scenario-hover-detail=/g)).toHaveLength(11)
     expect(html).toContain('观测驱动 SRE 自动闭环')
     expect(html).toContain('每日值守巡检 &amp; 晨报生成')
     expect(html).toContain('多仓 PR 联合评审 &amp; 安全门禁')
@@ -591,8 +592,8 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
 
     expect(listener).toHaveBeenCalledTimes(1)
     expect(registry.getPluginTemplates()).toHaveLength(1)
-    expect(registry.getSnapshot()).toHaveLength(11)
-    expect(registry.getSnapshot()[10]).toMatchObject({
+    expect(registry.getSnapshot()).toHaveLength(12)
+    expect(registry.getSnapshot()[11]).toMatchObject({
       id: 'plugin-k8s-audit',
       source: 'plugin',
       ownerPluginId: '@community/dsh-k3s-ops',
@@ -604,7 +605,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
         registry,
       }),
     )
-    expect(htmlWithPlugin.match(/data-xw-scenario-card=/g)).toHaveLength(11)
+    expect(htmlWithPlugin.match(/data-xw-scenario-card=/g)).toHaveLength(12)
     expect(htmlWithPlugin).toContain('data-xw-scenario-plugin-source="@community/dsh-k3s-ops"')
 
     const precedenceMerged = mergeAgentTeamScenarios(
@@ -626,13 +627,13 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       ],
     )
     expect(precedenceMerged[0]).toMatchObject({ titleZh: '插件增强 SRE 闭环', source: 'plugin' })
-    expect(precedenceMerged[10]).toMatchObject({ titleZh: '用户覆盖插件模板', source: 'custom' })
+    expect(precedenceMerged[11]).toMatchObject({ titleZh: '用户覆盖插件模板', source: 'custom' })
 
     disposePlugin()
     unsubscribe()
     expect(listener).toHaveBeenCalledTimes(2)
     expect(registry.getPluginTemplates()).toHaveLength(0)
-    expect(registry.getSnapshot()).toHaveLength(10)
+    expect(registry.getSnapshot()).toHaveLength(11)
   })
 
   it('supports user-customizable pin selection, persistent pin order, pinned-first sorting, and SSR markers', () => {
@@ -774,5 +775,19 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     expect(staticArchHtml).toContain('data-xw-scenario-mcps="static-analysis-arch-governance"')
     expect(staticArchHtml).toContain('data-xw-scenario-channels="static-analysis-arch-governance"')
     expect(staticArchHtml).toContain('data-xw-scenario-collaboration="static-analysis-arch-governance"')
+
+    const pgDbaHtml = renderToStaticMarkup(
+      createElement(AgentTeamScenarioDetailView, {
+        template: CURATED_AGENT_TEAM_SCENARIOS[10],
+        locale: 'zh',
+        isPinned: false,
+        onBack: () => undefined,
+        onTogglePin: () => undefined,
+      }),
+    )
+    expect(pgDbaHtml).toContain('data-xw-scenario-detail="pg-dba-audit-optimization"')
+    expect(pgDbaHtml).toContain('data-xw-scenario-config-dims="pg-dba-audit-optimization"')
+    expect(pgDbaHtml).toContain('data-xw-scenario-mcps="pg-dba-audit-optimization"')
+    expect(pgDbaHtml).toContain('postgres-mcp')
   })
 })

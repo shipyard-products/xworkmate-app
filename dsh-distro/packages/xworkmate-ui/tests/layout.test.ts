@@ -123,8 +123,8 @@ describe('../src/layout/index.js', () => {
     expect(renderedBotTeam).not.toContain('data-slot="bot-team.status-cards"')
     expect(renderedBotTeam).not.toContain('data-slot="bot-team.sections"')
     expect(renderedBotTeam).toContain('data-xw-scenario-catalog="true"')
-    expect(renderedBotTeam.match(/data-xw-scenario-card=/g)).toHaveLength(10)
-    expect(renderedBotTeam.match(/data-xw-scenario-visual="true"/g)).toHaveLength(10)
+    expect(renderedBotTeam.match(/data-xw-scenario-card=/g)).toHaveLength(11)
+    expect(renderedBotTeam.match(/data-xw-scenario-visual="true"/g)).toHaveLength(11)
     expect(renderedBotTeam).not.toContain('data-xw-dbot-section="reserved"')
 
     const renderedSreDetail = renderToStaticMarkup(
@@ -206,7 +206,7 @@ describe('../src/layout/index.js', () => {
         registry: catalogRegistry as Parameters<typeof BotTeamPanel>[0]['registry'],
       }),
     )
-    expect(renderedWithProvidedPlugin.match(/data-xw-scenario-card=/g)).toHaveLength(11)
+    expect(renderedWithProvidedPlugin.match(/data-xw-scenario-card=/g)).toHaveLength(12)
     expect(renderedWithProvidedPlugin).toContain('插件注入的扩展场景')
     expect(renderedWithProvidedPlugin).toContain('data-xw-scenario-plugin-source="@community/dsh-ext"')
     disposePluginTemplate()
