@@ -72,6 +72,12 @@ EOF
     ;;
   macos)
     brew install cocoapods create-dmg
+    if ! command -v node >/dev/null 2>&1; then
+      brew install node
+    fi
+    if ! command -v pnpm >/dev/null 2>&1; then
+      brew install pnpm
+    fi
     ;;
   ios)
     brew install cocoapods
