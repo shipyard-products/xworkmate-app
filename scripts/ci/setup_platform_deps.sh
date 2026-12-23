@@ -72,12 +72,18 @@ EOF
     ;;
   macos)
     brew install cocoapods create-dmg
+    if ! command -v node >/dev/null 2>&1; then
+      brew install node
+    fi
+    if ! command -v pnpm >/dev/null 2>&1; then
+      brew install pnpm
+    fi
     ;;
   ios)
     brew install cocoapods
     ;;
   windows)
-    dotnet tool install --global wix --version 4.0.4
+    dotnet tool install --global wix --version 5.0.2
     echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
     ;;
   *)

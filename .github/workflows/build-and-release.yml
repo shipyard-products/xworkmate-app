@@ -171,14 +171,14 @@ jobs:
           - platform: macos
             arch: arm64
             package: dmg
-            runs_on: macos-14
+            runs_on: macos-15
             artifact_name: build-macos-arm64-dmg
             artifact_paths: |
               dist/macos/*.dmg
           - platform: macos
             arch: x86_64
             package: dmg
-            runs_on: macos-14
+            runs_on: macos-15
             artifact_name: build-macos-x86_64-dmg
             artifact_paths: |
               dist/macos/*.dmg
@@ -190,14 +190,14 @@ jobs:
             # GitHub expressions (true -> 1, 'true' -> NaN), making the guard
             # always true and building this release-only leg on every PR.
             release_only: "true"
-            runs_on: macos-14
+            runs_on: macos-15
             artifact_name: build-macos-arm64-pkg
             artifact_paths: |
               dist/macos-app-store/*.pkg
           - platform: ios
             arch: arm64
             package: ipa
-            runs_on: macos-14
+            runs_on: macos-15
             artifact_name: build-ios-arm64-ipa
             artifact_paths: |
               dist/ios/*.ipa
@@ -427,12 +427,12 @@ jobs:
           - target: obs_rpm
             runs_on: ubuntu-22.04
           - target: testflight_ios
-            runs_on: macos-14
+            runs_on: macos-15
             artifact_name: build-ios-arm64-ipa
             artifact_path: release-artifacts/build-ios-arm64-ipa
             testflight_platform: ios
           - target: testflight_macos
-            runs_on: macos-14
+            runs_on: macos-15
             artifact_name: build-macos-arm64-pkg
             artifact_path: release-artifacts/build-macos-arm64-pkg
             testflight_platform: macos
@@ -622,3 +622,83 @@ jobs:
             cask_args+=(--dry-run)
           fi
           bash ./scripts/ci/update_homebrew_cask.sh "${cask_args[@]}"
+
+  sync-release-matrix:
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.github_release_enabled == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write
+    needs:
+      - prepare
+      - build
+      - release
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: build-*
+          path: release-artifacts
+
+      - name: Flatten release artifacts for mirror sync
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-flat
+          find release-artifacts -type f -exec cp -f {} dist-flat/ \;
+          ls -lh dist-flat/
+
+      - name: Load Vault mirror & dispatch secrets
+        id: vault_mirrors
+        uses: hashicorp/vault-action@v4
+        with:
+          url: ${{ env.VAULT_ADDR }}
+          method: jwt
+          role: github-actions-xworkmate-app
+          jwtGithubAudience: vault
+          ignoreNotFound: true
+          secrets: |
+            kv/data/prod/platform/storage/cloudflare-r2 access_key_id | R2_ACCESS_KEY_ID ;
+            kv/data/prod/platform/storage/cloudflare-r2 secret_access_key | R2_SECRET_ACCESS_KEY ;
+            kv/data/prod/platform/storage/cloudflare-r2 bucket | R2_BUCKET ;
+            kv/data/prod/platform/storage/cloudflare-r2 endpoint | R2_ENDPOINT ;
+            kv/data/prod/platform/storage/aliyun-oss access_key_id | OSS_ACCESS_KEY_ID ;
+            kv/data/prod/platform/storage/aliyun-oss access_key_secret | OSS_ACCESS_KEY_SECRET ;
+            kv/data/prod/platform/storage/aliyun-oss bucket | OSS_BUCKET ;
+            kv/data/prod/platform/storage/aliyun-oss endpoint | OSS_ENDPOINT ;
+            kv/data/prod/platform/distribution/dispatch-token token | DISPATCH_TOKEN
+
+      - name: Sync dual mirrors & notify distribution hub
+        shell: bash
+        env:
+          R2_ACCESS_KEY_ID: ${{ steps.vault_mirrors.outputs.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ steps.vault_mirrors.outputs.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ steps.vault_mirrors.outputs.R2_BUCKET }}
+          R2_ENDPOINT: ${{ steps.vault_mirrors.outputs.R2_ENDPOINT }}
+          OSS_ACCESS_KEY_ID: ${{ steps.vault_mirrors.outputs.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ steps.vault_mirrors.outputs.OSS_ACCESS_KEY_SECRET }}
+          OSS_BUCKET: ${{ steps.vault_mirrors.outputs.OSS_BUCKET }}
+          OSS_ENDPOINT: ${{ steps.vault_mirrors.outputs.OSS_ENDPOINT }}
+          DISPATCH_TOKEN: ${{ steps.vault_mirrors.outputs.DISPATCH_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          DISPLAY_VERSION: ${{ needs.prepare.outputs.display_version }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            CHANNEL="latest"
+          else
+            CHANNEL="stable"
+          fi
+          bash ./scripts/ci/sync_release_mirrors.sh xworkmate "$RELEASE_TAG" dist-flat "$CHANNEL"
+
+      - name: Upload release matrix metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-matrix-metadata
+          path: |
+            dist-flat/release-matrix.json
+            dist-flat/release-manifest.json
+          if-no-files-found: error
