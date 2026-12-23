@@ -656,9 +656,9 @@ export const CURATED_AGENT_TEAM_SCENARIOS: readonly AgentTeamScenarioTemplate[] 
     titleEn: 'Open-Source PG DBA Audit & Optimization',
     coverImageUrl: CURATED_SCENARIO_ARTWORK['pg-dba-audit-optimization'],
     summaryZh:
-      '面向标准 PostgreSQL（16/17/18+，零 Supabase Cloud 锁定）的 4-Bot 只读诊断与优化闭环，联动 postgres-mcp（受限只读）、pg_stat_statements、pg_activity、PgHero、pgBadger、PEV2 与 Squawk/SQLFluff，覆盖锁等待止血、索引膨胀、外键缺索引与迁移防回归。',
+      '面向标准 PostgreSQL（17/18/19，零 Supabase Cloud 锁定）的 4-Bot 只读诊断与优化闭环，联动 postgres-mcp（受限只读）、pg_stat_statements、pg_activity、PgHero、pgBadger、PEV2 与 Squawk/SQLFluff，覆盖锁等待止血、索引膨胀、外键缺索引与迁移防回归。',
     summaryEn:
-      'Vendor-neutral 4-bot read-only audit & optimization loop for standard PostgreSQL (16/17/18+, zero Supabase Cloud lock-in), pairing restricted postgres-mcp, pg_stat_statements, pg_activity, PgHero, pgBadger, PEV2, and Squawk/SQLFluff for locks, bloat, missing FK indexes, and migration safety.',
+      'Vendor-neutral 4-bot read-only audit & optimization loop for standard PostgreSQL (17/18/19, zero Supabase Cloud lock-in), pairing restricted postgres-mcp, pg_stat_statements, pg_activity, PgHero, pgBadger, PEV2, and Squawk/SQLFluff for locks, bloat, missing FK indexes, and migration safety.',
     deliverableZh:
       'PG 健康/容量审计快照 + 慢SQL/锁等待/虚拟索引清单 + 隔离 worktree 迁移修复 PR + 人工审批检查单',
     deliverableEn:
