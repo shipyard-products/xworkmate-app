@@ -33,6 +33,9 @@ Compress-Archive -Path (Join-Path $sourceDir '*') -DestinationPath $zipPath
   -d SourceDir=$sourceDir `
   -d ProductVersion=$platformReleaseVersion `
   -o $msiPath
+if ($LASTEXITCODE -ne 0) {
+  throw "wix build failed with exit code $LASTEXITCODE"
+}
 
 if ($env:WINDOWS_PFX_BASE64 -and $env:WINDOWS_PFX_PASSWORD) {
   $certDir = Join-Path $env:RUNNER_TEMP "windows-signing"

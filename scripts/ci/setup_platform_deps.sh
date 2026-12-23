@@ -77,7 +77,7 @@ EOF
     brew install cocoapods
     ;;
   windows)
-    dotnet tool install --global wix --version 4.0.4
+    dotnet tool install --global wix --version 5.0.2
     echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
     ;;
   *)
