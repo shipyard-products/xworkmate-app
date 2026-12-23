@@ -647,6 +647,60 @@ export const CURATED_AGENT_TEAM_SCENARIOS: readonly AgentTeamScenarioTemplate[] 
     ...CURATED_SCENARIO_CONFIG_DIMENSIONS['static-analysis-arch-governance'],
     source: 'curated',
   },
+  {
+    id: 'pg-dba-audit-optimization',
+    category: 'data',
+    badgeZh: 'PG DBA',
+    badgeEn: 'PG DBA',
+    titleZh: '开源 PG DBA 工具矩阵审计与优化',
+    titleEn: 'Open-Source PG DBA Audit & Optimization',
+    coverImageUrl: CURATED_SCENARIO_ARTWORK['pg-dba-audit-optimization'],
+    summaryZh:
+      '面向标准 PostgreSQL（16/17/18+，零 Supabase Cloud 锁定）的 4-Bot 只读诊断与优化闭环，联动 postgres-mcp（受限只读）、pg_stat_statements、pg_activity、PgHero、pgBadger、PEV2 与 Squawk/SQLFluff，覆盖锁等待止血、索引膨胀、外键缺索引与迁移防回归。',
+    summaryEn:
+      'Vendor-neutral 4-bot read-only audit & optimization loop for standard PostgreSQL (16/17/18+, zero Supabase Cloud lock-in), pairing restricted postgres-mcp, pg_stat_statements, pg_activity, PgHero, pgBadger, PEV2, and Squawk/SQLFluff for locks, bloat, missing FK indexes, and migration safety.',
+    deliverableZh:
+      'PG 健康/容量审计快照 + 慢SQL/锁等待/虚拟索引清单 + 隔离 worktree 迁移修复 PR + 人工审批检查单',
+    deliverableEn:
+      'PG Health & Bloat Snapshot + Slow SQL/Lock/HypoPG Report + Isolated Worktree Migration PR + Human Sign-Off Checklist',
+    hasHumanGate: true,
+    roles: [
+      { id: 'pg-health-auditor', labelZh: 'PG-Health-Auditor (健康/膨胀/外键审计)', labelEn: 'PG-Health-Auditor (Health/Bloat/FK)' },
+      { id: 'query-lock-profiler', labelZh: 'Query-Lock-Profiler (慢SQL/锁/计划)', labelEn: 'Query-Lock-Profiler (Slow SQL/Locks)' },
+      { id: 'migration-fixer', labelZh: 'Migration-Fixer (迁移修复 · worktree)', labelEn: 'Migration-Fixer (Migration PR · worktree)' },
+      { id: 'dba-gatekeeper', labelZh: 'DBA-Gatekeeper (生产变更闸门)', labelEn: 'DBA-Gatekeeper (Human Gate)' },
+    ],
+    recommendedPlugins: [
+      { id: '@nanmicoder/dsh-agent-teams', label: 'AgentTeams', required: true },
+      { id: '@ai-workspace-lab/dsh-connectors', label: 'dsh-connectors (GitHub MCP)', required: true },
+      { id: 'dsh-deja', label: 'dsh-deja', required: true },
+      { id: 'dsh-slack', label: 'dsh-slack (可选审批播报)' },
+    ],
+    requiredSkills: [
+      { id: 'postgresql-development', label: 'postgresql-development', required: true },
+      { id: 'system-db-three-role-security', label: 'system-db-three-role-security', required: true },
+      { id: 'observability-slo-and-alerting', label: 'observability-slo-and-alerting' },
+      { id: 'backup-disaster-recovery-and-data-migration', label: 'backup-disaster-recovery-and-data-migration' },
+    ],
+    workspaces: [
+      { id: 'db-service-repo', labelZh: '数据库服务与迁移仓', labelEn: 'Database Service & Migrations Repo', pathHint: 'accounts', role: 'worktree', readOnly: false },
+      { id: 'knowledge-cases', labelZh: '复盘案例与 DBA 矩阵知识库', labelEn: 'Incident Cases & DBA Matrix Docs', pathHint: 'knowledge', role: 'reference', readOnly: true },
+    ],
+    promptZh:
+      '请作为 AgentTeams Captain 启动「开源 PG DBA 工具矩阵审计与优化」4-Bot 协同 DAG（标准 PostgreSQL 优先、零 Supabase Cloud 锁定、严禁超级用户与无审批写变更）：\n' +
+      '1. pg-health-auditor（只读系统视图审计）：查询 pg_stat_statements / pg_stat_user_tables / pg_stat_user_indexes / pg_stat_checkpointer，输出高频顺序扫描、零扫描索引、膨胀比、无主键表、缺失外键索引与参数基线（绝不含业务行数据）；\n' +
+      '2. query-lock-profiler（慢 SQL 与锁分析）：使用受限只读 postgres-mcp (--access-mode=restricted)、pg_activity、pg_locks / pg_blocking_pids()、PEV2 与 pgBadger 定位锁等待链、慢查询与虚拟索引收益；\n' +
+      '3. migration-fixer（隔离 worktree 迁移修复）：按向前兼容规范编写新迁移（CONCURRENTLY / NOT VALID / lock_timeout / 短路前置），通过 Squawk 阻断门禁、SQLFluff 规范检查与本地 PG17 manifest SHA-256 复验；\n' +
+      '4. dba-gatekeeper（人工审批闸门）：在执行 DROP INDEX CONCURRENTLY、历史备份表清理、分区归档或 ALTER SYSTEM 前停在人工确认闸门。',
+    promptEn:
+      'Act as AgentTeams Captain and launch the "Open-Source PG DBA Audit & Optimization" 4-bot DAG (standard PostgreSQL, zero Supabase Cloud lock-in, read-only audits only, human-gated mutations):\n' +
+      '1. pg-health-auditor (read-only catalog audit): query pg_stat_statements / pg_stat_user_tables / pg_stat_user_indexes / pg_stat_checkpointer to report seq scans, unused indexes, bloat ratios, PK-less tables, missing FK indexes, and parameter baseline (zero business rows);\n' +
+      '2. query-lock-profiler (slow SQL & lock profiler): use restricted postgres-mcp (--access-mode=restricted), pg_activity, pg_locks / pg_blocking_pids(), PEV2, and pgBadger to pinpoint blocking chains, slow queries, and hypothetical index gains;\n' +
+      '3. migration-fixer (isolated worktree): author forward-only safe migrations (CONCURRENTLY / NOT VALID / lock_timeout / fast-path guards), pass blocking Squawk + advisory SQLFluff lints, and re-qualify PG17 manifest SHA-256;\n' +
+      '4. dba-gatekeeper (human approval gate): pause for explicit human approval before DROP INDEX CONCURRENTLY, legacy table drops, partitioning cutovers, or ALTER SYSTEM changes.',
+    ...CURATED_SCENARIO_CONFIG_DIMENSIONS['pg-dba-audit-optimization'],
+    source: 'curated',
+  },
 ])
 
 export function normalizePinnedScenarioIds(pinnedIds: readonly string[]): readonly string[] {
