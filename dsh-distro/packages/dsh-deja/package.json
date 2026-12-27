@@ -3,8 +3,8 @@
   "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "XWorkmate curated distro peer wrapper pinning dsh-deja@0.25.2 (no duplicate dsh.bundle.patch).",
+  "description": "XWorkmate curated distro peer wrapper pinning dsh-deja@0.26.3 (no duplicate dsh.bundle.patch).",
   "dependencies": {
-    "dsh-deja": "0.25.6"
+    "dsh-deja": "0.26.3"
   }
 }

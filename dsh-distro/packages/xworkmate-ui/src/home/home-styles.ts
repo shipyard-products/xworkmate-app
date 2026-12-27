@@ -72,7 +72,7 @@ export const HOME_INJECTED_CSS = `
   padding: 0 8px;
   border-radius: var(--xw-radius-chip, 999px);
   border: 1px solid var(--dsw-alias-border-l2, var(--xw-border-subtle, #E4E8F0));
-  background: var(--dsw-specific-surface-primary, var(--xw-surface-primary, #FFFFFF));
+  background: var(--dsw-alias-bg-layer-1, var(--xw-surface-primary, #FFFFFF));
   color: var(--dsw-alias-label-secondary, var(--xw-text-secondary, #667085));
   font: inherit;
   font-size: 11px;

@@ -3,8 +3,8 @@
   "version": "1.2.0",
   "private": true,
   "type": "module",
-  "description": "XWorkmate curated distro peer wrapper pinning @linxin666/dsh-client-ui-task-board@0.4.22 (no duplicate dsh.bundle.patch).",
+  "description": "XWorkmate curated distro peer wrapper pinning @linxin666/dsh-client-ui-task-board@0.4.41 (no duplicate dsh.bundle.patch).",
   "dependencies": {
-    "@linxin666/dsh-client-ui-task-board": "0.4.26"
+    "@linxin666/dsh-client-ui-task-board": "0.4.41"
   }
 }

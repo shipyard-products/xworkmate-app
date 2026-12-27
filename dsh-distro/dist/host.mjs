@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const RUNTIME_DIR = resolve(__dirname, '..')
 const UNDECIDED_BUILD = 'set this to true or false'
+const RETIRED_BUNDLED_PLUGINS = new Set(['@deepseek-ai/dsh-cua-bundle'])
 
 function isTruthyEnvFlag(value) {
   if (typeof value !== 'string') {
@@ -163,6 +164,9 @@ export function syncProfilePackageJson(
     : {}
   const extraDeps = {}
   for (const [key, val] of Object.entries(existingDeps)) {
+    if (RETIRED_BUNDLED_PLUGINS.has(key)) {
+      continue
+    }
     if (!Object.hasOwn(bundledDeps, key)) {
       extraDeps[key] = resolveWorkspaceSpecifier(key, val, bundledNodeModules)
     }
@@ -173,7 +177,7 @@ export function syncProfilePackageJson(
     : []
   const mergedBundles = [...bundledBundles]
   for (const b of existingBundles) {
-    if (typeof b === 'string' && !mergedBundles.includes(b)) {
+    if (typeof b === 'string' && !RETIRED_BUNDLED_PLUGINS.has(b) && !mergedBundles.includes(b)) {
       mergedBundles.push(b)
     }
   }

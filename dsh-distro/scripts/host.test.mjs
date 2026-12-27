@@ -210,6 +210,55 @@ test('syncProfilePackageJson preserves user plugins and refreshes bundled link p
   }
 })
 
+test('syncProfilePackageJson strips retired bundled plugins from existing user profiles', () => {
+  const root = createTempDir('xworkmate-host-test-')
+  try {
+    const { bundledProfileDir, bundledNodeModules } = createFakeRuntime(root)
+    const targetDir = join(root, 'target-profile')
+    mkdirSync(targetDir, { recursive: true })
+    const targetPkgPath = join(targetDir, 'package.json')
+
+    writeFileSync(
+      targetPkgPath,
+      JSON.stringify(
+        {
+          name: 'xworkmate-distro-profile',
+          private: true,
+          dependencies: {
+            '@deepseek-ai/dsh': '0.3.0-rc.1',
+            '@deepseek-ai/dsh-cua-bundle': '0.3.0-rc.1',
+            'user-custom-plugin': '1.0.0',
+          },
+          dsh: {
+            profile: {
+              bundles: [
+                '@deepseek-ai/dsh-cua-bundle',
+                'user-custom-plugin',
+              ],
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    )
+
+    syncProfilePackageJson(
+      join(bundledProfileDir, 'package.json'),
+      targetPkgPath,
+      bundledNodeModules,
+    )
+
+    const written = JSON.parse(readFileSync(targetPkgPath, 'utf8'))
+    assert.equal(written.dependencies['@deepseek-ai/dsh-cua-bundle'], undefined)
+    assert.ok(!written.dsh.profile.bundles.includes('@deepseek-ai/dsh-cua-bundle'))
+    assert.equal(written.dependencies['user-custom-plugin'], '1.0.0')
+    assert.ok(written.dsh.profile.bundles.includes('user-custom-plugin'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('syncProfileAllowBuilds seeds bundled build approvals and preserves user settings', () => {
   const root = createTempDir('xworkmate-host-test-')
   try {

@@ -3,8 +3,8 @@
   "version": "1.2.6",
   "private": true,
   "type": "module",
-  "description": "XWorkmate curated distro peer wrapper pinning dsh-slack@0.7.1 (no duplicate dsh.bundle.patch).",
+  "description": "XWorkmate curated distro peer wrapper pinning dsh-slack@0.7.2 (no duplicate dsh.bundle.patch).",
   "dependencies": {
-    "dsh-slack": "0.7.1"
+    "dsh-slack": "0.7.2"
   }
 }

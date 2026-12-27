@@ -320,13 +320,7 @@ function main() {
       .map((line) => line.trim())
       .filter(Boolean)
 
-    const unexpectedDiagnostics = stderrLines.filter((line) => {
-      // @deepseek-ai/dsh-cua-bundle is darwin-only by manifest; ignore expected non-darwin platform skip.
-      if (process.platform !== 'darwin' && line.includes('"@deepseek-ai/dsh-cua-bundle"') && line.includes('platform')) {
-        return false
-      }
-      return true
-    })
+    const unexpectedDiagnostics = stderrLines
 
     if (unexpectedDiagnostics.length > 0) {
       throw new Error(

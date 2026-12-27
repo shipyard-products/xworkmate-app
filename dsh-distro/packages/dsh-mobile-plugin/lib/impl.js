@@ -533,7 +533,7 @@ function apply(ctx) {
       const ingressPort = ingressGuard.ingressPortOf(state)
       const { fallbackReason, routeIssue } = ingressGuard.routeIssueOf({
         signals, ingressPort, hasUsableRoute: hasUsableRoute(),
-        cloudflareAvailable: cloudflare.status().available === true,
+        cloudflareAvailable: cloudflare.status()?.available === true,
         portLocked: Boolean(portLock()), externalTarget: forwardingConfigured() || Boolean(state.manualLanUrl || state.manualIpv6Url || state.manualTcpUrl),
         provider: state.zeroNewsUrl ? 'zeronews' : '', hasLegacyTunnel: Boolean(state.zeroNewsUrl),
         legacyTunnelPort: tunnelPortFor('zeronews'),
@@ -572,8 +572,8 @@ function apply(ctx) {
   }
 
   const frpRunner = { shouldAutoStart: () => false, status: () => ({ available: false, enabled: false, running: false, pid: null, error: '', startedAt: 0, configPresent: false }), start: async () => {}, stop: async () => {}, syncLocalPort: async () => {}, importConfig: async () => {}, dispose: async () => {}, setAddressListener: () => {} }
-  const cloudflare = { status: () => null, start: async () => ({ ok: false }), stop: async () => ({ ok: true }), reconcile: async () => {}, syncLocalPort: async () => {} }
-  const cloudflareNamed = { status: () => null, connect: async () => ({ ok: false }), disconnect: async () => ({ ok: true }), remove: async () => ({ ok: true }), syncLocalPort: async () => {} }
+  const cloudflare = { status: () => ({ available: false, running: false, url: '', error: '' }), start: async () => ({ ok: false }), stop: async () => ({ ok: true }), reconcile: async () => {}, syncLocalPort: async () => {} }
+  const cloudflareNamed = { status: () => ({ available: false, running: false, configured: false, url: '', error: '' }), connect: async () => ({ ok: false }), disconnect: async () => ({ ok: true }), remove: async () => ({ ok: true }), syncLocalPort: async () => {} }
   forwardingConfigured = () => false
   syncNetwork = () => {
     control.sync()

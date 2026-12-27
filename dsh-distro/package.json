@@ -14,8 +14,8 @@
     "verify:distro": "node scripts/verify-distro.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/schemastery": "~3.20.0",
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/schemastery": "~3.21.0",
     "js-yaml": "^4.1.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"

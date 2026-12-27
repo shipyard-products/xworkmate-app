@@ -1,12 +1,12 @@
 ---
 name: xworkmate-dsh-distro-setup
 description: >-
-  在不修改任何 @deepseek-ai/* 内核的前提下，在 DeepSeek Harness（DSH）profile 中完整复现 XWorkmate 发行版（v1.2.0，基准内核 @deepseek-ai/dsh@0.2.2-rc.5）的全部 23 个插件、compatibility.json 与 cordis.patch.yml 定制配置并执行全链路验收。适用于 DeepSeek App、Codex App、Antigravity App 与 Claude Code 公共调用。
+  在不修改任何 @deepseek-ai/* 内核的前提下，在 DeepSeek Harness（DSH）profile 中完整复现 XWorkmate 发行版（v1.2.6，基准内核 @deepseek-ai/dsh@0.4.0-rc.1）的全部插件、compatibility.json 与 cordis.patch.yml 定制配置并执行全链路验收。适用于 DeepSeek App、Codex App、Antigravity App 与 Claude Code 公共调用。
 ---
 
 # XWorkmate DSH Distro Setup & Verification Skill
 
-请在不修改任何 `@deepseek-ai/*` 内核代码的前提下，在当前（或本机目标）DeepSeek Harness（DSH）profile 中完整复现 **XWorkmate 发行版（v1.2.0，基准内核 `@deepseek-ai/dsh@0.2.2-rc.5`）** 的全部插件、全部 `cordis.patch.yml` 定制配置与兼容性覆写，并在安装后逐项验收。
+请在不修改任何 `@deepseek-ai/*` 内核代码的前提下，在当前（或本机目标）DeepSeek Harness（DSH）profile 中完整复现 **XWorkmate 发行版（v1.2.6，基准内核 `@deepseek-ai/dsh@0.4.0-rc.1`）** 的全部插件、全部 `cordis.patch.yml` 定制配置与兼容性覆写，并在安装后逐项验收。
 
 > **执行纪律**：
 > - 先定位目标 profile 目录（如 `~/.dsh/profiles/desktop`）并备份原有 `package.json`、`cordis.patch.yml` 与 `compatibility.json`；
@@ -19,20 +19,22 @@ description: >-
 
 ### 1. 官方与社区 npm 公共插件（12 个，直接从 npm 安装）
 
+> 注：自 DSH `0.4.0-rc.1` 起，原独立的 `@deepseek-ai/dsh-cua-bundle` 已并入 `@deepseek-ai/dsh-web-app` 内置 `./cua.patch.yml`，无需单独安装。
+
 请按精确版本安装并启用：
 
-1. `dsh-better-sidebar@0.33.0`（增强右侧栏 + 底部终端）
-2. `@deepseek-ai/dsh-cua-bundle@0.2.2-rc.5`（仅 macOS：Computer Use）
-3. `@goodandready/dsh-ollama-cloud-provider@0.1.42`（Ollama Cloud 模型提供方）
-4. `@deepseek-ai/dsh-subagent-claude-code@0.2.2-rc.5`（Claude Code 子智能体）
-5. `dsh-chat-import@0.26.9`（从 25+ 工具导入历史会话）
-6. `@nanmicoder/dsh-agent-teams@0.1.31`（多智能体 AgentTeams 协同树）
-7. `ds-harness-remote@0.6.8`（远程桌面 / 节点加密隧道）
-8. `dsh-deja@0.25.2`（`/deja` 本地跨会话记忆召回）
-9. `@linxin666/dsh-client-ui-task-board@0.4.22`（会话任务看板）
-10. `dshmarket@1.85.1`（插件市场）
-11. `@deepseek-ai/dsh-browser-use@0.2.2-rc.5`（Browser-Use 核心，由 `dsh-browser-use-bundle` 挂载）
-12. `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.2.2-rc.5`（Playwright MCP，由 `dsh-browser-use-bundle` 挂载）
+1. `dsh-better-sidebar@0.36.0`（增强右侧栏 + 底部终端）
+2. `@goodandready/dsh-ollama-cloud-provider@0.1.46`（Ollama Cloud 模型提供方；因上游 `engines.dsh` 上限为 `<0.4.0-0`，需加入 `compatibility.json`）
+3. `@deepseek-ai/dsh-subagent-claude-code@0.4.0-rc.1`（Claude Code 子智能体）
+4. `dsh-chat-import@0.27.3`（从 25+ 工具导入历史会话）
+5. `@nanmicoder/dsh-agent-teams@0.1.34`（多智能体 AgentTeams 协同树）
+6. `ds-harness-remote@0.6.12`（远程桌面 / 节点加密隧道）
+7. `dsh-deja@0.26.3`（`/deja` 本地跨会话记忆召回）
+8. `dsh-slack@0.7.2`（Slack Socket Mode 双向收件箱与通知）
+9. `@linxin666/dsh-client-ui-task-board@0.4.41`（会话任务看板）
+10. `dshmarket@1.89.1`（插件市场）
+11. `@deepseek-ai/dsh-browser-use@0.4.0-rc.1`（Browser-Use 核心，由 `dsh-browser-use-bundle` 挂载）
+12. `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-rc.1`（Playwright MCP，由 `dsh-browser-use-bundle` 挂载）
 
 ### 2. XWorkmate 定制扩展插件（按依赖顺序安装）
 
@@ -61,8 +63,8 @@ description: >-
 
 ```json
 {
-  "@linxin666/dsh-client-ui-task-board@0.4.22": [
-    "0.2.2-rc.5"
+  "@goodandready/dsh-ollama-cloud-provider@0.1.46": [
+    "0.4.0-rc.1"
   ]
 }
 ```
