@@ -1,12 +1,12 @@
 ---
 name: xworkmate-dsh-distro-setup
 description: >-
-  在不修改任何 @deepseek-ai/* 内核的前提下，在 DeepSeek Harness（DSH）profile 中完整复现 XWorkmate 发行版（v1.2.6，基准内核 @deepseek-ai/dsh@0.4.0-rc.1）的全部插件、compatibility.json 与 cordis.patch.yml 定制配置并执行全链路验收。适用于 DeepSeek App、Codex App、Antigravity App 与 Claude Code 公共调用。
+  在不修改任何 @deepseek-ai/* 内核的前提下，在 DeepSeek Harness（DSH）profile 中完整复现 XWorkmate 发行版（v1.2.7，基准内核 @deepseek-ai/dsh@0.4.0-rc.1）的全部插件、compatibility.json 与 cordis.patch.yml 定制配置并执行全链路验收。适用于 DeepSeek App、Codex App、Antigravity App 与 Claude Code 公共调用。
 ---
 
 # XWorkmate DSH Distro Setup & Verification Skill
 
-请在不修改任何 `@deepseek-ai/*` 内核代码的前提下，在当前（或本机目标）DeepSeek Harness（DSH）profile 中完整复现 **XWorkmate 发行版（v1.2.6，基准内核 `@deepseek-ai/dsh@0.4.0-rc.1`）** 的全部插件、全部 `cordis.patch.yml` 定制配置与兼容性覆写，并在安装后逐项验收。
+请在不修改任何 `@deepseek-ai/*` 内核代码的前提下，在当前（或本机目标）DeepSeek Harness（DSH）profile 中完整复现 **XWorkmate 发行版（v1.2.7，基准内核 `@deepseek-ai/dsh@0.4.0-rc.1`）** 的全部插件、全部 `cordis.patch.yml` 定制配置与兼容性覆写，并在安装后逐项验收。
 
 > **执行纪律**：
 > - 先定位目标 profile 目录（如 `~/.dsh/profiles/desktop`）并备份原有 `package.json`、`cordis.patch.yml` 与 `compatibility.json`；
