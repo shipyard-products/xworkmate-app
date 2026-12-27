@@ -3,6 +3,7 @@ import z from '@deepseek-ai/schemastery'
 import { AccountsSvcPlusClient, AccountsSvcPlusError } from './accounts-client.js'
 import { SvcPlusCredentialStore, type SvcPlusNativeKeychain } from './credential-store.js'
 import { applyAccountRoutes } from './routes.js'
+import { applyReverseSsoMiddleware } from './reverse-sso.js'
 import {
   DEFAULT_ACCOUNTS_BASE_URL,
   type ManagedBridgeAuth,
@@ -18,6 +19,13 @@ import { redactSecrets, validateServiceUrl } from './url-policy.js'
 export { AccountsSvcPlusClient, AccountsSvcPlusError } from './accounts-client.js'
 export { SvcPlusCredentialStore, type SvcPlusNativeKeychain, type SvcPlusCredentialStoreOptions } from './credential-store.js'
 export { applyAccountRoutes } from './routes.js'
+export {
+  applyReverseSsoMiddleware,
+  buildLoginRedirectUrl,
+  isIdentityAllowed,
+  parseCookieValue,
+  resolveReverseSsoConfig,
+} from './reverse-sso.js'
 export {
   ServiceUrlValidationError,
   isLoopbackHttpUrl,
@@ -524,7 +532,32 @@ export class SvcPlusAccountService extends Service {
 
 export function apply(ctx: Context, config: Partial<SvcPlusAccountConfig> = {}): void {
   const service = new SvcPlusAccountService(ctx, config)
-  onServiceAvailable(ctx, 'webServer', (webCtx) => applyAccountRoutes(webCtx, { service }))
+  let connectionRef: unknown
+  let authSvcRef: unknown
+  onServiceAvailable(ctx, 'connection:authentication', (authCtx) => {
+    authSvcRef = (authCtx as unknown as { get?: (key: string) => unknown }).get?.('connection:authentication')
+    return () => {
+      authSvcRef = undefined
+    }
+  })
+  onServiceAvailable(ctx, 'connection', (connCtx) => {
+    connectionRef = (connCtx as unknown as { get?: (key: string) => unknown }).get?.('connection')
+      ?? (connCtx as unknown as { connection?: unknown }).connection
+    return () => {
+      connectionRef = undefined
+    }
+  })
+  onServiceAvailable(ctx, 'webServer', (webCtx) => {
+    const disposeRoutes = applyAccountRoutes(webCtx, { service })
+    const disposeSso = applyReverseSsoMiddleware(webCtx, {
+      getConnection: () => connectionRef,
+      getAuthService: () => authSvcRef,
+    })
+    return () => {
+      disposeSso()
+      disposeRoutes()
+    }
+  })
 
   ctx.effect(() => {
     void service.initialize({ restoreSession: config.restoreOnStartup !== false })
