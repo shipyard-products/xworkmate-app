@@ -1138,6 +1138,150 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
         'When postgres-mcp or direct connectivity is unavailable, degrade cleanly to read-only psql catalog scripts (pg_stat_statements / pg_stat_user_* / pg_locks / pg_stat_checkpointer) plus pg_activity / pgBadger / PgHero / PEV2 and local squawk / sqlfluff CLIs',
     },
   },
+  'chaos-mesh-resilience-drill': {
+    knowledgeBases: [
+      {
+        id: 'chaos-mesh-gitops-playbooks',
+        labelZh: 'Chaos Mesh 2.8.10 GitOps 演练手册与最小爆炸半径规范',
+        labelEn: 'Chaos Mesh 2.8.10 GitOps Playbooks & Blast-Radius Spec',
+        sourceHint: 'gitops/testing/chaos-experiments',
+        scope: 'shared',
+        readOnly: true,
+      },
+      {
+        id: 'chaos-slo-oom-baselines',
+        labelZh: 'SLO 阈值、OOMKilled (137) 基线与恢复 Runbook',
+        labelEn: 'SLO Thresholds, OOMKilled (137) Baselines & Recovery Runbooks',
+        sourceHint: 'observability.svc.plus/runbooks',
+        scope: 'shared',
+        readOnly: true,
+      },
+      {
+        id: 'deja-chaos-postmortems',
+        labelZh: '/deja 历史混沌演练与故障自愈复盘库',
+        labelEn: '/deja Chaos Drill & Self-Healing Postmortems',
+        sourceHint: 'dsh-deja',
+        scope: 'local',
+        readOnly: false,
+      },
+    ],
+    automations: [
+      {
+        id: 'weekly-isolated-chaos-drill',
+        labelZh: '每周三 03:00 隔离环境最小爆炸半径混沌演练',
+        labelEn: 'Weekly Wednesday 03:00 Isolated Minimum-Blast-Radius Chaos Drill',
+        schedule: '0 3 * * 3',
+        owner: 'xworkmate',
+        mode: 'human-gated',
+      },
+      {
+        id: 'chaos-crd-dryrun-gate',
+        labelZh: 'Chaos CRD 服务端 dry-run 与 GitOps Kustomize 校验',
+        labelEn: 'Chaos CRD Server Dry-Run & GitOps Kustomize Validation',
+        schedule: 'manual',
+        owner: 'shared',
+        mode: 'read-only',
+      },
+      {
+        id: 'chaos-remediation-gate',
+        labelZh: '演练暂停、资源限额调整与自愈 PR 人工审批门禁',
+        labelEn: 'Human-Gated Drill Pause, Limit Tuning & Remediation PR',
+        schedule: 'manual',
+        owner: 'xworkmate',
+        mode: 'human-gated',
+      },
+    ],
+    taskIngestions: [
+      {
+        id: 'guance-chaos-webhook-alert',
+        labelZh: '观测云 / Obsy 异常与恢复事件 Webhook 接入',
+        labelEn: 'Guance / Obsy Anomaly & Recovery Webhook Alert',
+        source: 'Guance / Obsy Webhook',
+        triggerType: 'webhook',
+        targetHint: 'resilience-verifier',
+      },
+      {
+        id: 'user-feedback-chaos-repro',
+        labelZh: '用户反馈卡顿或边缘断流故障复现 Brief',
+        labelEn: 'User-Reported Latency or Edge-Drop Repro Brief',
+        source: 'XWorkmate Chaos Brief',
+        triggerType: 'manual',
+        targetHint: 'chaos-designer',
+      },
+      {
+        id: 'pre-release-resilience-poll',
+        labelZh: '发版前韧性基线与 FluxCD 演练清单轮询',
+        labelEn: 'Pre-Release Resilience Baseline & FluxCD Manifest Poll',
+        source: 'GitHub Actions / FluxCD',
+        triggerType: 'poll',
+        targetHint: 'fault-injector',
+      },
+    ],
+    mcpServices: [
+      {
+        id: 'dsh-connector-owl',
+        label: '观测云 Owl MCP (hk-commercial)',
+        endpoint: 'https://beakro.guance.com/',
+        authRef: 'Vault KV v2 (hk-commercial)',
+        readOnly: true,
+        required: true,
+      },
+      {
+        id: 'dsh-connector-otel-prom',
+        label: 'VictoriaMetrics / PromQL MCP',
+        endpoint: 'dsh-connector-otel-prom',
+        authRef: 'Vault KV v2',
+        readOnly: true,
+        required: false,
+      },
+      {
+        id: 'github-mcp',
+        label: 'GitHub MCP',
+        endpoint: 'https://api.githubcopilot.com/mcp/',
+        authRef: 'GITHUB_TOKEN / OIDC',
+        readOnly: true,
+        required: true,
+      },
+    ],
+    messageChannels: [
+      {
+        id: 'dsh-chaos-thread',
+        labelZh: 'XWorkmate 混沌演练主会话 Thread',
+        labelEn: 'XWorkmate Chaos Drill Thread',
+        provider: 'dsh',
+        target: '#chaos-drill',
+        botIdentity: '@Chaos-Captain',
+        mode: 'Local Session Thread',
+      },
+      {
+        id: 'slack-chaos-gate',
+        labelZh: 'Slack #sre-chaos（可选 · 人工审批与演练播报）',
+        labelEn: 'Slack #sre-chaos (Optional · Approval Gate & Broadcast)',
+        provider: 'slack',
+        target: '#sre-chaos',
+        botIdentity: '@XWorkmate Chaos',
+        mode: '可选 · Socket Mode (dsh-slack)',
+        authRef: 'DSH_SLACK_TOKEN（可选）',
+      },
+    ],
+    collaboration: {
+      topologyZh:
+        'chaos-designer (最小爆炸半径实验与 GitOps CRD) -> fault-injector (OrbStack/K8s 注错与干跑) -> resilience-verifier (观测云/Owl/PromQL 核验) -> chaos-gatekeeper (暂停/回退/PR 人工闸门)',
+      topologyEn:
+        'chaos-designer (Min-Blast-Radius CRD Design) -> fault-injector (OrbStack/K8s Dry-Run & Inject) -> resilience-verifier (Guance/Owl/PromQL Verify) -> chaos-gatekeeper (Human Pause/PR Gate)',
+      threadIsolation: true,
+      mentionOnly: true,
+      maxBotRelays: 4,
+      approvalGateZh:
+        '未经人工审批禁止对生产命名空间注错；暂停演练需打标 experiment.chaos-mesh.org/pause="true"，修改 resources.limits 或合并 GitOps PR 前通过 dsh-mobile-plugin / Slack 确认',
+      approvalGateEn:
+        'No production namespace injection without approval; pause drills via experiment.chaos-mesh.org/pause="true" and confirm resources.limits or GitOps PR merges via dsh-mobile-plugin / Slack',
+      offlineDegradationZh:
+        '当远程 MCP 离线时，自动降级为 macOS OrbStack 本地 chaos-lab 命名空间与 CLI 工具链（orbctl / docker / helm / kubectl / kustomize / kubeconform / flux-local / k6；注意 chaosctl 自 Chaos Mesh 2.8.0 起已移除）完成验证',
+      offlineDegradationEn:
+        'When remote MCPs are offline, degrade cleanly to the local macOS OrbStack chaos-lab namespace and CLIs (orbctl / docker / helm / kubectl / kustomize / kubeconform / flux-local / k6; note chaosctl was removed in Chaos Mesh 2.8.0)',
+    },
+  },
 })
 
 function str(value: unknown): string {
