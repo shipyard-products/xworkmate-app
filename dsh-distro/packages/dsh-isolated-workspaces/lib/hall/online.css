@@ -1,0 +1,14 @@
+/* Part of the existing workspace-only block. The host owns the only surface. */
+.wsa-root .wsa-online { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; padding-block:12px; border-block:1px solid var(--wa-border); overflow-wrap:anywhere }
+.wsa-root .wsa-online-fields { display:flex; align-items:end; flex-wrap:wrap; gap:12px }
+.wsa-root .wsa-online-fields label { flex:1 1 200px; min-width:0; grid-template-columns:minmax(0,1fr) }
+.wsa-root .wsa-online-fields :is(input,select) { box-sizing:border-box; width:100% }
+.wsa-root .wsa-online [data-online-name] { padding-block:12px; border-top:1px solid var(--wa-border) }
+.wsa-root .wsa-online [data-online-name]:hover { background:var(--wa-hover) }
+.wsa-root .wsa-online .dshws-btn-danger { color:color-mix(in srgb,#dc2626 42%,var(--dsw-alias-label-primary,#f3f4f6)) }
+.wsa-root .wsa-online :is(button:enabled:active,input:enabled:hover,select:enabled:hover) { box-shadow:inset 0 0 0 1px currentColor }
+.wsa-root .wsa-online-review { padding:12px; background:var(--wa-blue) }
+.wsa-root .wsa-online-review dl { display:grid; gap:6px; margin:12px 0 0; font-size:14px }
+.wsa-root .wsa-online-review dl>div { display:flex; flex-wrap:wrap; gap:4px 12px }
+.wsa-root .wsa-online-review dt { flex:0 0 10em; color:var(--wa-muted) }
+.wsa-root .wsa-online-review dd { flex:1 1 200px; min-width:0; margin:0; white-space:pre-wrap; font-family:var(--hall-mono,Consolas,monospace) }
