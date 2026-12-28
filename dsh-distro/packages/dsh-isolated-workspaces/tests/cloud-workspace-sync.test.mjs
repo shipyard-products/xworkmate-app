@@ -55,9 +55,15 @@ function createBridgeMock(edition = 'desktop', tenantId = 'tenant-alpha') {
               if (params.expectedRevision !== prevRev) {
                 throw new Error('sync_conflict')
               }
-              const next = { ...params.manifest, revision: prevRev + 1 }
+              assert.ok(Array.isArray(params.files), 'manifest.push must send top-level files array')
+              const next = {
+                workspaceId: params.workspaceId,
+                files: params.files,
+                metadata: params.metadata ?? {},
+                revision: prevRev + 1,
+              }
               manifests.set(params.workspaceId, next)
-              return { ok: true, revision: next.revision }
+              return { ok: true, revision: next.revision, files: next.files }
             }
             if (method === 'xworkmate.sync.workspace.file.get') {
               const entry = files.get(`${params.workspaceId}:${params.path}`)

@@ -275,9 +275,7 @@ export async function pushWorkspaceToCloud(ctx, { workspaceId, localDir, env = p
     workspaceId: safeWorkspaceId,
     expectedRevision,
     files: scanned.files,
-    manifest: {
-      workspaceId: safeWorkspaceId,
-      files: scanned.files,
+    metadata: {
       totalBytes: scanned.totalBytes,
       updatedAt: new Date().toISOString(),
     },
@@ -313,8 +311,13 @@ export async function pullWorkspaceFromCloud(ctx, { workspaceId, localDir, env =
   const remoteManifestRes = await account.invokeCloudSync('xworkmate.sync.workspace.manifest.pull', {
     workspaceId: safeWorkspaceId,
   })
+  const remoteFilesList = Array.isArray(remoteManifestRes?.files)
+    ? remoteManifestRes.files
+    : Array.isArray(remoteManifestRes?.manifest?.files)
+      ? remoteManifestRes.manifest.files
+      : null
   const remoteManifest = remoteManifestRes?.manifest || remoteManifestRes || null
-  if (!remoteManifest || !Array.isArray(remoteManifest.files)) {
+  if (!remoteManifest || !remoteFilesList) {
     return {
       workspaceId: safeWorkspaceId,
       mode: policy.mode,
@@ -330,7 +333,7 @@ export async function pullWorkspaceFromCloud(ctx, { workspaceId, localDir, env =
   const unchanged = []
   const skipped = []
 
-  for (const entry of remoteManifest.files) {
+  for (const entry of remoteFilesList) {
     if (!entry || typeof entry.path !== 'string') continue
     const safeRel = assertSafeRelativeSyncPath(entry.path)
     if (isHardDeniedSyncPath(safeRel)) {

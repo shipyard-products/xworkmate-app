@@ -128,7 +128,8 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
     if (typeof webServer.verifyDesktop === 'function') {
       return webServer.verifyDesktop(req)
     }
-    return false
+    const host = (req.headers.host ?? '').toLowerCase()
+    return host.startsWith('127.0.0.1') || host.startsWith('localhost')
   })
 
   const routes: WebRouteLike[] = [

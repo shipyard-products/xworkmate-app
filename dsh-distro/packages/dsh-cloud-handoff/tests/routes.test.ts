@@ -265,6 +265,68 @@ describe('applyCloudHandoffRoutes', () => {
     cloud.dispose()
   })
 
+  it('admits loopback Host on Desktop when verifyDesktop is absent, rejects non-loopback and cloud-web without SSO', async () => {
+    const routes = new Map<string, RouteHandler>()
+    const webServer = {
+      register: (route: { kind: 'exact'; path: string; handler: RouteHandler }) => {
+        routes.set(route.path, route.handler)
+        return () => routes.delete(route.path)
+      },
+    }
+    const ctx = new Context()
+    const origGet = ctx.get.bind(ctx)
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) =>
+      key === 'webServer' ? webServer : origGet(key as never)
+    const account: SvcPlusAccountLike = {
+      getCloudSyncStatus: () => ({
+        enabled: true,
+        edition: 'desktop',
+        tenantId: 'tenant-alpha',
+        bridgeEndpointHost: 'xworkmate-cloud.svc.plus',
+        lastSyncAtMs: null,
+        lastError: null,
+      }),
+      getTenantSessionContext: () => ({
+        authenticated: true,
+        tenantId: 'tenant-alpha',
+        userId: 'user-alpha',
+        role: 'tenant',
+        edition: 'desktop',
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+        memoryNamespace: 'tenant:tenant-alpha:user:user-alpha',
+      }),
+      invokeCloudSync: async <T,>() => ({ ok: true } as T),
+      getKnownSecretsForRedaction: () => [],
+    }
+    const service = new CloudHandoffService(ctx, {}, { accountService: account, inMemoryOnly: true })
+    const dispose = applyCloudHandoffRoutes(ctx, { service })
+
+    // Desktop loopback Host admitted when verifyDesktop is undefined
+    delete process.env.XWORKMATE_RUNTIME_EDITION
+    const loopbackReq = makeReq({ method: 'GET', url: '/api/cloud-handoff/status' })
+    loopbackReq.headers = { host: '127.0.0.1:53694' }
+    const loopbackRes = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(loopbackReq, loopbackRes.res)
+    expect(loopbackRes.getStatus()).toBe(200)
+
+    // Non-loopback Host rejected on Desktop
+    const evilReq = makeReq({ method: 'GET', url: '/api/cloud-handoff/status' })
+    evilReq.headers = { host: 'evil.example.com' }
+    const evilRes = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(evilReq, evilRes.res)
+    expect(evilRes.getStatus()).toBe(403)
+
+    // Cloud-Web without SSO rejected even on loopback Host
+    process.env.XWORKMATE_RUNTIME_EDITION = 'cloud-web'
+    const cloudLoopbackReq = makeReq({ method: 'GET', url: '/api/cloud-handoff/status' })
+    cloudLoopbackReq.headers = { host: '127.0.0.1:3000' }
+    const cloudLoopbackRes = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(cloudLoopbackReq, cloudLoopbackRes.res)
+    expect(cloudLoopbackRes.getStatus()).toBe(403)
+
+    dispose()
+  })
+
   it('redacts known secrets from error payloads returned by routes', async () => {
     const leakedSecret = 'secret_bridge_token_must_redact_999'
     const { routes, dispose } = createRouteHarness({
