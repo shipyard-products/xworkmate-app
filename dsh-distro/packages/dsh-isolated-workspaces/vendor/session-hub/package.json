@@ -1,0 +1,29 @@
+{
+  "name": "dsh-session-hub",
+  "version": "1.3.0",
+  "description": "会话中枢 · 在官方设置中独立管理工具门控、提示词、预设切换、子代理路由、模型搜索和分类收藏。首次加载自动迁移旧数据。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+  }
+}

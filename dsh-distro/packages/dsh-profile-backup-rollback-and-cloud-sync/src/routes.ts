@@ -3,7 +3,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ProfileBackupService } from './index.js'
 import { redactSecretsInText } from './redaction.js'
 import { StagingValidationError } from './snapshot-manager.js'
-import type { ImportMode, XWorkmateProfileSnapshotV1 } from './types.js'
+import { CloudSyncDisconnectedError, SvcPlusCloudSyncProvider } from './svcplus-cloud-provider.js'
+import type { CloudSyncProviderId, ImportMode, XWorkmateProfileSnapshotV1 } from './types.js'
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024 // 5 MiB
 
@@ -30,8 +31,20 @@ export interface ProfileBackupRouteOptions {
   readonly verifyHost?: (req: IncomingMessage) => Promise<boolean>
 }
 
+const CLOUD_SSO_SESSION_SYMBOL = Symbol.for('xworkmate.cloudSsoSession')
+
+function hasVerifiedCloudSsoSession(req: IncomingMessage): boolean {
+  const session = (req as unknown as Record<symbol, { authenticated?: boolean } | undefined>)[
+    CLOUD_SSO_SESSION_SYMBOL
+  ]
+  return session?.authenticated === true
+}
+
 function defaultHostVerifier(ctx: Context): (req: IncomingMessage) => Promise<boolean> {
   return async (req: IncomingMessage) => {
+    if (hasVerifiedCloudSsoSession(req)) {
+      return true
+    }
     const server = ((ctx as unknown as { webServer?: WebServerLike }).webServer
       ?? (ctx as unknown as { get?: (key: string) => unknown }).get?.('webServer')) as
       | WebServerLike
@@ -128,6 +141,10 @@ export function applyProfileBackupRoutes(
   const handleError = (res: ServerResponse, error: unknown): void => {
     if (error instanceof PayloadTooLargeError) {
       sendError(res, 413, error.message)
+      return
+    }
+    if (error instanceof CloudSyncDisconnectedError) {
+      sendError(res, 401, error.message, { code: error.code })
       return
     }
     if (error instanceof StagingValidationError) {
@@ -354,6 +371,118 @@ export function applyProfileBackupRoutes(
             validateStaging,
           })
           sendJson(res, 200, { result })
+        } catch (error) {
+          handleError(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/profile-backup/v1/cloud/snapshots',
+      handler: async (req, res) => {
+        if (!(await guard(req, res, 'GET'))) return
+        try {
+          const providerId = (parseQueryParam(req, 'provider') ?? 'svcplus') as CloudSyncProviderId
+          const provider = service.getCloudProvider(providerId)
+          if (!provider || typeof provider.listRemoteSnapshots !== 'function') {
+            sendError(res, 501, `Cloud provider "${providerId}" does not support remote snapshot listing`)
+            return
+          }
+          const snapshots = await provider.listRemoteSnapshots()
+          sendJson(res, 200, { provider: provider.id, snapshots })
+        } catch (error) {
+          handleError(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/profile-backup/v1/cloud/push',
+      handler: async (req, res) => {
+        if (!(await guard(req, res, 'POST'))) return
+        try {
+          const body = await readJsonBody(req)
+          const providerId = (typeof body.provider === 'string' && body.provider.trim()
+            ? body.provider.trim()
+            : 'svcplus') as CloudSyncProviderId
+          const provider = service.getCloudProvider(providerId)
+          if (!provider || typeof provider.pushSnapshot !== 'function') {
+            sendError(res, 501, `Cloud provider "${providerId}" does not support pushing snapshots`)
+            return
+          }
+          const snapshotId = typeof body.snapshotId === 'string' && body.snapshotId.trim()
+            ? body.snapshotId.trim()
+            : undefined
+          const snapshot = snapshotId
+            ? await service.getSnapshot(snapshotId)
+            : await service.exportPluginsManifest()
+          const result = await provider.pushSnapshot(snapshot)
+          sendJson(res, 200, {
+            provider: provider.id,
+            snapshotId: snapshot.snapshotId,
+            checksumSha256: snapshot.checksumSha256,
+            ...result,
+          })
+        } catch (error) {
+          handleError(res, error)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/profile-backup/v1/cloud/pull',
+      handler: async (req, res) => {
+        if (!(await guard(req, res, 'POST'))) return
+        try {
+          const body = await readJsonBody(req)
+          const providerId = (typeof body.provider === 'string' && body.provider.trim()
+            ? body.provider.trim()
+            : 'svcplus') as CloudSyncProviderId
+          const provider = service.getCloudProvider(providerId)
+          if (!provider || typeof provider.pullLatestSnapshot !== 'function') {
+            sendError(res, 501, `Cloud provider "${providerId}" does not support pulling snapshots`)
+            return
+          }
+          const snapshotId = typeof body.snapshotId === 'string' && body.snapshotId.trim()
+            ? body.snapshotId.trim()
+            : undefined
+          const snapshot = snapshotId && provider instanceof SvcPlusCloudSyncProvider
+            ? await provider.pullSnapshotById(snapshotId)
+            : await provider.pullLatestSnapshot()
+          if (!snapshot) {
+            sendJson(res, 200, { provider: provider.id, found: false, snapshot: null, diff: null })
+            return
+          }
+          const mode = parseImportMode(body.mode)
+          const platform = typeof body.platform === 'string' && body.platform.trim()
+            ? body.platform.trim()
+            : undefined
+          const diff = await service.previewImport(snapshot, {
+            mode,
+            ...(platform ? { platform } : {}),
+          })
+          if (body.apply === true) {
+            const validateStaging = body.validateStaging !== false
+            const applied = await service.applyImport(snapshot, {
+              mode,
+              ...(platform ? { platform } : {}),
+              validateStaging,
+            })
+            sendJson(res, 200, {
+              provider: provider.id,
+              found: true,
+              snapshot,
+              diff,
+              result: applied,
+            })
+            return
+          }
+          sendJson(res, 200, {
+            provider: provider.id,
+            found: true,
+            snapshot,
+            diff,
+          })
         } catch (error) {
           handleError(res, error)
         }

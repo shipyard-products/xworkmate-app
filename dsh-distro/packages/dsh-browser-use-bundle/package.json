@@ -16,9 +16,9 @@
     "icon.svg"
   ],
   "dependencies": {
-    "@deepseek-ai/dsh-browser-use": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-experimental-browser-use-playwright-mcp": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp": "0.3.0-rc.1"
+    "@deepseek-ai/dsh-browser-use": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-experimental-browser-use-playwright-mcp": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp": "0.4.0-rc.1"
   },
   "dsh": {
     "bundle": {

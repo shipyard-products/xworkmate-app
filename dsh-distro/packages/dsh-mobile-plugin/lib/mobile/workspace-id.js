@@ -1,8 +1,21 @@
 // 任务提醒按精确证据解析会话的工作区归属：显式 workspaceId、唯一会话归属、唯一路径。
 'use strict';
 
+const {
+  registryWorkspaceDirectories,
+  workspacePathsOf,
+} = require('./workspace-directories.cjs');
+
 function normalizePath(value) {
   return typeof value === 'string' ? value.trim().replace(/[\\/]+$/, '') : '';
+}
+
+function rowMatchesCwd(row, cwd) {
+  if (!row || !cwd) return false;
+  for (const dir of workspacePathsOf(row)) {
+    if (normalizePath(dir) === cwd) return true;
+  }
+  return normalizePath(row.cwd) === cwd;
 }
 
 function workspaceIdOfRows(rows, summary) {
@@ -14,7 +27,7 @@ function workspaceIdOfRows(rows, summary) {
   if (bySession.length === 1) return typeof bySession[0].workspaceId === 'string' ? bySession[0].workspaceId.trim() : '';
   if (bySession.length > 1) return '';
   if (!cwd) return '';
-  const byPath = items.filter((row) => normalizePath(row && (row.path || row.cwd)) === cwd);
+  const byPath = items.filter((row) => rowMatchesCwd(row, cwd));
   if (byPath.length === 1) return typeof byPath[0].workspaceId === 'string' ? byPath[0].workspaceId.trim() : '';
   return '';
 }
@@ -22,7 +35,17 @@ function workspaceIdOfRows(rows, summary) {
 async function workspaceRows(ctx, signal) {
   const registry = ctx && ctx.get && ctx.get('workspaceRegistry');
   if (registry && typeof registry.list === 'function') {
-    try { return registry.list().map((row) => ({ workspaceId: row.id, path: row.path, sessionIds: [...(row.sessionIds || [])] })); } catch { return []; }
+    try {
+      return registry.list().map((row) => {
+        const dirs = registryWorkspaceDirectories(registry, row);
+        return {
+          workspaceId: row.id,
+          path: dirs && dirs[0] ? dirs[0] : row.path,
+          ...(dirs ? { directories: dirs } : {}),
+          sessionIds: [...(row.sessionIds || [])],
+        };
+      });
+    } catch { return []; }
   }
   try {
     const { workspaceListViaFollow } = require('./host-bridge/shims.js');

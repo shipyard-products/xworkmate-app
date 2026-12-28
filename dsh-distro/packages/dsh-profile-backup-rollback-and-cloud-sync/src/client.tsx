@@ -23,6 +23,22 @@ function notifyNativeUiReady(): void {
   nativeBridge?.reportUiReady?.()
 }
 
+export interface CloudPushSnapshotResult {
+  readonly provider: string
+  readonly snapshotId: string
+  readonly remoteId: string
+  readonly syncedAt: string
+  readonly checksumSha256: string
+}
+
+export interface CloudPullSnapshotResult {
+  readonly provider: string
+  readonly found: boolean
+  readonly snapshot: XWorkmateProfileSnapshotV1 | null
+  readonly diff: ImportDiffReport | null
+  readonly result?: ApplyImportResult
+}
+
 export interface ProfileBackupClientTransport {
   getStatus(): Promise<ProfileBackupStatus>
   listSnapshots(): Promise<SnapshotIndex>
@@ -41,6 +57,17 @@ export interface ProfileBackupClientTransport {
     readonly snapshot: XWorkmateProfileSnapshotV1
     readonly mode: ImportMode
   }): Promise<ApplyImportResult>
+  listCloudSnapshots(provider?: string): Promise<readonly SnapshotSummary[]>
+  pushCloudSnapshot(input?: {
+    readonly snapshotId?: string
+    readonly provider?: string
+  }): Promise<CloudPushSnapshotResult>
+  pullCloudSnapshot(input?: {
+    readonly snapshotId?: string
+    readonly mode?: ImportMode
+    readonly apply?: boolean
+    readonly provider?: string
+  }): Promise<CloudPullSnapshotResult>
   exportJsonUrl(snapshotId?: string): string
   exportZipUrl(snapshotId?: string): string
 }
@@ -124,6 +151,26 @@ export function createHttpProfileBackupTransport(): ProfileBackupClientTransport
       )
       return data.result
     },
+    async listCloudSnapshots(provider = 'svcplus') {
+      const query = provider ? `?provider=${encodeURIComponent(provider)}` : ''
+      const data = await requestJson<{ snapshots: SnapshotSummary[] }>(
+        `/api/profile-backup/v1/cloud/snapshots${query}`,
+        { method: 'GET' },
+      )
+      return Array.isArray(data.snapshots) ? data.snapshots : []
+    },
+    async pushCloudSnapshot(input = {}) {
+      return requestJson<CloudPushSnapshotResult>('/api/profile-backup/v1/cloud/push', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'svcplus', ...input }),
+      })
+    },
+    async pullCloudSnapshot(input = {}) {
+      return requestJson<CloudPullSnapshotResult>('/api/profile-backup/v1/cloud/pull', {
+        method: 'POST',
+        body: JSON.stringify({ provider: 'svcplus', mode: 'merge', ...input }),
+      })
+    },
     exportJsonUrl(snapshotId) {
       return snapshotId
         ? `/api/profile-backup/v1/export/json?snapshotId=${encodeURIComponent(snapshotId)}`
@@ -152,28 +199,28 @@ export const INITIAL_BACKUP_STATUS: ProfileBackupStatus = {
       id: 'apple',
       label: 'Apple iCloud Drive',
       edition: 'global',
-      available: true,
+      available: false,
       connected: false,
-      phase: 'phase-2',
-      note: 'Phase 2 CloudKit / iCloud Drive container sync contract ready',
+      phase: 'planned',
+      note: 'Planned roadmap provider — use accounts.svc.plus Cloud Sync',
     },
     {
       id: 'google',
       label: 'Google Drive AppData',
       edition: 'global',
-      available: true,
+      available: false,
       connected: false,
-      phase: 'phase-2',
-      note: 'Phase 2 OAuth AppData folder sync contract ready',
+      phase: 'planned',
+      note: 'Planned roadmap provider — use accounts.svc.plus Cloud Sync',
     },
     {
       id: 'microsoft',
       label: 'Microsoft OneDrive AppRoot',
       edition: 'global',
-      available: true,
+      available: false,
       connected: false,
-      phase: 'phase-3',
-      note: 'Phase 3 Graph AppRoot sync contract ready',
+      phase: 'planned',
+      note: 'Planned roadmap provider — use accounts.svc.plus Cloud Sync',
     },
     {
       id: 'svcplus',
@@ -182,7 +229,7 @@ export const INITIAL_BACKUP_STATUS: ProfileBackupStatus = {
       available: true,
       connected: false,
       phase: 'phase-4',
-      note: 'Optional cross-region sync via accounts.svc.plus',
+      note: 'Sign in via accounts.svc.plus to enable zero-secret profile cloud sync',
     },
   ],
 }
@@ -198,6 +245,7 @@ export interface ProfileBackupPanelProps {
   readonly initialStatus?: ProfileBackupStatus
   readonly initialIndex?: SnapshotIndex
   readonly initialDiff?: ImportDiffReport | null
+  readonly initialCloudSnapshots?: readonly SnapshotSummary[]
 }
 
 function triggerDownload(url: string): void {
@@ -249,21 +297,20 @@ function DiffCategorySection({
 
 function CloudSyncProviderCard({
   provider,
-  activeEdition,
 }: {
   readonly provider: CloudSyncProviderStatus
-  readonly activeEdition: string
 }) {
+  const isPlanned = provider.phase === 'planned' || !provider.available
   const badgeColor = provider.connected
     ? '#16a34a'
-    : provider.available
-      ? '#2563eb'
+    : isPlanned
+      ? '#9ca3af'
       : '#6b7280'
   const statusText = provider.connected
     ? 'Connected'
-    : provider.available
-      ? `Ready (${provider.phase})`
-      : `Unavailable (${activeEdition.toUpperCase()})`
+    : isPlanned
+      ? 'Planned'
+      : 'Not Signed In'
 
   return (
     <div
@@ -279,10 +326,18 @@ function CloudSyncProviderCard({
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <strong style={{ fontSize: 13 }}>{provider.label}</strong>
-        <span style={{ fontSize: 11, fontWeight: 600, color: badgeColor }}>{statusText}</span>
+        <span
+          data-testid={`cloud-provider-badge-${provider.id}`}
+          style={{ fontSize: 11, fontWeight: 600, color: badgeColor }}
+        >
+          {statusText}
+        </span>
       </div>
       <div style={{ fontSize: 11, opacity: 0.75 }}>
-        Edition: {provider.edition.toUpperCase()} · {provider.note}
+        Edition: {provider.edition.toUpperCase()}
+        {provider.accountLabel ? ` · Account: ${provider.accountLabel}` : ''}
+        {' · '}
+        {provider.note}
       </div>
     </div>
   )
@@ -298,6 +353,9 @@ export function ProfileBackupPanel(props: ProfileBackupPanelProps) {
   const [index, setIndex] = useState<SnapshotIndex>(
     () => props.initialIndex ?? INITIAL_SNAPSHOT_INDEX,
   )
+  const [cloudSnapshots, setCloudSnapshots] = useState<readonly SnapshotSummary[]>(
+    () => props.initialCloudSnapshots ?? [],
+  )
   const [backupLabel, setBackupLabel] = useState('')
   const [markNewLkg, setMarkNewLkg] = useState(false)
   const [importMode, setImportMode] = useState<ImportMode>('merge')
@@ -309,6 +367,8 @@ export function ProfileBackupPanel(props: ProfileBackupPanelProps) {
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
+  const svcPlusProvider = status.providers.find((p) => p.id === 'svcplus')
+
   const refresh = useCallback(async () => {
     const [nextStatus, nextIndex] = await Promise.all([
       transport.getStatus(),
@@ -316,6 +376,12 @@ export function ProfileBackupPanel(props: ProfileBackupPanelProps) {
     ])
     setStatus(nextStatus)
     setIndex(nextIndex)
+  }, [transport])
+
+  const refreshCloudSnapshots = useCallback(async () => {
+    const remote = await transport.listCloudSnapshots('svcplus')
+    setCloudSnapshots(remote)
+    return remote
   }, [transport])
 
   useEffect(() => {
@@ -389,6 +455,88 @@ export function ProfileBackupPanel(props: ProfileBackupPanelProps) {
       await transport.deleteSnapshot(snapshotId)
       await refresh()
       setNotice(`Deleted snapshot ${snapshotId}`)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCloudPush = async () => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const res = await transport.pushCloudSnapshot({
+        ...(index.lkgSnapshotId ? { snapshotId: index.lkgSnapshotId } : {}),
+        provider: 'svcplus',
+      })
+      await refreshCloudSnapshots()
+      setNotice(`Pushed snapshot ${res.remoteId} to accounts.svc.plus (${res.syncedAt})`)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCloudRefresh = async () => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const remote = await refreshCloudSnapshots()
+      setNotice(`Loaded ${remote.length} cloud snapshot(s) from accounts.svc.plus`)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCloudPreview = async (snapshotId: string) => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const res = await transport.pullCloudSnapshot({
+        snapshotId,
+        mode: importMode,
+        apply: false,
+        provider: 'svcplus',
+      })
+      if (!res.found || !res.diff) {
+        setNotice(`Cloud snapshot ${snapshotId} was not found`)
+      } else {
+        setDiffReport(res.diff)
+        setNotice(`Previewed dry-run diff for cloud snapshot ${snapshotId}`)
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCloudApply = async (snapshotId: string) => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const res = await transport.pullCloudSnapshot({
+        snapshotId,
+        mode: importMode,
+        apply: true,
+        provider: 'svcplus',
+      })
+      if (res.diff) setDiffReport(res.diff)
+      await refresh()
+      const preId = res.result?.preImportSnapshotId
+      setNotice(
+        preId
+          ? `Applied cloud snapshot ${snapshotId} (pre-import backup: ${preId})`
+          : `Pulled cloud snapshot ${snapshotId}`,
+      )
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -708,18 +856,106 @@ export function ProfileBackupPanel(props: ProfileBackupPanelProps) {
         ) : null}
       </div>
 
-      <div data-testid="cloud-sync-providers" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <h3 style={{ margin: 0, fontSize: 14 }}>
-          Cloud Sync Providers ({status.edition === 'cn' ? 'CN Edition' : 'Global Edition'})
-        </h3>
+      <div data-testid="cloud-sync-providers" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0, fontSize: 14 }}>
+            Cloud Sync Providers ({status.edition === 'cn' ? 'CN Edition' : 'Global Edition'})
+          </h3>
+          <div data-testid="svcplus-cloud-actions" style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              data-testid="cloud-push-btn"
+              onClick={handleCloudPush}
+              disabled={busy || !svcPlusProvider?.connected}
+            >
+              Push Current/LKG to Cloud
+            </button>
+            <button
+              type="button"
+              data-testid="cloud-refresh-btn"
+              onClick={handleCloudRefresh}
+              disabled={busy || !svcPlusProvider?.connected}
+            >
+              Refresh Cloud Snapshots
+            </button>
+          </div>
+        </div>
+
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
           {status.providers.map((provider) => (
             <CloudSyncProviderCard
               key={provider.id}
               provider={provider}
-              activeEdition={status.edition}
             />
           ))}
+        </div>
+
+        <div
+          data-testid="cloud-snapshots-list"
+          style={{
+            padding: 10,
+            borderRadius: 8,
+            border: '1px solid rgba(128,128,128,0.22)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 600 }}>
+            accounts.svc.plus Remote Snapshots ({cloudSnapshots.length})
+          </div>
+          {cloudSnapshots.length === 0 ? (
+            <div style={{ fontSize: 12, opacity: 0.7 }}>
+              {svcPlusProvider?.connected
+                ? 'No remote snapshots loaded yet. Click "Refresh Cloud Snapshots" or "Push Current/LKG to Cloud".'
+                : 'Sign in via accounts.svc.plus to list, push, or pull remote snapshots.'}
+            </div>
+          ) : (
+            cloudSnapshots.map((snap) => (
+              <div
+                key={snap.snapshotId}
+                data-testid={`cloud-snapshot-row-${snap.snapshotId}`}
+                style={{
+                  padding: 8,
+                  borderRadius: 6,
+                  border: '1px solid rgba(128,128,128,0.2)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>
+                    <code>{snap.snapshotId}</code>
+                    {snap.label ? ` · ${snap.label}` : ''}
+                  </div>
+                  <div style={{ fontSize: 11, opacity: 0.75 }}>
+                    {snap.pluginCount} plugins · {snap.platform} · {snap.createdAt}
+                    {snap.checksumSha256 ? ` · sha256:${snap.checksumSha256.slice(0, 12)}` : ''}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    data-testid={`cloud-preview-btn-${snap.snapshotId}`}
+                    onClick={() => handleCloudPreview(snap.snapshotId)}
+                    disabled={busy}
+                  >
+                    Preview Diff
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`cloud-apply-btn-${snap.snapshotId}`}
+                    onClick={() => handleCloudApply(snap.snapshotId)}
+                    disabled={busy}
+                  >
+                    Pull &amp; Apply
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </section>

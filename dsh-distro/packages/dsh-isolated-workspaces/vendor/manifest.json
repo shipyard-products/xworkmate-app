@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "syncedAt": "2026-12-13T17:04:12.253Z",
+  "packages": {
+    "tool-gate": {
+      "name": "dsh-int-tool-visibility-gate",
+      "version": "0.3.0",
+      "fileCount": 8,
+      "sourceHashes": {
+        "cordis.patch.yml": "a0ba41e5f4a8b5f3752ded1db6693690068bbff4cc0720324d99013ac2efc0a2",
+        "lib/client.js": "7938048d37f6cd4e04fd7d8987c14e8fb27c84b197062c9af4a38eee25fded7c",
+        "lib/grouping.js": "30d67fb8d936734bce9e54021829f5a4b94861ba82fa6ed41ad5ae0956f7488f",
+        "lib/index.js": "71c45ddd01231325bf8447e6d96af71b9aec0ff57789cb9d3d71cb3557c8c552",
+        "lib/store.js": "c5a3473888ef640e27c8f65a31988c002e3d91ff4b678e6ce13fa89945b2db6a",
+        "locale/en.json": "55cc741f353f00f1701801aefd183aae1884cf9fc32036f518db1b778a1df026",
+        "locale/zh.json": "8a4e12af348667a8650a9d62eccfc46c2fc346b6a56d12990bd76827afff05a2",
+        "package.json": "5537f41450a7cf5a89e1801d461801975dcaf6c285fe202a96c5a9d385f0c93b"
+      }
+    },
+    "ledger": {
+      "name": "dsh-ledger-memory",
+      "version": "1.8.1",
+      "fileCount": 34,
+      "sourceHashes": {
+        "cordis.patch.yml": "86f2b41e17c1ce46378ef8a3a339c81668711fdcfd9c81f50ba4109a91c8164a",
+        "lib/backup.js": "2cc37bd573f91d272c835cc067839d5c4e3d89d89fb3d99b81fcf7950e1733e3",
+        "lib/base.js": "5e3638b668b5a175fa0798e0b4c88523fbd4f10c92df625cb5a97cc984a63590",
+        "lib/board-http.js": "044d8f70edcec9bec509cbce0734f2d75226ce5514ec592ece6e75e0ecb87902",
+        "lib/board-model.js": "2a3d926d477225771e60537e7fc57a2e5fc2ae3b15fa370433e61d5608c9aa5e",
+        "lib/card-ops.js": "59aaa33d3cf4b9dd691fab1fcec546d98deb10d995615bec7034db82ac174227",
+        "lib/client.js": "4672086d750bb224184eeba9d7aac50fe6756ed48b2c8f1e41438e33ec07e2e3",
+        "lib/daemon-bridge.js": "eb225bff5a6a470e352df403991af80ec0644bed64cefe92e053f16f0d20b068",
+        "lib/defs.js": "e3e5b33a5228729a2cbc77a80695c5bd4e02fa53e941a8dbb52c9cd854dd9328",
+        "lib/epilogue.js": "32de637169ffc2d0c0b841e8ea30af9415d9fd8d9f7c6c959719761f10bf9c7e",
+        "lib/fingerprint.js": "c08d98a2b1fee908a87faa8db5827ac20d688b602d574a4fb5b656b4f75bae37",
+        "lib/gates.js": "474bab8babc23a6f77fc175bb1466c60b4bcb0633f114123488748d5b21e4a01",
+        "lib/index.js": "f99bef323749a4227cb59874ec542fb0d9be4ee2ebfb569a3ad79e8d38f77e00",
+        "lib/init-tool.js": "76743c325b643bf700ffc177fa7af48a8ef9721aba39d7e15424b3b43a58af43",
+        "lib/log-collector.js": "0679fab59c0603af7032dc128d2f40975995ed505120b599b94b8edecff80ffa",
+        "lib/manifest-mirror.js": "9fc6921dcb8495221bc09a14a3d3e079d1ec08f31ba4f73b648d390898d515bd",
+        "lib/memory-role-guard.js": "85fd9d6cce4575082e66dbb6d3a20d34993a063b7041f9404cb9aad3608e35c1",
+        "lib/part1-store.js": "64c0df1919df1eac0ded2b91411c050b5a3f5c2ae93af937414fc7369ce6ce7c",
+        "lib/part1.js": "27dd389d95563d5e3283bec04b1b79f4bfd9a40f855c2e61b292d8555f8c26a6",
+        "lib/part2-tools.js": "2ca08d1d28dc68455aae5e3aa8e67cc0c6d20170ddb7df30d828448574dac603",
+        "lib/part2.js": "628b885eb725969a3c0ada60d4c5dd4231e2ffa58778c9315a6ab19cbc3f5067",
+        "lib/part3.js": "374645977c5bf160d96f78a6d129ae5e412693188ecf7a6a5d60467a2b03c738",
+        "lib/part4.js": "2e976b7eb01f3eae636e386b05c46b1e95982798d790ab982b827e2422fbc5af",
+        "lib/part5.js": "8489764ca3ade37a9232d39c943f1d3f1087e31c093d12c57b82030512871889",
+        "lib/part6.js": "37fde95504111cce5d46561caed3c763f17576e83dbcf1200454fcfce812cd20",
+        "lib/part7.js": "d50fd880e21b0c59340db93d27ea53653960d7564f317c2e1dffda6115239f4e",
+        "lib/part8.js": "770f7d35ffa28e385aea4e1e80f59ac2cb65366827551723465848f5248a6098",
+        "lib/part8tool.js": "714d810c76d6a7d0507e4b79fb504e738a66e92285a2e4d5bb1b3fa5cecdb9db",
+        "lib/pure-ops.js": "8a5cdb0e0fac6119042405d3cc332839667bae473e3762b0dd3eed3dac95c2d9",
+        "lib/search.js": "0587e318507f30b9685dc81e15318395d52392b983dde9b5c9fb66f63ee2a159",
+        "lib/settings-http.js": "7fd0a3c8e6535b2074b098dcb1f927b771ad02d53fe0f4f6c171ada08b02a43e",
+        "lib/v3-conformance.js": "47fbbf98cdff48c60c02072c34a574c742441dab78c41a0bfb03195f001f6dba",
+        "lib/workspace-tools.js": "2659ab802dcc503b96065456951fc2adcba974d535f7a23dc41fd59de899b1f5",
+        "package.json": "f0e37672ffd918165ecebb1d252c7b8f5f651e3cc2b4ff75b8564875ef8715fc"
+      },
+      "hook": {
+        "woven": true,
+        "already": false
+      }
+    }
+  }
+}

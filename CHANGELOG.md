@@ -12,6 +12,27 @@
   Main, tag, and manual release lanes require the Vault-backed upload keystore;
   pull request verification builds retain an explicit debug-signing fallback.
 
+## 1.2.7 (1.2.7+12) — 2026-12-27
+
+发版分支：`feat/dsh-0.4.0-rc.1` · Tag：`v1.2.7` · `pubspec.yaml`: `1.2.7+12` · 开源协议：`Apache-2.0`（开源 DeepSeek Harness 发行版，上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
+
+> 注：`v1.2.6`（`1.2.6+11`）已于 2026-12-23 在 `main`（`3de6ccbc`）发布，本版基于最新 `main` 推进至 `1.2.7+12`。
+
+### Highlights
+
+- **DSH 内核升级至 `0.4.0-rc.1`**：同步升级 `@deepseek-ai/dsh*` 内核包至 `0.4.0-rc.1`（Cordis `~4.3.0`、Schemastery `~3.21.0`、React `^18.2.0 || ^19.0.0` peer 范围），并在不改动任何上游 `@deepseek-ai/*` 源码的前提下适配全部 11 个第一方工作区插件。
+- **退役独立 `@deepseek-ai/dsh-cua-bundle`**：跟随上游将 CUA 能力并入 `@deepseek-ai/dsh-web-app@0.4.0-rc.1`（`./cua.patch.yml`），移除仓库内冗余包装包，并在 `dsh-distro/dist/host.mjs` 启动同步逻辑中自动剔除旧用户 profile 残留的 `@deepseek-ai/dsh-cua-bundle`。
+- **社区插件全量升级与兼容性白名单对齐**：升级社区 npm 插件至 `dsh-better-sidebar@0.36.0`、`@goodandready/dsh-ollama-cloud-provider@0.1.46`（在 `dsh-distro/profile/compatibility.json` 配置 `0.4.0-rc.1` 精确版本白名单）、`dsh-chat-import@0.27.3`、`@nanmicoder/dsh-agent-teams@0.1.34`、`ds-harness-remote@0.6.12`、`dsh-deja@0.26.3`、`dsh-slack@0.7.2`、`@linxin666/dsh-client-ui-task-board@0.4.41`、`dshmarket@1.89.1`。
+
+### Fixes
+
+- **适配 `dsh-mobile-plugin` 至 DSH `0.4.0-rc.1` 运行时**：迁移 `uiSession:sessionStatus` 冒号服务键；新增 `lib/mobile/workspace-directories.cjs` 统一解析 DSH 0.4 多目录工作区（`defaultEnvironmentId` / `environments`）并接入 `host-bridge/shims.js`、`workspace-id.js` 与 `allowed-zone.js`；修复 `lib/impl.js` 禁用态 `cloudflare` / `cloudflareNamed` 桩返回 `null` 在 Cordis 4.3 启动 `loopbackAuto.start()` 时触发致命 `TypeError` 的问题，并补齐单元测试与回归守卫。
+- **清理 `xworkmate-ui` 过时 DSH 0.3 CSS Token**：移除 `theme-palette.ts` 中已废弃的 `--dsw-specific-sidebar-nav-item-hover`，将 `home-styles.ts` 的 `--dsw-specific-surface-primary` 迁移至 DSH 0.4 对应的 `--dsw-alias-bg-layer-1`。
+
+### Known Issues
+
+- 3 个社区插件的次要功能仍直接读取宿主侧 `workspaceRegistry.*.path`（`dsh-better-sidebar` 的 Clues/飞书草稿工作区解析、`@nanmicoder/dsh-agent-teams` 的 Web 监控列表扫描、`ds-harness-remote` 的跨工作区会话迁移），待上游发布 DSH 0.4 适配补丁；另 `dsh-better-sidebar@0.36.0` 声明 `engines.dsh <0.4.0`，后续升至 `0.4.0` 正式版前需同步升级或豁免。
+
 ## 1.2.5 (1.2.5+10) — 2026-12-17
 
 发版分支：`main` · Tag：`v1.2.5` · `pubspec.yaml`: `1.2.5+10` · 开源协议：`Apache-2.0`（开源 DeepSeek Harness 发行版，上游内核 `DSH 0.3.0-rc.1` 原有协议不变）

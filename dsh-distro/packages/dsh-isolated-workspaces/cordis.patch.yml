@@ -1,0 +1,6 @@
+# dsh-isolated-workspaces 宿主配置补丁（insert 必须为列表形态）
+- insert:
+    - id: 'dsh-isolated-workspaces'
+      name: 'dsh-isolated-workspaces'
+      config:
+        mode: 'main'

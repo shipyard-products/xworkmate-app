@@ -34,8 +34,8 @@ export interface DistroInfoSummary {
 
 export const XWORKMATE_DISTRO_INFO: DistroInfoSummary = Object.freeze({
   name: 'XWorkmate',
-  version: '1.2.6',
-  kernelVersion: '0.3.0-rc.1',
+  version: '1.2.7',
+  kernelVersion: '0.4.0-rc.1',
   license: 'Apache-2.0',
   repository: 'https://github.com/ai-workspace-lab/xworkmate-app',
   upstreamKernelRepository: 'https://github.com/deepseek-ai/deepseek-harness',
@@ -56,7 +56,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   // ── 1. DSH Kernel (4) ───────────────────────────────────────────────────────
   {
     name: '@deepseek-ai/dsh',
-    version: '0.3.0-rc.1',
+    version: '0.4.0-rc.1',
     category: 'kernel',
     source: 'kernel',
     license: 'MIT',
@@ -70,7 +70,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: '@deepseek-ai/dsh-base',
-    version: '0.3.0-rc.1',
+    version: '0.4.0-rc.1',
     category: 'kernel',
     source: 'kernel',
     license: 'MIT',
@@ -84,7 +84,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: '@deepseek-ai/dsh-web-app',
-    version: '0.3.0-rc.1',
+    version: '0.4.0-rc.1',
     category: 'kernel',
     source: 'kernel',
     license: 'MIT',
@@ -92,13 +92,13 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
     upstreamRepository: 'https://github.com/deepseek-ai/deepseek-harness',
     distroRepository: 'https://github.com/ai-workspace-lab/deepseek-harness',
     upstreamNoticeZh:
-      'Copyright (c) 2026 DeepSeek（MIT License）。DeepSeek Harness 官方 Web 壳层与 Cordis 前端插槽体系。',
+      'Copyright (c) 2026 DeepSeek（MIT License）。DeepSeek Harness 官方 Web 壳层、Cordis 前端插槽体系与内置 Computer Use (CUA) 能力。',
     upstreamNoticeEn:
-      'Copyright (c) 2026 DeepSeek (MIT License). Official DeepSeek Harness web shell and Cordis client slot runtime.',
+      'Copyright (c) 2026 DeepSeek (MIT License). Official DeepSeek Harness web shell, Cordis client slot runtime, and built-in Computer Use (CUA) support.',
   },
   {
     name: '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp',
-    version: '0.3.0-rc.1',
+    version: '0.4.0-rc.1',
     category: 'kernel',
     source: 'kernel',
     license: 'MIT',
@@ -128,7 +128,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: 'dshmarket',
-    version: '1.88.2',
+    version: '1.89.1',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -143,7 +143,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: '@deepseek-ai/dsh-browser-use',
-    version: '0.3.0-rc.1',
+    version: '0.4.0-rc.1',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -156,22 +156,8 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
       'Copyright (c) 2026 DeepSeek (MIT License). Official DeepSeek Harness Browser-Use core package.',
   },
   {
-    name: '@deepseek-ai/dsh-cua-bundle',
-    version: '0.3.0-rc.1',
-    category: 'upstream',
-    source: 'npm',
-    license: 'MIT',
-    upstreamOwner: 'DeepSeek',
-    upstreamRepository: 'https://github.com/deepseek-ai/deepseek-harness',
-    distroRepository: 'https://github.com/ai-workspace-lab/deepseek-harness',
-    upstreamNoticeZh:
-      'Copyright (c) 2026 DeepSeek（MIT License）。macOS 桌面级 Computer Use (CUA) 扩展 bundle。',
-    upstreamNoticeEn:
-      'Copyright (c) 2026 DeepSeek (MIT License). Official macOS Computer Use (CUA) experimental bundle.',
-  },
-  {
     name: '@deepseek-ai/dsh-experimental-browser-use-playwright-mcp',
-    version: '0.3.0-rc.1',
+    version: '0.4.0-rc.1',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -185,7 +171,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: '@deepseek-ai/dsh-subagent-claude-code',
-    version: '0.3.0-rc.1',
+    version: '0.4.0-rc.1',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -199,7 +185,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: '@goodandready/dsh-ollama-cloud-provider',
-    version: '0.1.43',
+    version: '0.1.46',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -227,7 +213,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: '@linxin666/dsh-client-ui-task-board',
-    version: '0.4.26',
+    version: '0.4.41',
     category: 'upstream',
     source: 'npm',
     license: 'Apache-2.0',
@@ -255,7 +241,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: 'ds-harness-remote',
-    version: '0.6.11',
+    version: '0.6.12',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -269,7 +255,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: 'dsh-better-sidebar',
-    version: '0.35.1',
+    version: '0.36.0',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -283,7 +269,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: 'dsh-chat-import',
-    version: '0.26.10',
+    version: '0.27.3',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -297,7 +283,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: 'dsh-deja',
-    version: '0.25.6',
+    version: '0.26.3',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -312,7 +298,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
   },
   {
     name: 'dsh-slack',
-    version: '0.7.1',
+    version: '0.7.2',
     category: 'upstream',
     source: 'npm',
     license: 'MIT',
@@ -373,7 +359,7 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
     upstreamOwner: 'ai-workspace-lab / DeepSeek',
     upstreamRepository: 'https://github.com/ai-workspace-lab/deepseek-harness',
     upstreamNoticeZh:
-      'MIT License。组合打包上游 DeepSeek Harness（Copyright (c) 2026 DeepSeek，MIT）的 browser-use、Playwright MCP 与 Chrome DevTools MCP 0.3.0-rc.1 组件。',
+      'MIT License。组合打包上游 DeepSeek Harness（Copyright (c) 2026 DeepSeek，MIT）的 browser-use、Playwright MCP 与 Chrome DevTools MCP 0.4.0-rc.1 组件。',
     upstreamNoticeEn:
       'MIT License. XWorkmate bundle overlay composing upstream DeepSeek Harness (Copyright (c) 2026 DeepSeek, MIT) browser-use, Playwright MCP, and Chrome DevTools MCP packages.',
   },
@@ -417,6 +403,19 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
       'MIT License. Provides zero-secret profile snapshot backup, plugin list/version import-export, LKG state rollback, and multi-account cloud sync orchestration.',
   },
   {
+    name: '@ai-workspace-lab/dsh-cloud-handoff',
+    version: '0.1.0',
+    category: 'distro',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'ai-workspace-lab',
+    upstreamRepository: 'https://github.com/shipyard-products/xworkmate-app',
+    upstreamNoticeZh:
+      'MIT License。提供桌面端与云端 Web（xworkmate-cloud.svc.plus）之间的一键会话接力、云端续跑与增量回传能力。',
+    upstreamNoticeEn:
+      'MIT License. Provides one-click Desktop <-> Cloud-Web (xworkmate-cloud.svc.plus) session handoff, cloud-relay continuation, and incremental local resume.',
+  },
+  {
     name: '@ai-workspace-lab/xworkmate-ui',
     version: '1.2.0',
     category: 'distro',
@@ -428,6 +427,71 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
       'Apache License 2.0。提供 XWorkmate 品牌标识、明暗主题 Token 与本「关于 / 开源声明与协议」设置页。',
     upstreamNoticeEn:
       'Apache License 2.0. Provides XWorkmate brand identity, light/dark theme tokens, and this Settings About & Attributions page.',
+  },
+  {
+    name: 'dsh-litellm-panel',
+    version: '0.2.6',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-litellm-panel',
+    upstreamNoticeZh:
+      'MIT License。租户只读用量 / 管理员治理：集中式 LiteLLM / litellm-rs 网关模型、MCP、Skills 与个人配额用量面板。',
+    upstreamNoticeEn:
+      'MIT License. Tenant read-only usage / Admin governance: centralized LiteLLM / litellm-rs gateway models, MCP, skills, and personal spend panel.',
+  },
+  {
+    name: '@wingsky-1/dsh-mcp-manager',
+    version: '0.2.15',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-mcp-manager',
+    upstreamNoticeZh:
+      'MIT License。桌面本地可用 / 云端管理员可见：集中式 MCP 服务器治理面板（云端非管理员禁用 stdio）。',
+    upstreamNoticeEn:
+      'MIT License. Local on Desktop / Admin-only on Cloud Web: centralized MCP server registry and allowlist governance (stdio disabled for non-admins on Cloud).',
+  },
+  {
+    name: 'dsh-isolated-workspaces',
+    version: '1.8.0',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-isolated-workspaces',
+    upstreamNoticeZh:
+      'MIT License。桌面云工作区映射 / 云端租户隔离根目录：多租户隔离工作区与配额管理。',
+    upstreamNoticeEn:
+      'MIT License. Desktop cloud-workspace sync / Cloud Web enforced tenant root: multi-tenant isolated workspaces and quota management.',
+  },
+  {
+    name: 'dsh-daily-backup',
+    version: '1.2.13',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-daily-backup',
+    upstreamNoticeZh:
+      'MIT License。租户可见：按租户 R2/JuiceFS 前缀的每日会话备份与回滚。',
+    upstreamNoticeEn:
+      'MIT License. Tenant-visible: per-tenant R2/JuiceFS prefix daily session backup and restore.',
+  },
+  {
+    name: 'dsh-butler-memory',
+    version: '0.1.5',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'Apache-2.0',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-butler-memory',
+    upstreamNoticeZh:
+      'Apache License 2.0。租户可见：按租户命名空间隔离的 Butler Memory 记忆面板。',
+    upstreamNoticeEn:
+      'Apache License 2.0. Tenant-visible: tenant-namespaced Butler Memory panel.',
   },
 ])
 

@@ -1,0 +1,210 @@
+import type React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import {
+  CloudHandoffEnvironmentRow,
+  CloudHandoffHeaderAction,
+  CloudHandoffPanel,
+  HANDOFF_TAB_KEY,
+  INITIAL_HANDOFF_STATUS,
+  apply,
+  type CloudHandoffClientTransport,
+} from '../src/client.js'
+import type {
+  HandoffCloudSessionSummary,
+  HandoffStatusPayload,
+} from '../src/types.js'
+
+const noopTransport: CloudHandoffClientTransport = {
+  async getStatus() {
+    return INITIAL_HANDOFF_STATUS
+  },
+  async listSessions() {
+    return { tenantId: null, sessions: [] }
+  },
+  async handoff() {
+    throw new Error('noop')
+  },
+  async resumeLocal() {
+    throw new Error('noop')
+  },
+  async pull() {
+    throw new Error('noop')
+  },
+  async relay() {
+    throw new Error('noop')
+  },
+}
+
+const RELAY_STATUS: HandoffStatusPayload = {
+  edition: 'desktop',
+  connected: true,
+  bridgeEndpointHost: 'xworkmate-cloud.svc.plus',
+  tenantId: 'tenant-alpha',
+  cloudBaseUrl: 'https://xworkmate-cloud.svc.plus',
+  activeRelayCount: 1,
+  sessions: [
+    {
+      sessionId: 'sess-ui-1',
+      title: 'UI Handoff Session',
+      mode: 'cloud-relay',
+      revision: 3,
+      lastSeq: 7,
+      updatedAt: '2026-12-28T15:00:00.000Z',
+      sourceEdition: 'desktop',
+      cloudUrl: 'https://xworkmate-cloud.svc.plus/?handoffSession=sess-ui-1',
+      lastSyncedAtMs: 1_766_934_000_000,
+    },
+  ],
+}
+
+const LOCAL_STATUS: HandoffStatusPayload = {
+  ...RELAY_STATUS,
+  activeRelayCount: 0,
+  sessions: [
+    {
+      ...RELAY_STATUS.sessions[0]!,
+      mode: 'local',
+    },
+  ],
+}
+
+const CLOUD_WEB_STATUS: HandoffStatusPayload = {
+  ...RELAY_STATUS,
+  edition: 'cloud-web',
+}
+
+const REMOTE_SESSIONS: readonly HandoffCloudSessionSummary[] = [
+  {
+    sessionId: 'sess-ui-1',
+    title: 'UI Handoff Session',
+    revision: 3,
+    lastSeq: 7,
+    updatedAt: '2026-12-28T15:00:00.000Z',
+    mode: 'cloud-relay',
+    cloudUrl: 'https://xworkmate-cloud.svc.plus/?handoffSession=sess-ui-1',
+    trackedLocally: true,
+    localRevision: 3,
+    localLastSeq: 7,
+  },
+]
+
+describe('dsh-cloud-handoff client UI & slots', () => {
+  it('renders CloudHandoffHeaderAction in local and cloud-relay modes without raw tokens', () => {
+    const localHtml = renderToStaticMarkup(
+      <CloudHandoffHeaderAction
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={LOCAL_STATUS}
+      />,
+    )
+    expect(localHtml).toContain('cloud-handoff-header-action')
+    expect(localHtml).toContain('同步到云端')
+    expect(localHtml).not.toContain('BRIDGE_AUTH_TOKEN')
+    expect(localHtml).not.toContain('Bearer ')
+
+    const relayHtml = renderToStaticMarkup(
+      <CloudHandoffHeaderAction
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={RELAY_STATUS}
+      />,
+    )
+    expect(relayHtml).toContain('云端接力中 · rev 3')
+    expect(relayHtml).not.toContain('BRIDGE_AUTH_TOKEN')
+  })
+
+  it('renders CloudHandoffEnvironmentRow in 本地执行 vs 云端接力 modes', () => {
+    const localHtml = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={LOCAL_STATUS}
+      />,
+    )
+    expect(localHtml).toContain('cloud-handoff-env-row')
+    expect(localHtml).toContain('本地执行')
+    expect(localHtml).toContain('切云端接力')
+
+    const relayHtml = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={RELAY_STATUS}
+      />,
+    )
+    expect(relayHtml).toContain('云端接力 (xworkmate-cloud.svc.plus)')
+    expect(relayHtml).toContain('rev 3 · seq 7')
+    expect(relayHtml).toContain('切回本地')
+  })
+
+  it('renders CloudHandoffPanel for both desktop and cloud-web editions with zero token exposure', () => {
+    const desktopHtml = renderToStaticMarkup(
+      <CloudHandoffPanel
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={RELAY_STATUS}
+        initialSessions={REMOTE_SESSIONS}
+      />,
+    )
+    expect(desktopHtml).toContain('cloud-handoff-panel')
+    expect(desktopHtml).toContain('云端接力 (Cloud Handoff)')
+    expect(desktopHtml).toContain('desktop')
+    expect(desktopHtml).toContain('tenant-alpha')
+    expect(desktopHtml).toContain('已连接')
+    expect(desktopHtml).toContain('UI Handoff Session')
+    expect(desktopHtml).toContain('原位向云端接力会话追加指令...')
+    expect(desktopHtml).not.toContain('BRIDGE_AUTH_TOKEN')
+    expect(desktopHtml).not.toContain('xc_session')
+
+    const cloudWebHtml = renderToStaticMarkup(
+      <CloudHandoffPanel
+        transport={noopTransport}
+        initialStatus={CLOUD_WEB_STATUS}
+        initialSessions={REMOTE_SESSIONS}
+        initialHandoffParam="sess-ui-1"
+      />,
+    )
+    expect(cloudWebHtml).toContain('cloud-web')
+    expect(cloudWebHtml).toContain('sess-ui-1')
+    expect(cloudWebHtml).toContain('云端接力 (cloud-relay)')
+    expect(cloudWebHtml).not.toContain('BRIDGE_AUTH_TOKEN')
+    expect(cloudWebHtml).not.toContain('xc_session')
+  })
+
+  it('apply(ctx) registers all 4 required DSH client slots', () => {
+    const injectedSlots: string[] = []
+    const registered = new Map<string, { options: Record<string, unknown>; Component: (props: Record<string, unknown>) => React.ReactElement }>()
+
+    apply({
+      slots: {
+        inject: (slotName: string, mount: () => () => void) => {
+          injectedSlots.push(slotName)
+          return mount()
+        },
+        register: (
+          options: Record<string, unknown>,
+          Component: (props: Record<string, unknown>) => React.ReactElement,
+        ) => {
+          registered.set(String(options.name), { options, Component })
+          return () => undefined
+        },
+      },
+      get: () => undefined,
+    } as unknown as Parameters<typeof apply>[0])
+
+    expect(injectedSlots).toEqual([
+      'conversation.session.header.actions',
+      'conversation.session.panel.environment.row',
+      'sidebar.right.pane.tab',
+      'sidebar.footer.action',
+    ])
+    expect(registered.has('conversation.session.header.actions')).toBe(true)
+    expect(registered.has('conversation.session.panel.environment.row')).toBe(true)
+    expect(registered.get('sidebar.right.pane.tab')?.options.key).toBe(HANDOFF_TAB_KEY)
+    expect(registered.has('sidebar.footer.action')).toBe(true)
+
+    const FooterBtn = registered.get('sidebar.footer.action')!.Component
+    expect(renderToStaticMarkup(<FooterBtn />)).toContain('cloud-handoff-footer-action')
+  })
+})

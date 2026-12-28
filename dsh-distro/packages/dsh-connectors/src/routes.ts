@@ -58,6 +58,12 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 
 function createDesktopVerifier(ctx: Context): (req: IncomingMessage) => Promise<boolean> {
   return async (req: IncomingMessage) => {
+    const cloudSso = (req as unknown as Record<symbol, { authenticated?: boolean }>)[
+      Symbol.for('xworkmate.cloudSsoSession')
+    ]
+    if (cloudSso?.authenticated === true) {
+      return true
+    }
     const server = (ctx as unknown as { get?: (n: string) => unknown }).get?.('webServer') as
       | (WebServer & { verifyDesktop?: (r: IncomingMessage) => Promise<boolean> })
       | undefined

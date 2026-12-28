@@ -98,8 +98,6 @@ export const INITIAL_PUBLIC_STATE: SvcPlusAccountPublicState = {
   syncStatus: 'idle',
   services: {
     bridgeServerUrl: null,
-    aiDesktopUrl: null,
-    mausbotUrl: null,
   },
   tokenConfigured: {
     session: false,
@@ -247,7 +245,24 @@ export function SvcPlusAccountPanel(props: SvcPlusAccountPanelProps) {
     }
   }, [transport])
 
-  const badge = formatSyncBadge(state)
+  const handleRefreshState = useCallback(async () => {
+    setBusy(true)
+    setErrorMessage(null)
+    try {
+      const next = await transport.getState()
+      setState(next)
+      setAccountsBaseUrl(next.accountsBaseUrl)
+      setErrorMessage(next.lastError)
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }, [transport])
+
+  const badge = state.authMode === 'cloud-sso'
+    ? { label: 'Cloud SSO Connected', tone: '#16a34a' }
+    : formatSyncBadge(state)
 
   return (
     <section data-testid="svcplus-account-panel" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -289,7 +304,39 @@ export function SvcPlusAccountPanel(props: SvcPlusAccountPanelProps) {
         </div>
       ) : null}
 
-      {state.status === 'mfa-required' && state.mfaPending ? (
+      {state.authMode === 'cloud-sso' ? (
+        <div data-testid="svcplus-cloud-sso-view" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ padding: 12, borderRadius: 8, border: '1px solid rgba(22, 163, 74, 0.35)' }}>
+            <div style={{ fontWeight: 600, fontSize: 15 }}>
+              Cloud SSO Connected
+            </div>
+            <div style={{ fontSize: 13, opacity: 0.85, marginTop: 4 }}>
+              {state.user?.email || state.user?.name || 'Authenticated Cloud SSO User'}
+              {state.user?.role ? ` · ${state.user.role}` : ''}
+              {state.tenantId ? ` · tenant: ${state.tenantId}` : ''}
+            </div>
+          </div>
+
+          <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '150px 1fr', gap: '6px 12px', fontSize: 13 }}>
+            <dt style={{ opacity: 0.7 }}>Unified RPC Endpoint</dt>
+            <dd style={{ margin: 0 }}>
+              {state.services.bridgeServerUrl
+                ? `${state.services.bridgeServerUrl.replace(/\/+$/, '')}/acp/rpc`
+                : 'https://xworkmate-cloud.svc.plus/acp/rpc'}
+            </dd>
+            <dt style={{ opacity: 0.7 }}>Tenant</dt>
+            <dd style={{ margin: 0 }}>{state.tenantId ?? state.user?.userId ?? 'default'}</dd>
+          </dl>
+
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" onClick={handleRefreshState} disabled={busy}>
+              {busy ? 'Refreshing...' : 'Refresh Status'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {state.authMode !== 'cloud-sso' && state.status === 'mfa-required' && state.mfaPending ? (
         <form
           data-testid="svcplus-mfa-form"
           onSubmit={handleVerifyMfa}
@@ -323,7 +370,7 @@ export function SvcPlusAccountPanel(props: SvcPlusAccountPanelProps) {
         </form>
       ) : null}
 
-      {state.status === 'signed-out' ? (
+      {state.authMode !== 'cloud-sso' && state.status === 'signed-out' ? (
         <form
           data-testid="svcplus-login-form"
           onSubmit={handleLogin}
@@ -374,7 +421,7 @@ export function SvcPlusAccountPanel(props: SvcPlusAccountPanelProps) {
         </form>
       ) : null}
 
-      {state.status === 'signed-in' ? (
+      {state.authMode !== 'cloud-sso' && state.status === 'signed-in' ? (
         <div data-testid="svcplus-signed-in-view" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ padding: 12, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}>
             <div style={{ fontWeight: 600, fontSize: 15 }}>
@@ -390,17 +437,11 @@ export function SvcPlusAccountPanel(props: SvcPlusAccountPanelProps) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h3 style={{ margin: 0, fontSize: 14 }}>Synced Services</h3>
             <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '150px 1fr', gap: '6px 12px', fontSize: 13 }}>
-              <dt style={{ opacity: 0.7 }}>bridge.svc.plus</dt>
+              <dt style={{ opacity: 0.7 }}>XWorkmate Cloud</dt>
               <dd style={{ margin: 0 }}>
                 {state.services.bridgeServerUrl ?? 'Not configured'}{' '}
                 ({state.tokenConfigured.bridge ? 'BRIDGE_AUTH_TOKEN configured' : 'Missing BRIDGE_AUTH_TOKEN'})
               </dd>
-
-              <dt style={{ opacity: 0.7 }}>ai-desktop.svc.plus</dt>
-              <dd style={{ margin: 0 }}>{state.services.aiDesktopUrl ?? 'Not configured'}</dd>
-
-              <dt style={{ opacity: 0.7 }}>mausbot.svc.plus</dt>
-              <dd style={{ margin: 0 }}>{state.services.mausbotUrl ?? 'Not configured'}</dd>
 
               <dt style={{ opacity: 0.7 }}>Last Sync</dt>
               <dd style={{ margin: 0 }}>

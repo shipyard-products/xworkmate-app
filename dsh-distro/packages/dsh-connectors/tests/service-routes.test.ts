@@ -305,3 +305,68 @@ test('POST /plugins/connectors/test validates unsaved draft form values and /vau
     service.disposeAll()
   }
 })
+
+test('connectors routes accept verified Cloud-Web SSO symbol and reject unauthenticated remote hosts with 403', async () => {
+  const h = createHarness()
+  const routes = new Map<string, (req: IncomingMessage, res: ServerResponse) => Promise<void> | void>()
+  const cloudCtx = {
+    get: (name: string) => {
+      if (name === 'webServer') {
+        return {
+          verifyDesktop: async () => false,
+          register: (r: { path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void }) => {
+            routes.set(r.path, r.handler)
+            return () => routes.delete(r.path)
+          },
+        }
+      }
+      return (h.ctx as unknown as { get: (n: string) => unknown }).get(name)
+    },
+  } as unknown as Context
+
+  const service = new ConnectorsService(h.ctx, resolveConfig({ autoConnect: false }), h.mockFetch)
+  const disposeRoutes = applyRoutes(cloudCtx, { service, fetchFn: h.mockFetch })
+
+  const callState = async (attachCloudSso: boolean) => {
+    const req = new PassThrough() as unknown as IncomingMessage & {
+      method: string
+      url: string
+      headers: Record<string, string>
+    }
+    req.method = 'GET'
+    req.url = '/plugins/connectors/state'
+    req.headers = { host: 'xworkmate-cloud.svc.plus' }
+    if (attachCloudSso) {
+      Object.defineProperty(req, Symbol.for('xworkmate.cloudSsoSession'), {
+        value: { authenticated: true, userId: 'u-cloud', tenantId: 't-cloud', role: 'operator' },
+        enumerable: false,
+        configurable: true,
+      })
+    }
+    ;(req as unknown as PassThrough).end()
+
+    let statusCode = 200
+    let rawBody = ''
+    const res = {
+      set statusCode(code: number) { statusCode = code },
+      get statusCode() { return statusCode },
+      setHeader: () => {},
+      end: (chunk?: string) => { rawBody += chunk ?? '' },
+    } as unknown as ServerResponse
+    await routes.get('/plugins/connectors/state')!(req, res)
+    return { statusCode, body: rawBody ? JSON.parse(rawBody) : null }
+  }
+
+  try {
+    const denied = await callState(false)
+    assert.equal(denied.statusCode, 403)
+
+    const allowed = await callState(true)
+    assert.equal(allowed.statusCode, 200)
+    assert.ok(Array.isArray(allowed.body.connectors))
+    assert.equal(allowed.body.connectors.length, 10)
+  } finally {
+    disposeRoutes()
+    service.disposeAll()
+  }
+})

@@ -117,6 +117,8 @@ async function modelCatalog(ctx, payload, signal) {
   });
 }
 
+const { registryWorkspaceDirectories, withWorkspaceDirectories } = require('../workspace-directories.cjs');
+
 /**
  * `workspace.list` 读取 Host 的完整工作区投影，缺登记服务时取 `workspace.follow` 首帧。
  *
@@ -129,21 +131,26 @@ async function workspaceListViaFollow(ctx, signal) {
     const registry = ctx.get && ctx.get('workspaceRegistry');
     if (registry) {
       return ok({
-        items: registry.list().map(workspace => ({
-          workspaceId: workspace.id,
-          path: workspace.path,
-          title: workspace.title,
-          sessionIds: [...workspace.sessionIds],
-          createdAt: workspace.createdAt,
-          updatedAt: workspace.updatedAt,
-        })),
+        items: registry.list().map(workspace => {
+          // DSH 0.4+ moved workspace paths into defaultEnvironmentId -> environments.get(id).resources.
+          const dirs = registryWorkspaceDirectories(registry, workspace);
+          return {
+            workspaceId: workspace.id,
+            path: dirs && dirs[0] ? dirs[0] : workspace.path,
+            ...(dirs ? { defaultEnvironmentId: workspace.defaultEnvironmentId, directories: dirs } : {}),
+            title: workspace.title,
+            sessionIds: [...workspace.sessionIds],
+            createdAt: workspace.createdAt,
+            updatedAt: workspace.updatedAt,
+          };
+        }),
         archivedSessionIds: [...registry.archivedSessionIds],
         pinnedSessionIds: Array.isArray(registry.pinnedSessionIds) ? [...registry.pinnedSessionIds] : [],
       });
     }
     const frames = await openStream(ctx, 'workspace', 'follow', {}, deadline(signal, SYNTHETIC_DEADLINE_MS));
     for await (const frame of frames) {
-      if (frame && frame.type === 'baseline' && frame.value) return ok(frame.value);
+      if (frame && frame.type === 'baseline' && frame.value) return ok(withWorkspaceDirectories(frame.value));
     }
   } catch (error) {
     return fail(error);

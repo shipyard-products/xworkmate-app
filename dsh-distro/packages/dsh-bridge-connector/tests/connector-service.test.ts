@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context } from '@deepseek-ai/cordis'
 import {
   SvcPlusAccountService,
@@ -7,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   BridgeConnectorService,
   BridgeRpcError,
+  applyBridgeConnectorRoutes,
   type BridgeConnectionState,
 } from '../src/index.js'
 
@@ -66,7 +68,7 @@ describe('BridgeConnectorService', () => {
     expect(connector.status).toBe('disconnected')
 
     await expect(connector.connect()).rejects.toThrow(/BRIDGE_AUTH_TOKEN is missing|disconnected/i)
-    await expect(connector.call('bridge.ping')).rejects.toThrow(BridgeRpcError)
+    await expect(connector.call('health')).rejects.toThrow(BridgeRpcError)
     expect(bridgeFetch).not.toHaveBeenCalled()
 
     await ctx.fiber.dispose()
@@ -134,6 +136,101 @@ describe('BridgeConnectorService', () => {
     )
     expect(bridgeFetch).toHaveBeenCalledTimes(2)
 
+    await ctx.fiber.dispose()
+  })
+
+  it('uses default health RPC method, enforces callSync prefix, and serves /plugins/bridge-connector/state with Cloud SSO guard', async () => {
+    const ctx = new Context()
+    const bridgeSecret = 'bridge_secret_health_sync_777'
+    const accountFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          token: 'sess_tok_777',
+          user: { id: 'u1', email: 'sync@svc.plus', name: 'Sync', role: 'tenant' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          bridgeServerUrl: 'https://bridge.svc.plus',
+          bridgeCredential: { token: bridgeSecret },
+        }),
+      )
+
+    const bridgeFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ jsonrpc: '2.0', id: 1, result: { ok: true } }))
+      .mockResolvedValueOnce(jsonResponse({ jsonrpc: '2.0', id: 2, result: { sessions: [] } }))
+
+    const store = new SvcPlusCredentialStore({ inMemoryOnly: true })
+    const account = new SvcPlusAccountService(ctx, {}, { store, fetchFn: accountFetch })
+    const connector = new BridgeConnectorService(ctx, {}, { fetchFn: bridgeFetch })
+
+    // callSync fails closed when disconnected & rejects non-sync methods
+    await expect(connector.callSync('agent.run')).rejects.toMatchObject({
+      code: 'invalid_sync_method',
+      statusCode: 400,
+    })
+    await expect(connector.callSync('xworkmate.sync.session.list')).rejects.toMatchObject({
+      code: 'disconnected',
+      statusCode: 401,
+    })
+
+    await account.login({ identifier: 'sync@svc.plus', password: 'pw' })
+    await connector.connect()
+    const firstReqBody = JSON.parse(String((bridgeFetch.mock.calls[0]?.[1] as RequestInit).body))
+    expect(firstReqBody.method).toBe('health')
+
+    const syncRes = await connector.callSync<{ sessions: unknown[] }>('xworkmate.sync.session.list', {})
+    expect(syncRes).toEqual({ sessions: [] })
+    const secondReqBody = JSON.parse(String((bridgeFetch.mock.calls[1]?.[1] as RequestInit).body))
+    expect(secondReqBody.method).toBe('xworkmate.sync.session.list')
+
+    // Host route GET /plugins/bridge-connector/state
+    let stateHandler: ((req: IncomingMessage, res: ServerResponse) => Promise<void> | void) | undefined
+    const fakeWebCtx = {
+      get: (key: string) =>
+        key === 'webServer'
+          ? {
+              verifyDesktop: async () => false,
+              register: (route: { path: string; handler: typeof stateHandler }) => {
+                if (route.path === '/plugins/bridge-connector/state') stateHandler = route.handler
+                return () => {}
+              },
+            }
+          : undefined,
+    } as unknown as Context
+
+    const dispose = applyBridgeConnectorRoutes(fakeWebCtx, { service: connector })
+    const invoke = async (req: Partial<IncomingMessage>) => {
+      let body = ''
+      const res = {
+        statusCode: 200,
+        setHeader: () => {},
+        end: (chunk?: string) => { body = chunk ?? '' },
+      } as unknown as ServerResponse
+      await stateHandler!(req as IncomingMessage, res)
+      return { status: res.statusCode, raw: body, json: JSON.parse(body) }
+    }
+
+    // Unauthenticated non-loopback -> 403
+    const denied = await invoke({ method: 'GET', headers: { host: 'xworkmate-cloud.svc.plus' } })
+    expect(denied.status).toBe(403)
+
+    // Verified Cloud SSO symbol -> 200 without BRIDGE_AUTH_TOKEN
+    const cloudReq = { method: 'GET', headers: { host: 'xworkmate-cloud.svc.plus' } } as unknown as IncomingMessage
+    Object.defineProperty(cloudReq, Symbol.for('xworkmate.cloudSsoSession'), {
+      value: { authenticated: true, userId: 'u1', tenantId: 't1', role: 'tenant' },
+      enumerable: false,
+      configurable: true,
+    })
+    const allowed = await invoke(cloudReq)
+    expect(allowed.status).toBe(200)
+    expect(allowed.json.state).toMatchObject({
+      status: 'connected',
+      endpoint: 'https://bridge.svc.plus/acp/rpc',
+    })
+    expect(allowed.raw).not.toContain(bridgeSecret)
+
+    dispose()
     await ctx.fiber.dispose()
   })
 })

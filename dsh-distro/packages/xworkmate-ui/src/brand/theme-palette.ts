@@ -146,7 +146,6 @@ export function buildTokenMapFromSeed(
     '--dsw-specific-sidebar-wash-bottom-clear': 'transparent',
     '--dsw-specific-sidebar-nav-item-active': seed.accentMuted,
     '--dsw-specific-sidebar-nav-item-active-accent': seed.accentMuted,
-    '--dsw-specific-sidebar-nav-item-hover': seed.hoverBg,
     '--dsw-focus-ring-color': focus,
   })
 }

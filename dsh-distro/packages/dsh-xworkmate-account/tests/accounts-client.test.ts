@@ -85,10 +85,8 @@ describe('AccountsSvcPlusClient', () => {
       )
       .mockResolvedValueOnce(
         mockJsonResponse({
-          bridgeServerUrl: 'https://bridge.svc.plus/',
+          bridgeServerUrl: 'https://xworkmate-cloud.svc.plus/',
           bridgeCredential: { token: 'bridge_auth_secret_789' },
-          aiDesktopUrl: 'https://ai-desktop.svc.plus/',
-          mausbotUrl: 'https://mausbot.svc.plus/',
         }),
       )
 
@@ -117,12 +115,10 @@ describe('AccountsSvcPlusClient', () => {
     expect(sessionRes.user.userId).toBe('user-42')
 
     const syncRes = await client.syncProfile(mfaRes.token)
-    expect(syncRes.bridgeServerUrl).toBe('https://bridge.svc.plus')
+    expect(syncRes.bridgeServerUrl).toBe('https://xworkmate-cloud.svc.plus')
     expect(syncRes.bridgeToken).toBe('bridge_auth_secret_789')
-    expect(syncRes.aiDesktopUrl).toBe('https://ai-desktop.svc.plus')
-    expect(syncRes.mausbotUrl).toBe('https://mausbot.svc.plus')
 
-    expect(fetchFn).toHaveBeenCalledTimes(4)
+    expect(fetchFn).toHaveBeenCalledTimes(5)
     expect(fetchFn.mock.calls[0]?.[0]).toBe('https://accounts.svc.plus/api/auth/login')
     expect(fetchFn.mock.calls[1]?.[0]).toBe('https://accounts.svc.plus/api/auth/mfa/verify')
     expect(JSON.parse(String(fetchFn.mock.calls[1]?.[1]?.body))).toEqual({
@@ -133,7 +129,92 @@ describe('AccountsSvcPlusClient', () => {
     })
     expect(fetchFn.mock.calls[2]?.[0]).toBe('https://accounts.svc.plus/api/auth/session')
     expect(fetchFn.mock.calls[3]?.[0]).toBe('https://accounts.svc.plus/api/auth/xworkmate/profile/sync')
-    expect(fetchFn.mock.calls[3]?.[1]?.method).toBe('POST')
+    expect(fetchFn.mock.calls[3]?.[1]?.method).toBe('GET')
+    expect(fetchFn.mock.calls[3]?.[1]?.body).toBeUndefined()
+    expect(fetchFn.mock.calls[4]?.[0]).toBe('https://accounts.svc.plus/api/auth/xworkmate/profile')
+    expect(fetchFn.mock.calls[4]?.[1]?.method).toBe('GET')
+  })
+
+  it('enriches sessionContext from GET /api/auth/xworkmate/profile when /profile/sync omits it', async () => {
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          BRIDGE_SERVER_URL: 'https://xworkmate-cloud.svc.plus',
+          BRIDGE_AUTH_TOKEN: 'xwm_bridge_tok_123',
+          bridgeCredential: { credentialUuid: 'cred-1', token: 'xwm_bridge_tok_123' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          profile: {
+            BRIDGE_SERVER_URL: 'https://xworkmate-cloud.svc.plus',
+          },
+          sessionContext: {
+            tenantId: 'shared-xworkmate',
+            userId: 'user-99',
+            role: 'user',
+            roles: ['user'],
+            bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+            backupPrefix: 'tenants/shared-xworkmate/backups/',
+            memoryNamespace: 'tenant:shared-xworkmate:user:user-99',
+          },
+        }),
+      )
+
+    const client = new AccountsSvcPlusClient({ fetchFn })
+    const synced = await client.syncProfile('sess_token_2')
+    expect(synced.bridgeServerUrl).toBe('https://xworkmate-cloud.svc.plus')
+    expect(synced.bridgeToken).toBe('xwm_bridge_tok_123')
+    expect(synced.sessionContext).toEqual({
+      tenantId: 'shared-xworkmate',
+      userId: 'user-99',
+      role: 'user',
+      roles: ['user'],
+      bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+      llmGatewayUrl: null,
+      backupPrefix: 'tenants/shared-xworkmate/backups/',
+      memoryNamespace: 'tenant:shared-xworkmate:user:user-99',
+      mcpAllowlistVersion: null,
+    })
+    expect(fetchFn).toHaveBeenCalledTimes(2)
+    expect(fetchFn.mock.calls[0]?.[0]).toBe('https://accounts.svc.plus/api/auth/xworkmate/profile/sync')
+    expect(fetchFn.mock.calls[0]?.[1]?.method).toBe('GET')
+    expect(fetchFn.mock.calls[1]?.[0]).toBe('https://accounts.svc.plus/api/auth/xworkmate/profile')
+    expect(fetchFn.mock.calls[1]?.[1]?.method).toBe('GET')
+  })
+
+  it('keeps /profile/sync result if best-effort /profile enrichment fails', async () => {
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          BRIDGE_SERVER_URL: 'https://xworkmate-cloud.svc.plus',
+          BRIDGE_AUTH_TOKEN: 'xwm_bridge_tok_456',
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('Service Unavailable', { status: 503 }),
+      )
+
+    const client = new AccountsSvcPlusClient({ fetchFn })
+    const synced = await client.syncProfile('sess_token_3')
+    expect(synced.bridgeServerUrl).toBe('https://xworkmate-cloud.svc.plus')
+    expect(synced.bridgeToken).toBe('xwm_bridge_tok_456')
+    expect(synced.sessionContext).toBeNull()
+  })
+
+  it('handles syncProfile when /profile mock returns undefined', async () => {
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        mockJsonResponse({
+          BRIDGE_SERVER_URL: 'https://bridge.svc.plus',
+          BRIDGE_AUTH_TOKEN: 'legacy_bridge_token_abc',
+        }),
+      )
+    const client = new AccountsSvcPlusClient({ fetchFn })
+    const synced = await client.syncProfile('sess_token_single')
+    expect(synced.bridgeServerUrl).toBe('https://bridge.svc.plus')
+    expect(synced.bridgeToken).toBe('legacy_bridge_token_abc')
+    expect(synced.sessionContext).toBeNull()
   })
 
   it('extracts legacy BRIDGE_AUTH_TOKEN / BRIDGE_SERVER_URL keys and rejects remote HTTP endpoints', async () => {
@@ -144,6 +225,7 @@ describe('AccountsSvcPlusClient', () => {
           BRIDGE_AUTH_TOKEN: 'legacy_bridge_token_abc',
         }),
       )
+      .mockResolvedValueOnce(mockJsonResponse({}))
       .mockResolvedValueOnce(
         mockJsonResponse({
           bridgeServerUrl: 'http://bridge.svc.plus',

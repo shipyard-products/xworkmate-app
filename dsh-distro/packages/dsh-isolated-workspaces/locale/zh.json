@@ -1,0 +1,61 @@
+{
+  "meta": {
+    "title": "工作空间",
+    "description": "管理独立工作空间、个人角色、模型与 MCP，编排跨空间任务和流程。"
+  },
+  "nav": {
+    "workspaces": "工作空间",
+    "mainView": "主界面",
+    "spaceSettings": "设置",
+    "openHall": "进入工作空间大厅",
+    "newSession": "新会话"
+  },
+  "hall": {
+    "title": "工作空间",
+    "cardCreate": "创建工作空间",
+    "cardCreateDesc": "选择主目录与附加目录，按白名单配置独立插件、MCP、模型与台账。",
+    "cardSelect": "选择工作空间",
+    "cardSelectDesc": "快速启动或切换到已创建的工作空间标签页。",
+    "cardDetails": "查看各工作空间详情页",
+    "cardDetailsDesc": "查看台账概览、最近会话、白名单与磁盘占用，执行克隆、归档或删除。",
+    "templates": "创建工作空间模板",
+    "approvals": "监测中心",
+    "doctor": "空间体检医生",
+    "teams": "跨空间团队看板",
+    "settings": "工作空间总设置",
+    "roleCreate": "创建向导",
+    "roleManage": "管理角色",
+    "roleAssign": "空间分配与配置",
+    "roleTeams": "默认角色与团队"
+  },
+  "status": {
+    "running": "运行中",
+    "busy": "任务进行中",
+    "sleeping": "已休眠",
+    "archived": "已归档",
+    "dirMissing": "目录丢失",
+    "safeMode": "安全模式",
+    "needsReload": "插件变更需重载本空间",
+    "reloadNow": "立即重载"
+  },
+  "actions": {
+    "enter": "进入",
+    "close": "关闭标签页",
+    "restart": "重启空间",
+    "stopHost": "停止后台进程",
+    "clone": "克隆空间",
+    "archive": "归档",
+    "unarchive": "取消归档",
+    "delete": "删除",
+    "exportTemplate": "导出配置模板",
+    "importTemplate": "导入配置模板",
+    "relocateDir": "重新定位目录",
+    "openSafeMode": "安全模式打开",
+    "rollbackConfig": "回滚上一份配置"
+  },
+  "errors": {
+    "credentialsReadOnly": "工作空间内凭据为只读映射，请在主界面全局设置中修改 API Key 或账号登录态。",
+    "workspaceNotFound": "未找到指定工作空间。",
+    "dirNotFound": "工作目录不存在或不是有效文件夹。"
+  }
+}

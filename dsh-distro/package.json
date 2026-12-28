@@ -1,6 +1,6 @@
 {
   "name": "@ai-workspace-lab/xworkmate-dsh-distro",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.4.2",
@@ -10,12 +10,12 @@
   "scripts": {
     "build": "pnpm --filter \"./packages/*\" --if-present run build",
     "typecheck": "pnpm --filter \"./packages/*\" --if-present run typecheck",
-    "test": "pnpm --filter \"./packages/*\" --if-present run test && node --test scripts/host.test.mjs",
+    "test": "pnpm --filter \"./packages/*\" --if-present run test && node --test scripts/host.test.mjs scripts/multi-tenant-plugins.test.mjs packages/dsh-isolated-workspaces/tests/cloud-workspace-sync.test.mjs packages/dsh-daily-backup/tests/cloud-backup-sync.test.mjs packages/dsh-daily-backup/tests/backup-crypto-s3.test.mjs packages/dsh-butler-memory/tests/cloud-memory-sync.test.mjs",
     "verify:distro": "node scripts/verify-distro.mjs"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0",
-    "@deepseek-ai/schemastery": "~3.20.0",
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/schemastery": "~3.21.0",
     "js-yaml": "^4.1.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"

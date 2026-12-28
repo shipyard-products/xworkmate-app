@@ -267,10 +267,9 @@ export class AccountsSvcPlusClient {
     }
 
     const payload = await this.#requestJson({
-      method: 'POST',
+      method: 'GET',
       path: '/api/auth/xworkmate/profile/sync',
       bearerToken: trimmed,
-      body: {},
       knownSecrets: [trimmed],
     })
 
@@ -280,6 +279,34 @@ export class AccountsSvcPlusClient {
     const bridgeCredential = asRecord(payload.bridgeCredential)
     const credentials = asRecord(payload.credentials)
 
+    let rawSessionCtx = asRecord(payload.sessionContext ?? profile.sessionContext)
+    let profileFallbackBridgeUrl = ''
+    if (Object.keys(rawSessionCtx).length === 0) {
+      try {
+        const profilePayload = await this.#requestJson({
+          method: 'GET',
+          path: '/api/auth/xworkmate/profile',
+          bearerToken: trimmed,
+          knownSecrets: [trimmed],
+        })
+        const nestedProfile = asRecord(profilePayload.profile)
+        const candidateSessionCtx = asRecord(
+          profilePayload.sessionContext ?? nestedProfile.sessionContext,
+        )
+        if (Object.keys(candidateSessionCtx).length > 0) {
+          rawSessionCtx = candidateSessionCtx
+        }
+        profileFallbackBridgeUrl = firstNonEmptyString([
+          nestedProfile.BRIDGE_SERVER_URL,
+          nestedProfile.bridgeServerUrl,
+          profilePayload.BRIDGE_SERVER_URL,
+          profilePayload.bridgeServerUrl,
+        ])
+      } catch {
+        // Best-effort enrichment: keep /profile/sync bridge credentials usable even if /profile fails.
+      }
+    }
+
     // Support both canonical camelCase fields and legacy Accounts sync keys.
     const rawBridgeUrl = firstNonEmptyString([
       payload.bridgeServerUrl,
@@ -287,20 +314,7 @@ export class AccountsSvcPlusClient {
       services.bridge,
       endpoints.bridge,
       profile.bridgeServerUrl,
-    ])
-    const rawAiDesktopUrl = firstNonEmptyString([
-      payload.aiDesktopUrl,
-      payload.AI_DESKTOP_URL,
-      services.aiDesktop,
-      endpoints.aiDesktop,
-      profile.aiDesktopUrl,
-    ])
-    const rawMausbotUrl = firstNonEmptyString([
-      payload.mausbotUrl,
-      payload.MAUSBOT_URL,
-      services.mausbot,
-      endpoints.mausbot,
-      profile.mausbotUrl,
+      profileFallbackBridgeUrl,
     ])
 
     const bridgeToken = firstNonEmptyString([
@@ -310,11 +324,36 @@ export class AccountsSvcPlusClient {
       credentials.bridgeToken,
     ])
 
+    const rawLlmGatewayUrl = firstNonEmptyString([
+      rawSessionCtx.llmGatewayUrl,
+      payload.llmGatewayUrl,
+      services.llmGateway,
+      endpoints.llmGateway,
+    ])
+    const rawRoles = Array.isArray(rawSessionCtx.roles)
+      ? rawSessionCtx.roles.map((r) => asString(r)).filter(Boolean)
+      : undefined
+    const sessionContext = Object.keys(rawSessionCtx).length > 0
+      ? {
+          tenantId: asString(rawSessionCtx.tenantId) || null,
+          userId: asString(rawSessionCtx.userId) || null,
+          role: asString(rawSessionCtx.role) || null,
+          ...(rawRoles ? { roles: rawRoles } : {}),
+          bridgeServerUrl: validateOptionalServiceUrl(
+            firstNonEmptyString([rawSessionCtx.bridgeServerUrl, rawBridgeUrl]),
+            { label: 'Bridge' },
+          ),
+          llmGatewayUrl: validateOptionalServiceUrl(rawLlmGatewayUrl, { label: 'LLM Gateway' }),
+          backupPrefix: asString(rawSessionCtx.backupPrefix) || null,
+          memoryNamespace: asString(rawSessionCtx.memoryNamespace) || null,
+          mcpAllowlistVersion: asString(rawSessionCtx.mcpAllowlistVersion) || null,
+        }
+      : null
+
     return {
       bridgeServerUrl: validateOptionalServiceUrl(rawBridgeUrl, { label: 'Bridge' }),
       bridgeToken: bridgeToken || null,
-      aiDesktopUrl: validateOptionalServiceUrl(rawAiDesktopUrl, { label: 'AI Desktop' }),
-      mausbotUrl: validateOptionalServiceUrl(rawMausbotUrl, { label: 'Mausbot' }),
+      sessionContext,
       syncedAtMs: Date.now(),
     }
   }

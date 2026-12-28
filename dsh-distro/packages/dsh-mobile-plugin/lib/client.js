@@ -355,12 +355,13 @@ window.__ModuleLoader__.load({
      */
     function readSessionStatusStore(scope, uiSession) {
       if (scope && typeof scope.reflect?.get === 'function') {
-        try {
-          const service = scope.reflect.get('uiSession.sessionStatus', false);
-          if (service && typeof service.getSnapshot === 'function') return service;
-        } catch {
-          // 老宿主没有这个服务名：落到下面的普通属性。
+        // Cordis 4.3 (DSH 0.4+) registers associated services with `:` instead of `.`.
+        let service = null;
+        try { service = scope.reflect.get('uiSession:sessionStatus', false); } catch { /* older runtime */ }
+        if (!service || typeof service.getSnapshot !== 'function') {
+          try { service = scope.reflect.get('uiSession.sessionStatus', false); } catch { /* older runtime */ }
         }
+        if (service && typeof service.getSnapshot === 'function') return service;
       }
       return uiSession && uiSession.sessionStatus;
     }

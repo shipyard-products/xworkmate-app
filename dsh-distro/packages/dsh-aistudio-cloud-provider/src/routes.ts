@@ -768,7 +768,13 @@ export function applyRoutes(ctx: Context, web: WebServer, deps: RouteDeps): void
       clearStatusCache()
       deps.usage.clear()
       try {
-        await refreshCatalog(deps.config(), fetch, true)
+        let apiKey: string | undefined
+        try {
+          apiKey = (await deps.pool.resolve(PROVIDER)).key
+        } catch {
+          apiKey = undefined
+        }
+        await refreshCatalog(deps.config(), fetch, true, apiKey)
       } catch (error) {
         // The state call below reports the fallback catalog.
         bestEffortFailed('catalog refresh failed', error)
