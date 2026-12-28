@@ -1,11 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  CLOUD_SSO_SESSION_SYMBOL,
   applyReverseSsoMiddleware,
   buildLoginRedirectUrl,
+  getVerifiedCloudSsoSession,
   isIdentityAllowed,
   parseCookieValue,
   resolveReverseSsoConfig,
+  verifyDesktopOrCloudSso,
   type ReverseSsoConfig,
 } from '../src/reverse-sso.js'
 
@@ -16,6 +19,7 @@ const BASE_CONFIG: ReverseSsoConfig = {
   publicUrl: 'https://xworkmate-remote-desktop.svc.plus',
   allowedEmails: [],
   allowedRoles: [],
+  frameAncestors: ["'self'", 'https://console.svc.plus', 'https://xworkmate.svc.plus'],
   cacheTtlMs: 30_000,
   requestTimeoutMs: 5_000,
 }
@@ -54,12 +58,21 @@ function createFakeCtx(opts?: {
     dispatch: async (req: Partial<IncomingMessage>) => {
       let status = 0
       let headers: Record<string, string | string[]> = {}
+      const removedHeaders: string[] = []
       let body = ''
       const next = vi.fn(async () => {})
       const res = {
+        headersSent: false,
+        setHeader: (k: string, v: string | string[]) => {
+          headers[k.toLowerCase()] = v
+        },
+        removeHeader: (k: string) => {
+          removedHeaders.push(k.toLowerCase())
+          delete headers[k.toLowerCase()]
+        },
         writeHead: (code: number, h: Record<string, string | string[]>) => {
           status = code
-          headers = h
+          headers = { ...headers, ...h }
         },
         end: (chunk?: string) => {
           if (chunk) body += chunk
@@ -67,7 +80,7 @@ function createFakeCtx(opts?: {
       } as unknown as ServerResponse
       if (!listener) throw new Error('listener not registered')
       await listener(req as IncomingMessage, res, next)
-      return { status, headers, body, next }
+      return { status, headers, removedHeaders, body, next }
     },
   }
 }
@@ -100,6 +113,14 @@ describe('reverse-sso helpers', () => {
   it('stays disabled unless DSH_ACCOUNTS_SSO_ENABLED=true', () => {
     expect(resolveReverseSsoConfig({}).enabled).toBe(false)
     expect(resolveReverseSsoConfig({ DSH_ACCOUNTS_SSO_ENABLED: 'true' }).enabled).toBe(true)
+    expect(resolveReverseSsoConfig({}).frameAncestors).toEqual([
+      "'self'",
+      'https://console.svc.plus',
+      'https://xworkmate.svc.plus',
+    ])
+    expect(
+      resolveReverseSsoConfig({ DSH_FRAME_ANCESTORS: "'self', https://console.svc.plus" }).frameAncestors,
+    ).toEqual(["'self'", 'https://console.svc.plus'])
   })
 })
 
@@ -118,6 +139,10 @@ describe('applyReverseSsoMiddleware', () => {
     expect(res.headers.location).toBe(
       'https://xworkmate.svc.plus/login?redirect=https%3A%2F%2Fxworkmate-remote-desktop.svc.plus%2F',
     )
+    expect(res.headers['content-security-policy']).toBe(
+      "frame-ancestors 'self' https://console.svc.plus https://xworkmate.svc.plus",
+    )
+    expect(res.removedHeaders).toContain('x-frame-options')
     expect(res.next).not.toHaveBeenCalled()
   })
 
@@ -185,7 +210,153 @@ describe('applyReverseSsoMiddleware', () => {
     const r2 = await dispatch({ method: 'GET', url: '/', headers: { cookie: 'xc_session=cached' } })
     expect(r1.next).toHaveBeenCalledTimes(1)
     expect(r2.next).toHaveBeenCalledTimes(1)
+    expect(r1.headers['content-security-policy']).toBe(
+      "frame-ancestors 'self' https://console.svc.plus https://xworkmate.svc.plus",
+    )
+    expect(r1.removedHeaders).toContain('x-frame-options')
     expect(fetchFn).toHaveBeenCalledTimes(1)
     expect(exchangeLaunchToken).not.toHaveBeenCalled()
+  })
+
+  it('exposes /api/xworkmate/me with normalized role and guards admin-only plugin routes', async () => {
+    const { ctx, dispatch } = createFakeCtx()
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      const cookie = String((init?.headers as Record<string, string>)?.cookie ?? '')
+      if (cookie.includes('admin')) {
+        return new Response(JSON.stringify({ user: { email: 'admin@svc.plus', role: 'admin' } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ user: { email: 'member@svc.plus', role: 'user' } }), { status: 200 })
+    })
+    applyReverseSsoMiddleware(ctx, { config: BASE_CONFIG, fetchFn: fetchFn as unknown as typeof fetch })
+
+    // Unauthenticated /api/xworkmate/me -> 401
+    const meUnauth = await dispatch({ method: 'GET', url: '/api/xworkmate/me', headers: {} })
+    expect(meUnauth.status).toBe(401)
+
+    // Tenant /api/xworkmate/me -> 200 tenant
+    const meTenant = await dispatch({ method: 'GET', url: '/api/xworkmate/me', headers: { cookie: 'xc_session=tenant_tok' } })
+    expect(meTenant.status).toBe(200)
+    expect(JSON.parse(meTenant.body)).toEqual({
+      authenticated: true,
+      email: 'member@svc.plus',
+      role: 'tenant',
+      roles: ['user'],
+      isAdminOrOperator: false,
+    })
+
+    // Tenant calling admin-only plugin routes -> 403
+    const litellmDenied = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=tenant_tok' } })
+    expect(litellmDenied.status).toBe(403)
+    expect(litellmDenied.next).not.toHaveBeenCalled()
+
+    const litellmPostDenied = await dispatch({ method: 'POST', url: '/litellm-panel/usage', headers: { cookie: 'xc_session=tenant_tok' } })
+    expect(litellmPostDenied.status).toBe(403)
+    expect(litellmPostDenied.next).not.toHaveBeenCalled()
+
+    const mcpDenied = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=tenant_tok' } })
+    expect(mcpDenied.status).toBe(403)
+    expect(mcpDenied.next).not.toHaveBeenCalled()
+
+    // Unauthenticated GET /litellm-panel/usage -> 401
+    const usageUnauth = await dispatch({ method: 'GET', url: '/litellm-panel/usage', headers: {} })
+    expect(usageUnauth.status).toBe(401)
+
+    // Tenant calling read-only GET /litellm-panel/usage -> allowed through with verified role headers
+    const usageReq: Partial<IncomingMessage> = {
+      method: 'GET',
+      url: '/litellm-panel/usage',
+      headers: { cookie: 'xc_session=tenant_tok' },
+    }
+    const usageOk = await dispatch(usageReq)
+    expect(usageOk.next).toHaveBeenCalledTimes(1)
+    expect(usageReq.headers?.['x-xworkmate-role']).toBe('tenant')
+    expect(usageReq.headers?.['x-xworkmate-user-email']).toBe('member@svc.plus')
+
+    // Admin calling admin-only plugin routes -> allowed through
+    const litellmOk = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=admin_tok' } })
+    expect(litellmOk.next).toHaveBeenCalledTimes(1)
+    const mcpOk = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=admin_tok' } })
+    expect(mcpOk.next).toHaveBeenCalledTimes(1)
+  })
+
+  it('attaches verified Cloud SSO session onto plugin/sync host routes and verifies via verifyDesktopOrCloudSso', async () => {
+    const { ctx, dispatch } = createFakeCtx()
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      const cookie = String((init?.headers as Record<string, string>)?.cookie ?? '')
+      if (cookie.includes('valid_cloud_tok')) {
+        return new Response(
+          JSON.stringify({
+            user: {
+              id: 'u-cloud-1',
+              tenantId: 'tenant-cloud-1',
+              email: 'cloud@svc.plus',
+              name: 'Cloud User',
+              role: 'operator',
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 401 })
+    })
+    applyReverseSsoMiddleware(ctx, { config: BASE_CONFIG, fetchFn: fetchFn as unknown as typeof fetch })
+
+    for (const path of [
+      '/plugins/svcplus-account/state',
+      '/api/xworkmate/sync/status',
+      '/api/profile-backup/v1/status',
+      '/plugins/connectors/state',
+      '/plugins/bridge-connector/state',
+    ]) {
+      const req = {
+        method: 'GET',
+        url: path,
+        headers: { host: 'xworkmate-cloud.svc.plus', cookie: 'xc_session=valid_cloud_tok' },
+      } as unknown as IncomingMessage
+      const out = await dispatch(req)
+      expect(out.next).toHaveBeenCalledTimes(1)
+      const session = getVerifiedCloudSsoSession(req)
+      expect(session).toEqual({
+        authenticated: true,
+        userId: 'u-cloud-1',
+        tenantId: 'tenant-cloud-1',
+        email: 'cloud@svc.plus',
+        name: 'Cloud User',
+        role: 'operator',
+        roles: ['operator'],
+      })
+      expect((req as unknown as Record<symbol, unknown>)[CLOUD_SSO_SESSION_SYMBOL]).toEqual(session)
+      expect(
+        await verifyDesktopOrCloudSso(ctx, req, {
+          env: { XWORKMATE_RUNTIME_EDITION: 'cloud-web' },
+          fetchFn: fetchFn as unknown as typeof fetch,
+        }),
+      ).toBe(true)
+    }
+
+    // Invalid or missing cookie fails closed on non-loopback host
+    const unauthReq = {
+      method: 'GET',
+      url: '/plugins/svcplus-account/state',
+      headers: { host: 'xworkmate-cloud.svc.plus' },
+    } as unknown as IncomingMessage
+    expect(
+      await verifyDesktopOrCloudSso(ctx, unauthReq, {
+        env: { XWORKMATE_RUNTIME_EDITION: 'cloud-web' },
+        fetchFn: fetchFn as unknown as typeof fetch,
+      }),
+    ).toBe(false)
+
+    const badCookieReq = {
+      method: 'GET',
+      url: '/plugins/svcplus-account/state',
+      headers: { host: 'xworkmate-cloud.svc.plus', cookie: 'xc_session=bad_tok' },
+    } as unknown as IncomingMessage
+    expect(
+      await verifyDesktopOrCloudSso(ctx, badCookieReq, {
+        env: { XWORKMATE_RUNTIME_EDITION: 'cloud-web' },
+        fetchFn: fetchFn as unknown as typeof fetch,
+      }),
+    ).toBe(false)
   })
 })

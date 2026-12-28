@@ -10,12 +10,38 @@ export interface ReverseSsoConfig {
   readonly publicUrl: string
   readonly allowedEmails: readonly string[]
   readonly allowedRoles: readonly string[]
+  readonly frameAncestors: readonly string[]
   readonly cacheTtlMs: number
   readonly requestTimeoutMs: number
 }
 
+export const CLOUD_SSO_SESSION_SYMBOL = Symbol.for('xworkmate.cloudSsoSession')
+
+export interface CloudSsoVerifiedSession {
+  readonly authenticated: true
+  readonly userId: string | null
+  readonly tenantId: string | null
+  readonly email: string | null
+  readonly name: string | null
+  readonly role: XWorkmateRole
+  readonly roles: readonly string[]
+}
+
+const verifiedCloudSsoSessions = new WeakMap<IncomingMessage, CloudSsoVerifiedSession>()
+
+const CLOUD_SSO_ATTACH_PREFIXES = [
+  '/plugins/svcplus-account',
+  '/api/xworkmate/sync',
+  '/api/profile-backup',
+  '/plugins/connectors',
+  '/plugins/bridge-connector',
+] as const
+
 interface VerifiedSessionUser {
+  readonly userId?: string
+  readonly tenantId?: string
   readonly email?: string
+  readonly name?: string
   readonly role?: string
   readonly roles?: readonly string[]
 }
@@ -50,8 +76,34 @@ export interface ReverseSsoOptions {
 const DEFAULT_ACCOUNTS_BASE_URL = 'https://accounts.svc.plus'
 const DEFAULT_LOGIN_URL = 'https://xworkmate.svc.plus/login'
 const DEFAULT_PUBLIC_URL = 'https://xworkmate-remote-desktop.svc.plus'
+const DEFAULT_FRAME_ANCESTORS = ["'self'", 'https://console.svc.plus', 'https://xworkmate.svc.plus'] as const
 const DEFAULT_CACHE_TTL_MS = 30_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 5_000
+
+function parseFrameAncestors(raw: string | undefined): string[] {
+  if (!raw || !raw.trim()) return [...DEFAULT_FRAME_ANCESTORS]
+  const parsed = raw
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+  return parsed.length > 0 ? parsed : [...DEFAULT_FRAME_ANCESTORS]
+}
+
+export function applyFrameAncestorsHeaders(
+  res: ServerResponse,
+  frameAncestors: readonly string[] = DEFAULT_FRAME_ANCESTORS,
+): string {
+  const cspValue = `frame-ancestors ${frameAncestors.join(' ')}`
+  if (!res.headersSent) {
+    if (typeof res.setHeader === 'function') {
+      res.setHeader('Content-Security-Policy', cspValue)
+    }
+    if (typeof res.removeHeader === 'function') {
+      res.removeHeader('X-Frame-Options')
+    }
+  }
+  return cspValue
+}
 
 function parseCsvList(raw: string | undefined): string[] {
   if (!raw) return []
@@ -90,6 +142,7 @@ export function resolveReverseSsoConfig(
     publicUrl,
     allowedEmails: parseCsvList(env.DSH_ACCOUNTS_SSO_ALLOWED_EMAILS),
     allowedRoles: parseCsvList(env.DSH_ACCOUNTS_SSO_ALLOWED_ROLES),
+    frameAncestors: parseFrameAncestors(env.DSH_FRAME_ANCESTORS),
     cacheTtlMs,
     requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
   }
@@ -122,6 +175,50 @@ export function buildLoginRedirectUrl(
   const target = new URL(loginUrl)
   target.searchParams.set('redirect', returnTarget)
   return target.toString()
+}
+
+export type XWorkmateRole = 'admin' | 'operator' | 'tenant'
+
+export const ADMIN_ONLY_ROUTE_PREFIXES = ['/litellm-panel', '/api/dsh-mcp'] as const
+
+export function isTenantReadableLitellmUsageRoute(method: string | undefined, pathname: string): boolean {
+  const normalizedMethod = (method ?? 'GET').toUpperCase()
+  if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
+    return false
+  }
+  return pathname === '/litellm-panel/usage'
+}
+
+export function normalizeUserRole(user: VerifiedSessionUser | null): XWorkmateRole {
+  if (!user) return 'tenant'
+  const candidates: string[] = []
+  if (typeof user.role === 'string' && user.role.trim()) {
+    candidates.push(user.role.trim().toLowerCase())
+  }
+  if (Array.isArray(user.roles)) {
+    for (const role of user.roles) {
+      if (typeof role === 'string' && role.trim()) {
+        candidates.push(role.trim().toLowerCase())
+      }
+    }
+  }
+  if (candidates.includes('admin') || candidates.includes('superadmin') || candidates.includes('owner')) {
+    return 'admin'
+  }
+  if (candidates.includes('operator') || candidates.includes('ops')) {
+    return 'operator'
+  }
+  return 'tenant'
+}
+
+export function isAdminOrOperatorRole(role: XWorkmateRole): boolean {
+  return role === 'admin' || role === 'operator'
+}
+
+function isAdminOnlyPluginPath(pathname: string): boolean {
+  return ADMIN_ONLY_ROUTE_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
 }
 
 export function isIdentityAllowed(
@@ -170,12 +267,159 @@ function extractUserFromSessionPayload(payload: unknown): VerifiedSessionUser | 
   const userObj = (record.user && typeof record.user === 'object'
     ? record.user
     : record) as Record<string, unknown>
+  const rawId = typeof userObj.id === 'string' && userObj.id.trim()
+    ? userObj.id.trim()
+    : typeof userObj.uuid === 'string' && userObj.uuid.trim()
+      ? userObj.uuid.trim()
+      : undefined
+  const rawTenantId = typeof userObj.tenantId === 'string' && userObj.tenantId.trim()
+    ? userObj.tenantId.trim()
+    : typeof record.tenantId === 'string' && record.tenantId.trim()
+      ? record.tenantId.trim()
+      : undefined
   const email = typeof userObj.email === 'string' ? userObj.email : undefined
+  const name = typeof userObj.name === 'string' && userObj.name.trim()
+    ? userObj.name.trim()
+    : undefined
   const role = typeof userObj.role === 'string' ? userObj.role : undefined
   const roles = Array.isArray(userObj.roles)
     ? userObj.roles.filter((r): r is string => typeof r === 'string')
     : undefined
-  return { email, role, roles }
+  return { userId: rawId, tenantId: rawTenantId, email, name, role, roles }
+}
+
+function toCloudSsoVerifiedSession(user: VerifiedSessionUser | null): CloudSsoVerifiedSession {
+  const role = normalizeUserRole(user)
+  const roles = Array.isArray(user?.roles) && user.roles.length > 0
+    ? [...user.roles]
+    : user?.role
+      ? [user.role]
+      : [role]
+  return {
+    authenticated: true,
+    userId: user?.userId ?? null,
+    tenantId: user?.tenantId ?? user?.userId ?? null,
+    email: user?.email ?? null,
+    name: user?.name ?? null,
+    role,
+    roles,
+  }
+}
+
+export function attachVerifiedCloudSsoSession(
+  req: IncomingMessage,
+  session: CloudSsoVerifiedSession,
+): void {
+  verifiedCloudSsoSessions.set(req, session)
+  Object.defineProperty(req, CLOUD_SSO_SESSION_SYMBOL, {
+    value: session,
+    enumerable: false,
+    configurable: true,
+  })
+}
+
+export function getVerifiedCloudSsoSession(
+  req: IncomingMessage,
+): CloudSsoVerifiedSession | null {
+  const fromMap = verifiedCloudSsoSessions.get(req)
+  if (fromMap?.authenticated) {
+    return fromMap
+  }
+  const fromSymbol = (req as unknown as Record<symbol, unknown>)[CLOUD_SSO_SESSION_SYMBOL] as
+    | CloudSsoVerifiedSession
+    | undefined
+  if (fromSymbol && typeof fromSymbol === 'object' && fromSymbol.authenticated === true) {
+    return fromSymbol
+  }
+  return null
+}
+
+function isCloudSsoAttachPath(pathname: string): boolean {
+  return CLOUD_SSO_ATTACH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
+}
+
+function isCloudSsoVerificationActive(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return (
+    (env.DSH_ACCOUNTS_SSO_ENABLED ?? '').trim().toLowerCase() === 'true' ||
+    (env.XWORKMATE_RUNTIME_EDITION ?? '').trim().toLowerCase() === 'cloud-web'
+  )
+}
+
+async function verifyXcSessionDirect(
+  xcSession: string,
+  config: ReverseSsoConfig,
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<VerifiedSessionUser | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs)
+  try {
+    const response = await fetchFn(`${config.accountsBaseUrl}/api/auth/session`, {
+      method: 'GET',
+      headers: {
+        accept: 'application/json',
+        cookie: `xc_session=${xcSession}`,
+      },
+      signal: controller.signal,
+    })
+    if (response.status !== 200) {
+      return null
+    }
+    const payload = await response.json().catch(() => null)
+    const user = extractUserFromSessionPayload(payload)
+    if (!isIdentityAllowed(user, config)) {
+      return null
+    }
+    return user
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Verifies either Desktop loopback host (via `webServer.verifyDesktop` / loopback Host)
+ * OR a verified Cloud-Web `xc_session` SSO session when Cloud SSO / `cloud-web` edition is active.
+ * Fails closed when invalid or missing.
+ */
+export async function verifyDesktopOrCloudSso(
+  ctx: Context,
+  req: IncomingMessage,
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>>
+    readonly fetchFn?: typeof fetch
+  },
+): Promise<boolean> {
+  const env = options?.env ?? process.env
+  if (isCloudSsoVerificationActive(env)) {
+    const existing = getVerifiedCloudSsoSession(req)
+    if (existing?.authenticated) {
+      return true
+    }
+    const xcSession = parseCookieValue(req.headers.cookie, 'xc_session')
+    if (xcSession) {
+      const config = resolveReverseSsoConfig(env)
+      const user = await verifyXcSessionDirect(xcSession, config, options?.fetchFn)
+      if (user) {
+        attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(user))
+        return true
+      }
+      return false
+    }
+  }
+
+  const server = (ctx as unknown as { get?: (key: string) => unknown }).get?.('webServer') as
+    | { verifyDesktop?: (r: IncomingMessage) => Promise<boolean> }
+    | undefined
+  if (server && typeof server.verifyDesktop === 'function') {
+    return server.verifyDesktop(req)
+  }
+  const host = (req.headers.host ?? '').toLowerCase()
+  return host.startsWith('127.0.0.1') || host.startsWith('localhost')
 }
 
 function ensureSecureCookie(cookie: string, publicUrl: string): string {
@@ -252,11 +496,12 @@ function defaultExchangeLaunchToken(params: {
   })
 }
 
-function redirectToLogin(res: ServerResponse, location: string): void {
+function redirectToLogin(res: ServerResponse, location: string, cspValue: string): void {
   res.writeHead(302, {
     location,
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
+    'content-security-policy': cspValue,
   })
   res.end()
 }
@@ -369,11 +614,115 @@ export function applyReverseSsoMiddleware(
     res: ServerResponse,
     next: () => Promise<void> | void,
   ): Promise<void> => {
+    const cspValue = applyFrameAncestorsHeaders(res, config.frameAncestors)
+    const url = new URL(req.url ?? '/', 'http://dsh.invalid')
+
+    // Role introspection endpoint for XWorkmate Cloud Web UI (never returns secrets/tokens).
+    if (req.method === 'GET' && url.pathname === '/api/xworkmate/me') {
+      const xcSession = parseCookieValue(req.headers.cookie, 'xc_session')
+      if (!xcSession) {
+        res.writeHead(401, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-security-policy': cspValue,
+        })
+        res.end(JSON.stringify({ authenticated: false, role: 'tenant', roles: [], isAdminOrOperator: false }))
+        return
+      }
+      const verified = await verifyXcSession(xcSession)
+      if (!verified.valid) {
+        res.writeHead(401, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-security-policy': cspValue,
+        })
+        res.end(JSON.stringify({ authenticated: false, role: 'tenant', roles: [], isAdminOrOperator: false }))
+        return
+      }
+      const role = normalizeUserRole(verified.user)
+      const roles = Array.isArray(verified.user?.roles)
+        ? verified.user.roles
+        : verified.user?.role
+          ? [verified.user.role]
+          : [role]
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-security-policy': cspValue,
+      })
+      res.end(JSON.stringify({
+        authenticated: true,
+        email: verified.user?.email ?? null,
+        role,
+        roles,
+        isAdminOrOperator: isAdminOrOperatorRole(role),
+      }))
+      return
+    }
+
+    // Backend role guard for admin-only cloud-web plugins (dsh-litellm-panel, dsh-mcp-manager).
+    // Exception: authenticated GET /litellm-panel/usage is allowed for all signed-in roles (read-only personal usage card).
+    if (isAdminOnlyPluginPath(url.pathname)) {
+      const xcSession = parseCookieValue(req.headers.cookie, 'xc_session')
+      if (!xcSession) {
+        res.writeHead(401, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-security-policy': cspValue,
+        })
+        res.end(JSON.stringify({ error: 'authentication_required' }))
+        return
+      }
+      const verified = await verifyXcSession(xcSession)
+      if (!verified.valid) {
+        res.writeHead(401, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-security-policy': cspValue,
+        })
+        res.end(JSON.stringify({ error: 'authentication_required' }))
+        return
+      }
+      const role = normalizeUserRole(verified.user)
+      if (isTenantReadableLitellmUsageRoute(req.method, url.pathname)) {
+        // Attach verified non-sensitive tenant identity headers for downstream loopback handler.
+        req.headers['x-xworkmate-role'] = role
+        if (verified.user?.email) {
+          req.headers['x-xworkmate-user-email'] = verified.user.email
+        }
+        await next()
+        return
+      }
+      if (!isAdminOrOperatorRole(role)) {
+        res.writeHead(403, {
+          'content-type': 'application/json; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-security-policy': cspValue,
+        })
+        res.end(JSON.stringify({ error: 'admin_or_operator_role_required', role }))
+        return
+      }
+      await next()
+      return
+    }
+
+    // Attach verified Cloud SSO session onto plugin/sync host route requests when xc_session is present.
+    if (isCloudSsoAttachPath(url.pathname)) {
+      const xcSession = parseCookieValue(req.headers.cookie, 'xc_session')
+      if (xcSession) {
+        const verified = await verifyXcSession(xcSession)
+        if (verified.valid && isIdentityAllowed(verified.user, config)) {
+          attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(verified.user))
+        }
+      }
+      await next()
+      return
+    }
+
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       await next()
       return
     }
-    const url = new URL(req.url ?? '/', 'http://dsh.invalid')
     if (url.pathname !== '/' || url.searchParams.has('token') || url.searchParams.has('login')) {
       await next()
       return
@@ -381,13 +730,13 @@ export function applyReverseSsoMiddleware(
 
     const xcSession = parseCookieValue(req.headers.cookie, 'xc_session')
     if (!xcSession) {
-      redirectToLogin(res, buildLoginRedirectUrl(config.loginUrl, config.publicUrl, url.pathname, url.searchParams))
+      redirectToLogin(res, buildLoginRedirectUrl(config.loginUrl, config.publicUrl, url.pathname, url.searchParams), cspValue)
       return
     }
 
     const verified = await verifyXcSession(xcSession)
     if (!verified.valid) {
-      redirectToLogin(res, buildLoginRedirectUrl(config.loginUrl, config.publicUrl, url.pathname, url.searchParams))
+      redirectToLogin(res, buildLoginRedirectUrl(config.loginUrl, config.publicUrl, url.pathname, url.searchParams), cspValue)
       return
     }
 
@@ -396,6 +745,7 @@ export function applyReverseSsoMiddleware(
         'content-type': 'text/plain; charset=utf-8',
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
+        'content-security-policy': cspValue,
       })
       res.end('Access denied for this XWorkmate host.')
       return
@@ -442,6 +792,7 @@ export function applyReverseSsoMiddleware(
           location: redirectTarget,
           'cache-control': 'no-store',
           'referrer-policy': 'no-referrer',
+          'content-security-policy': cspValue,
           'set-cookie': secureCookies.length === 1 ? secureCookies[0]! : secureCookies,
         })
         res.end()

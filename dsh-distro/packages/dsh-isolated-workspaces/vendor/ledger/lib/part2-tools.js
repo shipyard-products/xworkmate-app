@@ -1,0 +1,867 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+import path from "node:path";
+import fs from "node:fs";
+import { refuseMemoryRoleCollision } from "./memory-role-guard.js";
+
+
+
+
+
+import { buildGoalTree, goalAgeOf, goalStampMs, goalTimeScope, goalWeightBasis, idPrefixOfType, inspect, kindsOfType, parseGoalCards, parseLessonEntries, proposePrinciple, recordGoalsChange, registerGoalsInManifest, renderGoalCard, renderGoalTree, renderLessonEntry, spliceSingleFileEntry, upsertGoalCard } from "./part2.js";
+import { applyFingerprint3, encodeKey, projectOf, readFingerprint3 } from "./fingerprint.js";
+import { backupBeforeWrite } from "./backup.js";
+import {
+  countLines,
+  fail,
+  isUnderReal,
+  memoryBaseOf,
+  readTextSafe,
+  refuseIfMemoryRootUnsafe,
+  stamp,
+  writeFileAtomic,
+} from "./base.js";
+import {
+  AUDIT_KIND_LESSONS,
+  DEFAULT_GOALS_NAME,
+  EXPERIENCE_KINDS,
+  GOAL_STATUSES,
+  GOAL_STATUS_LABEL,
+  LESSON_KINDS,
+  LESSON_TYPES,
+  OK_SCHEMA,
+  PRINCIPLE_AUTH_TTL_MS,
+  PRINCIPLE_GRANT_TOOL,
+  ROOT_PARAM,
+  name,
+} from "./defs.js";
+import { bumpRevision, sessionTag } from "./part1.js";
+import { renderResult, rootFromExec } from "./part3.js";
+import {
+  appendAudit,
+  cardModeOf,
+  isSafeCardKey,
+  readKindRaw,
+  removeKindCard,
+  writeKindCard,
+} from "./part4.js";
+
+export function definePrinciplesAccessTool(ctx, state) {
+  const OPTIONS = [
+    {
+      label: "授权（本次可改）",
+      description: `解锁我修改 PRINCIPLES.md 的权利，有效期 ${Math.round(PRINCIPLE_AUTH_TTL_MS / 60000)} 分钟、改一次就用掉。`,
+    },
+    { label: "不授权", description: "我继续只能提议，不能改。" },
+  ];
+  return {
+    name: PRINCIPLE_GRANT_TOOL,
+    description:
+      "Ask the user to UNLOCK your right to modify the project's FUNDAMENTAL PRINCIPLES " +
+      "(PRINCIPLES.md), by showing a dedicated card. " +
+      "★ Normally you have NO write path to that file (D180): you may only propose. " +
+      "★★★ This is the OTHER route from `ledger_propose_principle`, and the two differ visibly: " +
+      "THIS tool pops a card (the user authorizes once, you then write immediately); " +
+      "`ledger_propose_principle` pops nothing and only parks a proposal until the user runs " +
+      "`/ledger principles approve`. ⇒ When the user asks in plain language to add/change a principle " +
+      "and has not chosen a route, ask them which one they want instead of assuming. " +
+      "Call this tool when the user asks you to maintain/tidy/update the principles yourself, " +
+      "or when you judge it necessary and need their permission. " +
+      `If the user picks the authorize option, you get a ${Math.round(PRINCIPLE_AUTH_TTL_MS / 60000)}-minute window ` +
+      "in which `ledger_write({target:\"principles\"})` succeeds; the window is consumed by the " +
+      "first successful write (authorize once per change). " +
+      "★ Never claim the rights were granted unless this tool returns authorized:true.",
+    parameters: {
+      type: "object",
+      properties: {
+        reason: {
+          type: "string",
+          description: "Why you need write access — shown on the card so the user can decide.",
+        },
+        root: ROOT_PARAM,
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    output: { schema: OK_SCHEMA, render: renderResult },
+    async execute(args, exec) {
+      const root = rootFromExec(exec, args);
+      const agent = exec?.agent;
+      const sid = String(agent?.session?.header?.id ?? "");
+      if (sid === "") return { ok: false, reason: "拿不到本会话 id，无法请求授权。" };
+      const info = inspect(root);
+
+      const uq = ctx.get("userQuestions");
+      if (uq === undefined || typeof uq.ask !== "function") {
+        return {
+          ok: false,
+          reason:
+            "本机没有可用的 userQuestions 服务（没有会渲染选项卡片的客户端）⇒ 卡片弹不出来，" +
+            "所以**没有**任何权利被解锁。请改用自然语言问用户，或直接请他敲 " +
+            "`/ledger principles <内容>` 亲手写。",
+          options: OPTIONS.map((o) => o.label),
+        };
+      }
+
+      const reason = typeof args?.reason === "string" ? args.reason.trim() : "";
+      const questions = [
+        {
+          id: "ledger-principles-access",
+          question:
+            `**你授权我修改根本原则吗？**\n\n` +
+            (reason === "" ? "（我没有说明理由。）" : `我的理由：${reason}`) +
+            `\n\n★ 授权后我可以在 ${Math.round(PRINCIPLE_AUTH_TTL_MS / 60000)} 分钟内改 ` +
+            `${info.principlesRel ?? "PRINCIPLES.md"}，**改一次就用掉**；每次改动都记进活动日志的审计。` +
+            `\n★ 不授权也行 —— 我仍然可以**提议**，由你定夺。`,
+          header: "根本原则 · 授权",
+          options: OPTIONS,
+        },
+      ];
+
+      let result;
+      try {
+        const callId = typeof exec?.callId === "string" && exec.callId !== "" ? exec.callId : undefined;
+        result = await uq.ask({
+          questions,
+          agent,
+          ...(callId === undefined ? {} : { wait: { callId } }),
+        });
+      } catch (e) {
+        return {
+          ok: false,
+          reason: `卡片没能送到用户（${String((e && e.message) || e)}）⇒ **没有**权利被解锁。`,
+          options: OPTIONS.map((o) => o.label),
+        };
+      }
+
+      const answers = Array.isArray(result?.answers) ? result.answers : [];
+      const first = answers[0] ?? {};
+      const selected = Array.isArray(first.selected) ? first.selected : [];
+      const picked = String(selected[0] ?? "");
+
+      const authorized = picked.includes("授权") && !picked.includes("不授权");
+
+      if (!authorized) {
+        return {
+          ok: true,
+          authorized: false,
+          reason: "用户没有授权（或没做出选择）⇒ 我**仍然没有**修改原则的路径，只能提议。",
+        };
+      }
+      state.principleGrants.set(sid, { at: Date.now(), authorizedBy: "user-card", reason });
+      return {
+        ok: true,
+        authorized: true,
+        ttlMinutes: Math.round(PRINCIPLE_AUTH_TTL_MS / 60000),
+        note:
+          `★ 用户**已授权**：在 ${Math.round(PRINCIPLE_AUTH_TTL_MS / 60000)} 分钟内，` +
+          `\`ledger_write({target:"principles", ...})\` 会成功；**改一次窗口就用掉**（要再改就再问一次）。` +
+          "★ 请只写用户希望的原则，并在回复里说明你改了什么。",
+        hint: "ledger_write",
+      };
+    },
+  };
+}
+
+export function defineProposePrincipleTool(state) {
+  return {
+    name: "ledger_propose_principle",
+    description:
+      "Propose a change to the project's FUNDAMENTAL PRINCIPLES (PRINCIPLES.md) and park it as PENDING. " +
+      "★ You can ONLY propose — this tool never writes the file. The plugin writes it only after " +
+      "the USER approves it. This is deliberate: the principles are the user's, not yours. " +
+      "★★★ ROUTING — READ THIS BEFORE CALLING (there are TWO different tools and they behave differently): " +
+      "· THIS tool = record a proposal. It shows NO card. Nothing is written to disk. " +
+      "It only helps if the user is willing to type `/ledger principles approve` afterwards. " +
+      "· `ledger_principles_access` = show an authorization card; the user clicks once and you may then " +
+      "write immediately via `ledger_write({target:\"principles\"})`. " +
+      "⇒ When the user says, in plain language, something like \"add a principle …\" / \"把这条加进原则\", " +
+      "DO NOT silently pick this tool. ASK ONE SHORT QUESTION FIRST: do they want the card (you write it now) " +
+      "or the proposal (they approve from the command line)? Only skip that question if they already named " +
+      "one of the two routes, or already told you to just do it. " +
+      "★ After calling this, tell the user the proposal id and ask them to run " +
+      "`/ledger principles pending` (to list pending proposals) and " +
+      "`/ledger principles approve <id>` (to approve; approving needs no id to take the latest). " +
+      "★ There is NO approval tool — you cannot approve your own proposal; only the user can, " +
+      "from the command line. Never say the principle \"has been added\"; it is PENDING until they approve it. " +
+      "Use op=\"add\" to append a new principle, op=\"remove\" to delete one (paste the exact text " +
+      "to delete), op=\"replace\" only when the whole file must be rewritten (paste the full text).",
+    parameters: {
+      type: "object",
+      properties: {
+        op: {
+          type: "string",
+          enum: ["add", "remove", "replace"],
+          description: "add = append; remove = delete exact text; replace = rewrite the whole file.",
+        },
+        text: {
+          type: "string",
+          description:
+            "For add/replace: the principle text. For remove: the EXACT existing text to delete " +
+            "(verbatim — a fuzzy match is refused, nothing is written).",
+        },
+        reason: { type: "string", description: "Why it belongs in the fundamental principles." },
+        root: ROOT_PARAM,
+      },
+      required: ["op", "text"],
+      additionalProperties: false,
+    },
+    output: { schema: OK_SCHEMA, render: renderResult },
+    async execute(args, exec) {
+      const root = rootFromExec(exec, args);
+      const info = inspect(root);
+
+
+
+
+
+
+
+
+
+      void info;
+      const sid = String(exec?.agent?.session?.header?.id ?? "");
+      if (sid === "") return { ok: false, reason: "拿不到本会话 id，无法登记提议。" };
+      const op = String(args?.op ?? "");
+      if (op !== "add" && op !== "remove" && op !== "replace") {
+        return { ok: false, reason: `op 必须是 add / remove / replace（收到：${op}）` };
+      }
+      const text = typeof args?.text === "string" ? args.text.trim() : "";
+      if (text === "") return { ok: false, reason: "text 不能为空。" };
+      const rec = proposePrinciple(state, sid, {
+        op,
+        text,
+        reason: typeof args?.reason === "string" ? args.reason.trim() : "",
+        proposedBy: sessionTag(exec?.agent),
+      });
+      return {
+        ok: true,
+        proposalId: rec.id,
+        op: rec.op,
+        status: "pending-user-authorization",
+        note: "**还没有写入文件** —— 必须由**用户**批准，而你没有批准的工具。",
+        next:
+          "把这条提议的内容摘要与 id **说给用户听**，并请他敲 " +
+          "`/ledger principles pending` 看清单、`/ledger principles approve " +
+          rec.id +
+          "` 批准。「批准」这个动作**只存在于命令行层**，你**调不到**它 —— " +
+          "不要声称它已经写入。",
+      };
+    },
+  };
+}
+
+export function defineLessonsTool() {
+  return {
+    name: "ledger_lessons",
+    description:
+      "维护项目的**经验与教训**（LESSONS.md）—— ★ **两类东西**，别混着写：\n" +
+      "① **教训**（type=教训，id 形如 `L3`）：**你自己踩过的坑**。回答「**别再这样**」。\n" +
+      "  什么时候写：**踩了坑并修好之后**就记一条。kind ∈ " +
+      LESSON_KINDS.join(" / ") +
+      "。\n" +
+      "  ★ 必填 `cause`（根因）—— 没有根因的记录等于日记，下次还得重诊一遍。\n" +
+      "② **经验**（type=经验，id 形如 `E2`）：**你花代价探查清楚的机制知识**。回答「**它是这样工作的**」。\n" +
+      "  什么时候写：**每次为了干活而重新读源码/重新探查搞清楚一个机制之后**就记一条 ——\n" +
+      "  这样下一轮（或下一场会话）**不用再探查一次**。kind ∈ " +
+      EXPERIENCE_KINDS.join(" / ") +
+      "。\n" +
+      "  ★ 必填 `source`（出处：`文件:行号` / 探针路径 / 实测命令）—— 经验记错了后人会照做且不验证。\n" +
+      "★ 判据（一眼分）：教训 = 做了什么→错了→正解；经验 = 是什么→**怎么验证的**→以后去哪改。\n" +
+      "★ 与 `GOALS.md` 的 `lesson` 的**区别**：那个挂在具体目标下（回答「这条路为什么没走通」），\n" +
+      "  这两类是**平的**、跨目标跨会话。\n" +
+      "ops: `list`（可按 type / kind 过滤）· `add`（记一条）· `rm`（删一条）",
+    parameters: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["list", "add", "rm"] },
+        type: {
+          type: "string",
+          enum: LESSON_TYPES,
+          description:
+            "For add: 经验（mechanism knowledge you PAID to discover） or 教训 (a pitfall you hit). " +
+            "Defaults to 教训 when omitted (back-compatible).",
+        },
+        kind: {
+          type: "string",
+          description:
+            `For add: which category. 教训: ${LESSON_KINDS.join(" / ")}. ` +
+            `经验: ${EXPERIENCE_KINDS.join(" / ")}.`,
+        },
+        title: { type: "string", description: "For add: one-line name." },
+        symptom: { type: "string", description: "教训 only: what you SAW (the observable symptom)." },
+        cause: { type: "string", description: "教训 only — REQUIRED: the ROOT CAUSE." },
+        source: {
+          type: "string",
+          description:
+            "经验 only — REQUIRED: the evidence trail (file:line / probe path / command you ran). " +
+            "Without it the entry is hearsay.",
+        },
+        fix: { type: "string", description: "教训: the correct approach. 经验: how to change it / where to go." },
+        scope: { type: "string", description: "For add: when this applies (so it is reusable)." },
+        files: {
+          type: "array",
+          items: { type: "string" },
+          description: "For add: files/probes that matter.",
+        },
+        id: { type: "string", description: "For rm: the id (e.g. L7 or E2)." },
+        root: ROOT_PARAM,
+      },
+      required: ["op"],
+      additionalProperties: false,
+    },
+    output: { schema: OK_SCHEMA, render: renderResult },
+    async execute(args, exec) {
+      const root = rootFromExec(exec, args);
+      const info = inspect(root);
+
+      if (String(args?.op ?? "") !== "list") {
+        const unsafeMem = refuseIfMemoryRootUnsafe(info, ["lessonsDir", "lessons"]);
+        if (unsafeMem !== undefined) return unsafeMem;
+        const roleCollision = refuseMemoryRoleCollision(root, info, "lessons");
+        if (roleCollision !== undefined) return roleCollision;
+      }
+      const rel = info.lessonsRel;
+
+      const lmode = cardModeOf(info, "lessons");
+      const lcard = lmode.card === true;
+      const lhas = lcard || (typeof rel === "string" && rel !== "");
+      const op = String(args?.op ?? "");
+
+      const wantType = args?.type === "经验" ? "经验" : "教训";
+
+      if (op === "list") {
+        if (!lhas) {
+          return {
+            ok: true,
+            empty: true,
+            note:
+              "这个项目还没有经验与教训文件（`LESSONS.md`）。它**不由本工具凭空创建** —— " +
+              "要建它，用 `ledger_init({ lessons: \"LESSONS.md\", initialLessons: \"# 经验与教训\\n\" })` 明确登记。",
+          };
+        }
+        const all = parseLessonEntries(readKindRaw(root, info, "lessons").raw);
+        const wantKind = typeof args?.kind === "string" ? args.kind : "";
+
+        const wantTypeFilter = args?.type === "经验" || args?.type === "教训" ? args.type : "";
+        let entries = wantTypeFilter === "" ? all : all.filter((e) => e.type === wantTypeFilter);
+        if (wantKind !== "") entries = entries.filter((e) => e.kind === wantKind);
+        const byKind = {};
+        const byType = {};
+        for (const e of all) {
+          byKind[e.kind] = (byKind[e.kind] ?? 0) + 1;
+          byType[e.type] = (byType[e.type] ?? 0) + 1;
+        }
+        return {
+          ok: true,
+          relPath: lcard ? lmode.dirRel : rel,
+          mode: lcard ? "card" : "file",
+          count: entries.length,
+          total: all.length,
+          byType,
+          byKind,
+          entries,
+        };
+      }
+
+      if (!lhas) {
+        return {
+          ok: false,
+          reason:
+            "这个项目还没有 `LESSONS.md`，而本工具**不凭空创建**它 —— " +
+            "请先用 `ledger_init({ lessons: \"LESSONS.md\", initialLessons: \"…\" })` 登记（与 `goals` 同一套口径）。",
+          hint: "ledger_init",
+        };
+      }
+
+
+      const memBaseL = memoryBaseOf(info, root);
+      const abs = lcard ? undefined : path.resolve(memBaseL, rel);
+      if (abs !== undefined && !isUnderReal(memBaseL, abs).ok) return { ok: false, reason: "ledger_lessons: 目标逃出了项目根", path: abs, unsafePath: true };
+      const body0 = readKindRaw(root, info, "lessons").raw;
+      const existing = parseLessonEntries(body0);
+
+      const recordLessonAudit = (relOut, linesOut) => {
+        let rev;
+        try {
+          rev = bumpRevision(root);
+        } catch {
+          rev = undefined;
+        }
+        if (info.logRel !== undefined) {
+          try {
+            appendAudit(root, info, {
+              kind: AUDIT_KIND_LESSONS,
+              tag: sessionTag(exec?.agent),
+              target: "lessons",
+              mode: op,
+              relPath: relOut,
+              lines: linesOut,
+              revision: rev,
+              sessionId: String(exec?.agent?.session?.header?.id ?? ""),
+            });
+          } catch {
+
+          }
+        }
+        return rev;
+      };
+
+      if (op === "rm") {
+        const id = typeof args?.id === "string" ? args.id.trim() : "";
+        if (id === "") return { ok: false, reason: "rm 需要一个 id（形如 L1 或 E2）。" };
+        if (!existing.some((e) => e.id === id)) return { ok: false, reason: `没有这条：${id}` };
+
+        const rmc = removeKindCard(root, info, "lessons", id);
+        if (rmc !== null) {
+          if (rmc.removed !== true) return { ok: false, reason: `没找到卡片文件：${id}` };
+          const rev = recordLessonAudit(rmc.dirRel, Math.max(0, existing.length - 1));
+          return { ok: true, removed: id, mode: "card", relPath: rmc.dirRel, ...(rev === undefined ? {} : { revision: rev }) };
+        }
+        const esc = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const sp = spliceSingleFileEntry(
+          body0,
+          new RegExp(`^##\\s*(?:经验|教训)\\s+${esc}\\s*(?:[·|].*)?$`),
+          /^##\s*(?:经验|教训)\s+/,
+          "",
+          "lessons"
+        );
+        if (!sp.matched) return { ok: false, reason: `没能在文件里定位「${id}」那段（一个字节都没删）。` };
+        const next = sp.text;
+        const pidRmL = projectOf(root);
+        const fpOptRmL =
+          !readFingerprint3(next).ok && pidRmL !== undefined
+            ? { fp: { kind: "lessons", project: pidRmL, key: "-" } }
+            : undefined;
+        const bkRmL = backupBeforeWrite({ memBase: memBaseL, rel, prevText: body0, forceHot: true });
+        const _w = writeFileAtomic(abs, next, fpOptRmL);
+        if (_w.ok !== true) return { ok: false, path: abs, reason: String(_w.reason ?? "原子写失败") };
+        const cleanNextL = readFingerprint3(next).ok ? applyFingerprint3(next, undefined, { strip: true }).text : next;
+        const rev = recordLessonAudit(rel, countLines(cleanNextL));
+        return {
+          ok: true,
+          removed: id,
+          relPath: rel,
+          ...(rev === undefined ? {} : { revision: rev }),
+          ...(bkRmL?.ok === true ? { backup: bkRmL.rel } : {}),
+          ...(bkRmL?.ok === true || bkRmL?.skipped === true ? {} : { backupFailed: bkRmL?.reason ?? "未知" }),
+        };
+      }
+
+      if (op === "add") {
+        const type = wantType;
+        const kind = typeof args?.kind === "string" ? args.kind : "";
+        const validKinds = kindsOfType(type);
+        if (!validKinds.includes(kind)) {
+          return {
+            ok: false,
+            reason: `${type} 的 kind 必须是 ${validKinds.join(" / ")}（收到：${kind || "（空）"}）`,
+          };
+        }
+        const title = typeof args?.title === "string" ? args.title.trim() : "";
+        if (title === "") return { ok: false, reason: "add 需要一个 title。" };
+        const cause = typeof args?.cause === "string" ? args.cause.trim() : "";
+        const source = typeof args?.source === "string" ? args.source.trim() : "";
+
+
+
+
+
+
+        if (type === "教训" && cause === "") {
+          return {
+            ok: false,
+            reason:
+              "教训需要 `cause`（根因）—— 没有根因的记录等于日记，下次还得重诊一遍。" +
+              "请写清「**为什么**会这样」，而不是复述现象。",
+          };
+        }
+        if (type === "经验" && source === "") {
+          return {
+            ok: false,
+            reason:
+              "经验需要 `source`（出处）—— 例如 `lib/index.js:16947` / `tools/_probe-xxx.mjs` / " +
+              "你实际跑过的那条命令。★ 没有出处的经验**比没有经验更危险**：" +
+              "后人会把它当成已查明的机制照做，而且**不会去验证**。" +
+              "★ 若你其实还没查清 ⇒ 先去查（grep 一次 / 跑一遍），再回来写。",
+          };
+        }
+
+
+        const prefix = idPrefixOfType(type);
+        let maxN = 0;
+        for (const e of existing) {
+          if (!String(e.id).startsWith(prefix)) continue;
+          const n = Number(String(e.id).replace(/^[^0-9]*/, ""));
+          if (Number.isFinite(n) && n > maxN) maxN = n;
+        }
+
+
+        if (lcard) {
+          let occupied;
+          try { occupied = fs.readdirSync(path.resolve(memBaseL, lmode.dirRel)); }
+          catch (e) {
+            if (e.code !== "ENOENT") return { ok: false, reason: `无法核对经验教训目录现有编号：${e.message}` };
+            occupied = [];
+          }
+          for (const filename of occupied) {
+            const key = /^([LE])(\d+)\.md$/i.exec(filename);
+            if (!key || key[1].toUpperCase() !== prefix) continue;
+            const number = Number(key[2]);
+            if (!Number.isSafeInteger(number)) return { ok: false, reason: `卡片编号超过安全整数范围：${filename}` };
+            maxN = Math.max(maxN, number);
+          }
+        }
+        if (!Number.isSafeInteger(maxN + 1)) return { ok: false, reason: "无法安全分配下一张卡片编号。" };
+        const entry = {
+          type,
+          id: `${prefix}${maxN + 1}`,
+          kind,
+          title,
+          symptom: typeof args?.symptom === "string" ? args.symptom.trim() : "",
+          cause,
+          source,
+          fix: typeof args?.fix === "string" ? args.fix.trim() : "",
+          scope: typeof args?.scope === "string" ? args.scope.trim() : "",
+          files: Array.isArray(args?.files) ? args.files.filter((f) => typeof f === "string") : [],
+          at: stamp(new Date()),
+        };
+        const r3L = readFingerprint3(body0);
+        const cleanBody0 = r3L.ok ? applyFingerprint3(body0, undefined, { strip: true }).text : body0;
+        const head = cleanBody0.trim() === "" ? "# 经验与教训\n\n" : `${cleanBody0.replace(/\s+$/, "")}\n\n`;
+        const block = renderLessonEntry(entry);
+
+        const written = writeKindCard(root, info, "lessons", entry.id, block);
+        if (written !== null) {
+          if (written.ok !== true) return { ok: false, reason: `写卡片 ${entry.id} 失败：${written.reason}` };
+          const rev = recordLessonAudit(written.dirRel, existing.length + 1);
+          return {
+            ok: true,
+            id: entry.id,
+            type: entry.type,
+            kind: entry.kind,
+            mode: "card",
+            relPath: written.dirRel,
+            path: written.path,
+            count: existing.length + 1,
+            ...(rev === undefined ? {} : { revision: rev }),
+          };
+        }
+        const next = head + block;
+        const pidL = projectOf(root);
+        const fpOptL = r3L.ok
+          ? { fp: { kind: "lessons", project: pidL ?? r3L.id.project, key: "-" } }
+          : pidL !== undefined
+            ? { fp: { kind: "lessons", project: pidL, key: "-" } }
+            : undefined;
+        const bkL = backupBeforeWrite({ memBase: memBaseL, rel, prevText: body0, forceHot: true });
+        const _w = writeFileAtomic(abs, next, fpOptL);
+        if (_w.ok !== true) return { ok: false, path: abs, reason: String(_w.reason ?? "原子写失败") };
+        const rev = recordLessonAudit(rel, countLines(next));
+        return {
+          ok: true,
+          id: entry.id,
+          type: entry.type,
+          kind: entry.kind,
+          relPath: rel,
+          count: existing.length + 1,
+          ...(rev === undefined ? {} : { revision: rev }),
+          ...(bkL?.ok === true ? { backup: bkL.rel } : {}),
+          ...(bkL?.ok === true || bkL?.skipped === true ? {} : { backupFailed: bkL?.reason ?? "未知" }),
+        };
+      }
+
+      return { ok: false, reason: `不认识的 op：${op}（用 list / add / rm）` };
+    },
+  };
+}
+
+export function defineGoalsTool() {
+  return {
+    name: "ledger_goals",
+    description:
+      "维护项目的**目标树**（GOALS.md）：目标是一张张**卡片**，靠 `parent` 字段联成树。" +
+      "它记录：为了什么目标、有哪些子目标、**哪些路走通了 / 哪些没走通**（教训）。" +
+      "★ 权重规则（用户的）：**根本目标永远权重最高**；**进行中的拉高**；" +
+      "**已完成的随相对时间逐渐下降**；★ 但**带教训的卡即使完成也保留高分**（教训要留）。\n" +
+      "ops: `tree`（读树，含结构问题）· `upsert`（新增或更新一张卡）· " +
+      "`lesson`（给某张卡追加一条教训 —— 最常用）· `status`（改状态）· `rm`（删一张卡）。",
+    parameters: {
+      type: "object",
+      properties: {
+        op: { type: "string", enum: ["tree", "upsert", "lesson", "status", "rm"] },
+        id: { type: "string", description: "Goal card id (e.g. `g1`). Required for upsert/lesson/status/rm." },
+        title: { type: "string", description: "For upsert: one-line goal title." },
+        parent: {
+          type: "string",
+          description:
+            "For upsert: parent card id, or \"-\" for a tree root. ★ Use \"-\" for a fundamental/root goal.",
+        },
+        status: {
+          type: "string",
+          enum: GOAL_STATUSES,
+          description: "For upsert/status: root | active | paused | done | dropped (default active).",
+        },
+        kr: { type: "array", items: { type: "string" }, description: "For upsert: key results (optional)." },
+        lesson: {
+          type: "string",
+          description:
+            "For lesson/upsert: a lesson — what path was tried and whether it worked. " +
+            "★ This is the field that answers «哪些路不要重走».",
+        },
+        root: ROOT_PARAM,
+      },
+      required: ["op"],
+      additionalProperties: false,
+    },
+    output: { schema: OK_SCHEMA, render: renderResult },
+    async execute(args, exec) {
+      const root = rootFromExec(exec, args);
+      const info = inspect(root);
+
+      if (String(args?.op ?? "") !== "tree") {
+        const unsafeMem = refuseIfMemoryRootUnsafe(info, ["goalsDir", "goals"]);
+        if (unsafeMem !== undefined) return unsafeMem;
+        const roleCollision = refuseMemoryRoleCollision(root, info, "goals");
+        if (roleCollision !== undefined) return roleCollision;
+      }
+      const rel = info.goalsRel;
+
+
+      const gmode = cardModeOf(info, "goals");
+      const gcard = gmode.card === true;
+      const ghas = gcard || (typeof rel === "string" && rel !== "");
+      const op = String(args?.op ?? "");
+      const tag = sessionTag(exec?.agent);
+
+      if (op === "tree") {
+        if (!ghas) {
+          return {
+            ok: true,
+            empty: true,
+            note: "这个项目还没有目标树（`GOALS.md`）。用 `ledger_goals({op:\"upsert\", id:\"g1\", title:…, parent:\"-\", status:\"root\"})` 建第一张根本目标卡。",
+          };
+        }
+        const cards = parseGoalCards(readKindRaw(root, info, "goals").raw);
+        const tree = buildGoalTree(cards);
+        const scope = goalTimeScope(cards, Date.now());
+        return {
+          ok: true,
+          relPath: gcard ? gmode.dirRel : rel,
+          mode: gcard ? "card" : "file",
+          count: cards.length,
+          roots: tree.roots,
+          issues: tree.issues,
+
+          cards: cards.map((c) => ({ ...c, ...goalWeightBasis(c, scope), age: goalAgeOf(c) })),
+          tree: renderGoalTree(tree),
+
+          ...(cards.some((c) => goalStampMs(c.updatedAt) === undefined)
+            ? {
+                staleFormat: true,
+                hint:
+                  "★ 有卡片**没有 `更新于` 字段**（老格式）⇒ 它们的权重拿不到时间、" +
+                  "注入里也只能显示「更新于：未知」。用 `ledger_goals({op:\"upsert\", id:…})` " +
+                  "重写一次那张卡即会自动补上（**插件只补它写的那张卡的这一行，不动别的**）。",
+              }
+            : {}),
+        };
+      }
+
+
+
+      const targetRel = gcard ? undefined : rel ?? DEFAULT_GOALS_NAME;
+      const id = typeof args?.id === "string" ? args.id.trim() : "";
+      if (id === "") return { ok: false, reason: `${op} 需要一个 id（形如 g1）。` };
+      if (!/^[A-Za-z0-9._-]+$/.test(id) || !isSafeCardKey(id)) {
+        return { ok: false, reason: `id 不合法或为保留名（只允许字母数字与 . _ -，不能是 INDEX/README/.. 或以 .md 结尾；收到：${id}）—— 它是结构键，不当作正文。` };
+      }
+
+      const cards = parseGoalCards(readKindRaw(root, info, "goals").raw);
+      const existing = cards.find((c) => c.id === id);
+
+
+
+      const putCard = (card) => {
+        const r = writeKindCard(root, info, "goals", card.id, renderGoalCard(card));
+        if (r !== null) return r;
+        return upsertGoalCard(root, targetRel, card, info);
+      };
+      const dropCard = () => {
+        const r = removeKindCard(root, info, "goals", id);
+        if (r !== null) return r;
+        return null;
+      };
+
+      if (op === "rm") {
+        if (existing === undefined) return { ok: false, reason: `没有这张卡：${id}` };
+        const kids = cards.filter((c) => c.parent === id);
+        if (kids.length > 0) {
+
+          return {
+            ok: false,
+            reason:
+              `「${id}」还有 ${kids.length} 个子目标（${kids.map((k) => k.id).join("、")}）—— ` +
+              "直接删会让它们变成孤儿。先把子目标改挂到别处（或一并删除），再删这张。",
+            children: kids.map((k) => k.id),
+          };
+        }
+
+        const dropped = dropCard();
+        if (dropped !== null) {
+          if (dropped.removed !== true) return { ok: false, reason: `没找到卡片文件：${id}` };
+          const rev = recordGoalsChange(root, info, { op, id, tag, relPath: dropped.dirRel, lines: Math.max(0, cards.length - 1), sessionId: String(exec?.agent?.session?.header?.id ?? "") });
+          return { ok: true, removed: id, mode: "card", relPath: dropped.dirRel, ...(rev === undefined ? {} : { revision: rev }) };
+        }
+        const mBaseG = memoryBaseOf(info, root);
+        const abs = path.resolve(mBaseG, targetRel);
+        if (!isUnderReal(mBaseG, abs).ok) return { ok: false, reason: `目标文件路径逃出记忆根：${targetRel}` };
+        const body = readTextSafe(abs) ?? "";
+        const escG = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const spG = spliceSingleFileEntry(
+          body,
+          new RegExp(`^##\\s*目标\\s+${escG}\\s*(?:[·|].*)?$`),
+          /^##\s*目标\s+/,
+          "",
+          "goals"
+        );
+        if (!spG.matched) return { ok: false, reason: `没能在文件里定位「${id}」那段（一个字节都没删）。` };
+        const next = spG.text;
+        const pidRmG = projectOf(root);
+        const fpOptRmG =
+          !readFingerprint3(next).ok && pidRmG !== undefined
+            ? { fp: { kind: "goals", project: pidRmG, key: "-" } }
+            : undefined;
+        const bkRmG = backupBeforeWrite({ memBase: mBaseG, rel: targetRel, prevText: body, forceHot: true });
+        const _w = writeFileAtomic(abs, next, fpOptRmG);
+        if (_w.ok !== true) return { ok: false, path: abs, reason: String(_w.reason ?? "原子写失败") };
+        const cleanNextG = readFingerprint3(next).ok ? applyFingerprint3(next, undefined, { strip: true }).text : next;
+        const rev = recordGoalsChange(root, info, { op, id, tag, relPath: targetRel, lines: countLines(cleanNextG), sessionId: String(exec?.agent?.session?.header?.id ?? "") });
+        return {
+          ok: true,
+          removed: id,
+          relPath: targetRel,
+          ...(rev === undefined ? {} : { revision: rev }),
+          ...(bkRmG?.ok === true ? { backup: bkRmG.rel } : {}),
+          ...(bkRmG?.ok === true || bkRmG?.skipped === true ? {} : { backupFailed: bkRmG?.reason ?? "未知" }),
+        };
+      }
+      if (op === "lesson" || op === "status") {
+        if (existing === undefined) return { ok: false, reason: `没有这张卡：${id}（先用 upsert 建它）` };
+        const text = typeof args?.lesson === "string" ? args.lesson.trim() : "";
+        const st = String(args?.status ?? "");
+        if (op === "lesson" && text === "") return { ok: false, reason: "lesson 不能为空。" };
+        if (op === "status" && !GOAL_STATUSES.includes(st)) return { ok: false, reason: `status 必须是 ${GOAL_STATUSES.join(" / ")}（收到：${st}）` };
+
+
+        const goalEditorService = await import("./board-model.js");
+        const snapshot = goalEditorService.boardRead(root, "goals", id);
+        if (!snapshot.ok || snapshot.editor?.type !== "goals") return { ok: false, reason: snapshot.reason ?? "目标格式无法安全编辑，请先检查原文。" };
+        const fields = op === "status" ? { status: st } : { lessons: [...snapshot.editor.fields.lessons, text.replace(/\s*\r?\n\s*/g, " ")] };
+        let saved;
+        try { saved = goalEditorService.boardWrite(root, { kind: "goals", entry: id, mode: "replace", ifMatch: snapshot.etag, fields }, undefined, exec); }
+        catch (e) { return { ok: false, reason: String(e?.message ?? e) }; }
+        return {
+          ok: true, id,
+          ...(op === "status" ? { status: st } : { lessons: fields.lessons.length }),
+          relPath: saved.selected?.rel ?? gmode.dirRel ?? targetRel,
+          mode: gcard ? "card" : "file",
+          ...(saved.revision == null ? {} : { revision: saved.revision }),
+          ...(saved.backup == null ? {} : { backup: saved.backup }),
+          ...(saved.warning ? { warning: saved.warning } : {}),
+          ...(op === "status" && (st === "done" || st === "dropped")
+            ? { hint: `这张卡现在是「${GOAL_STATUS_LABEL[st]}」⇒ 请用 op:"lesson" 补上**哪些路走通了 / 哪些没走通**（那样以后才不用重踩）。` } : {}),
+        };
+      }
+
+      if (op === "upsert") {
+        const title = typeof args?.title === "string" ? args.title.trim() : "";
+        if (existing === undefined && title === "") {
+          return { ok: false, reason: "新建一张卡必须给 title。" };
+        }
+        const rawParent = args?.parent;
+        const trimmedParent = typeof rawParent === "string" ? rawParent.trim() : undefined;
+        const parent =
+          rawParent === undefined || rawParent === null
+            ? (existing?.parent ?? null)
+            : trimmedParent === "" || trimmedParent === "-" || trimmedParent === "无"
+              ? null
+              : String(rawParent).trim();
+
+        if (parent !== null) {
+          const byId = new Map(cards.map((c) => [c.id, c]));
+          if (!byId.has(parent)) {
+            return {
+              ok: false,
+              reason: `parent=「${parent}」不存在 ⇒ 会变成挂不上树的孤儿。先用 upsert 建那张父卡，或用 parent:"-" 当树根。`,
+            };
+          }
+          if (parent === id) return { ok: false, reason: "parent 不能是它自己。" };
+          const visited = new Set([id]);
+          let cur = parent;
+          while (cur !== null && cur !== undefined) {
+            if (visited.has(cur)) {
+              return { ok: false, reason: `parent=「${parent}」会让目标树形成环路（${id} ⇄ ${parent}）—— 拒绝写入。` };
+            }
+            visited.add(cur);
+            cur = byId.get(cur)?.parent ?? null;
+          }
+        }
+        const st = String(args?.status ?? existing?.status ?? "active");
+        if (!GOAL_STATUSES.includes(st)) {
+          return { ok: false, reason: `status 必须是 ${GOAL_STATUSES.join(" / ")}（收到：${st}）` };
+        }
+        const kr = Array.isArray(args?.kr)
+          ? args.kr.map((x) => String(x).trim()).filter((x) => x !== "")
+          : [...(existing?.kr ?? [])];
+        const lessons = [...(existing?.lessons ?? [])];
+        if (typeof args?.lesson === "string" && args.lesson.trim() !== "") lessons.push(args.lesson.trim());
+        const card = { id, parent, status: st, title: title === "" ? existing?.title ?? id : title, kr, lessons };
+        const r = putCard(card);
+        if (r.ok !== true) return { ok: false, reason: r.reason ?? "写卡失败" };
+        let registrationWarning;
+        if (!gcard && rel === undefined) {
+          try {
+            const registration = registerGoalsInManifest(root, info, targetRel);
+            if (registration?.ok !== true) registrationWarning = registration?.reason ?? "清单登记失败（未给原因）";
+          } catch (e) {
+            registrationWarning = String(e?.message ?? e);
+          }
+        }
+        const rev = recordGoalsChange(root, info, { op, id, tag, relPath: r.relPath ?? r.dirRel, lines: r.lines ?? (existing === undefined ? cards.length + 1 : cards.length), sessionId: String(exec?.agent?.session?.header?.id ?? "") });
+        return { ok: true, id, created: r.created ?? existing === undefined, status: st, parent, relPath: r.relPath ?? r.dirRel, ...(r.lines === undefined ? {} : { lines: r.lines }), mode: r.card === undefined ? "file" : "card", ...(rev === undefined ? {} : { revision: rev }), ...(r.backup === undefined ? {} : { backup: r.backup }), ...(r.backupFailed === undefined ? {} : { backupFailed: r.backupFailed }),
+          ...(registrationWarning ? { partial: true, manifestRegistered: false, contentWritten: true,
+            warning: `目标正文已经写入 ${targetRel}，但清单登记失败：${registrationWarning}。不要盲目重试追加；请先核对现存目标并修复登记。` } : {}),
+        };
+      }
+
+      return { ok: false, reason: `不认识的 op：${op}` };
+    },
+  };
+}

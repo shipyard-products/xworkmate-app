@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Tool Visibility Gate",
+    "description": "Group tools by MCP server / plugin and choose which tool definitions the model receives on the next turn."
+  }
+}

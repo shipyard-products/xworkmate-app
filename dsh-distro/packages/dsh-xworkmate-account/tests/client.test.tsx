@@ -107,4 +107,42 @@ describe('SvcPlusAccountPanel', () => {
     expect(html).toContain('Bridge Ready')
     expect(html).toContain('BRIDGE_AUTH_TOKEN configured')
   })
+
+  it('renders Cloud SSO Connected card instead of Desktop login form when authMode is cloud-sso', () => {
+    const cloudSsoState: SvcPlusAccountPublicState = {
+      status: 'signed-in',
+      authMode: 'cloud-sso',
+      accountsBaseUrl: 'https://accounts.svc.plus',
+      tenantId: 'tenant-cloud-1',
+      user: {
+        userId: 'u-cloud',
+        email: 'cloud@svc.plus',
+        name: 'Cloud User',
+        role: 'operator',
+        mfaEnabled: false,
+        totpEnabled: false,
+        totpPending: false,
+      },
+      mfaPending: false,
+      syncStatus: 'ready',
+      services: {
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+        aiDesktopUrl: null,
+        mausbotUrl: null,
+      },
+      tokenConfigured: { session: true, bridge: true },
+      lastSyncAtMs: null,
+      lastError: null,
+    }
+    const html = renderToStaticMarkup(
+      <SvcPlusAccountPanel transport={noopTransport} initialState={cloudSsoState} />,
+    )
+    expect(html).toContain('svcplus-cloud-sso-view')
+    expect(html).toContain('Cloud SSO Connected')
+    expect(html).toContain('cloud@svc.plus')
+    expect(html).toContain('tenant-cloud-1')
+    expect(html).toContain('https://xworkmate-cloud.svc.plus/acp/rpc')
+    expect(html).toContain('Refresh Status')
+    expect(html).not.toContain('svcplus-login-form')
+  })
 })

@@ -2,6 +2,12 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { applyProfileBackupRoutes } from './routes.js'
 import {
+  CloudSyncDisconnectedError,
+  SnapshotChecksumError,
+  SvcPlusCloudSyncProvider,
+  type SvcPlusCloudSyncAccountLike,
+} from './svcplus-cloud-provider.js'
+import {
   SnapshotManager,
   StagingValidationError,
   compareVersions,
@@ -42,6 +48,12 @@ export {
   redactValue,
 } from './redaction.js'
 export { applyProfileBackupRoutes, type ProfileBackupRouteOptions } from './routes.js'
+export {
+  CloudSyncDisconnectedError,
+  SnapshotChecksumError,
+  SvcPlusCloudSyncProvider,
+  type SvcPlusCloudSyncAccountLike,
+} from './svcplus-cloud-provider.js'
 export {
   SnapshotManager,
   StagingValidationError,
@@ -114,17 +126,15 @@ export function createDefaultCloudSyncProviders(): CloudSyncProvider[] {
       id: 'apple',
       label: 'Apple iCloud Drive',
       supportedEditions: ['global'],
-      async getStatus(edition) {
+      async getStatus() {
         return {
           id: 'apple',
           label: 'Apple iCloud Drive',
           edition: 'global',
-          available: edition === 'global' && process.platform === 'darwin',
+          available: false,
           connected: false,
-          phase: 'phase-2',
-          note: edition === 'global'
-            ? 'Phase 2 CloudKit / iCloud Drive container sync contract ready'
-            : 'Disabled in CN edition',
+          phase: 'planned',
+          note: 'Planned roadmap provider — use accounts.svc.plus Cloud Sync',
         }
       },
     },
@@ -132,17 +142,15 @@ export function createDefaultCloudSyncProviders(): CloudSyncProvider[] {
       id: 'google',
       label: 'Google Drive AppData',
       supportedEditions: ['global'],
-      async getStatus(edition) {
+      async getStatus() {
         return {
           id: 'google',
           label: 'Google Drive AppData',
           edition: 'global',
-          available: edition === 'global',
+          available: false,
           connected: false,
-          phase: 'phase-2',
-          note: edition === 'global'
-            ? 'Phase 2 OAuth AppData folder sync contract ready'
-            : 'Disabled in CN edition',
+          phase: 'planned',
+          note: 'Planned roadmap provider — use accounts.svc.plus Cloud Sync',
         }
       },
     },
@@ -150,17 +158,15 @@ export function createDefaultCloudSyncProviders(): CloudSyncProvider[] {
       id: 'microsoft',
       label: 'Microsoft OneDrive AppRoot',
       supportedEditions: ['global'],
-      async getStatus(edition) {
+      async getStatus() {
         return {
           id: 'microsoft',
           label: 'Microsoft OneDrive AppRoot',
           edition: 'global',
-          available: edition === 'global',
+          available: false,
           connected: false,
-          phase: 'phase-3',
-          note: edition === 'global'
-            ? 'Phase 3 Graph AppRoot sync contract ready'
-            : 'Disabled in CN edition',
+          phase: 'planned',
+          note: 'Planned roadmap provider — use accounts.svc.plus Cloud Sync',
         }
       },
     },
@@ -178,7 +184,7 @@ export function createDefaultCloudSyncProviders(): CloudSyncProvider[] {
           phase: 'phase-4',
           note: edition === 'cn'
             ? 'Primary CN edition zero-secret encrypted profile sync contract'
-            : 'Optional cross-region sync via accounts.svc.plus',
+            : 'Sign in via accounts.svc.plus to enable zero-secret profile cloud sync',
         }
       },
     },
@@ -249,6 +255,10 @@ export class ProfileBackupService extends Service {
 
   getCloudProviders(): readonly CloudSyncProvider[] {
     return Array.from(getInternals(this).providers.values())
+  }
+
+  getCloudProvider(id: CloudSyncProviderId): CloudSyncProvider | undefined {
+    return getInternals(this).providers.get(id)
   }
 
   async getCloudProviderStatuses(): Promise<CloudSyncProviderStatus[]> {
@@ -351,8 +361,47 @@ export class ProfileBackupService extends Service {
   }
 }
 
+function resolveSvcPlusAccountFromContext(targetCtx: Context): SvcPlusCloudSyncAccountLike | undefined {
+  let account: SvcPlusCloudSyncAccountLike | undefined
+  try {
+    account = (targetCtx as unknown as { get?: (key: string) => unknown }).get?.('svcplusAccount') as
+      | SvcPlusCloudSyncAccountLike
+      | undefined
+  } catch {
+    return undefined
+  }
+  if (
+    account
+    && typeof account.getCloudSyncStatus === 'function'
+    && typeof account.invokeCloudSync === 'function'
+  ) {
+    return account
+  }
+  return undefined
+}
+
 export function apply(ctx: Context, config: Partial<ProfileBackupConfig> = {}): void {
   const service = new ProfileBackupService(ctx, config)
+
+  // Register synchronously when svcplusAccount is already loaded before this plugin
+  const existingAccount = resolveSvcPlusAccountFromContext(ctx)
+  if (existingAccount) {
+    service.registerCloudProvider(new SvcPlusCloudSyncProvider(existingAccount))
+  }
+
+  // Also subscribe asynchronously when svcplusAccount loads after this plugin
+  onServiceAvailable(ctx, 'svcplusAccount', (accountCtx) => {
+    const account = resolveSvcPlusAccountFromContext(accountCtx)
+    if (account) {
+      service.registerCloudProvider(new SvcPlusCloudSyncProvider(account))
+    }
+    return () => {
+      const defaultSvcPlus = createDefaultCloudSyncProviders().find((p) => p.id === 'svcplus')
+      if (defaultSvcPlus) {
+        service.registerCloudProvider(defaultSvcPlus)
+      }
+    }
+  })
   onServiceAvailable(ctx, 'webServer', (webCtx) =>
     applyProfileBackupRoutes(webCtx, { service }),
   )

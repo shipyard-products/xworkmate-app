@@ -1,0 +1,85 @@
+{
+  "name": "dsh-isolated-workspaces",
+  "version": "1.8.0",
+  "description": "DeepSeek Harness 多工作空间、个人角色与跨空间协作 / Isolated workspaces, reusable roles, workflows and team coordination for DeepSeek Harness (中文 / English)",
+  "type": "module",
+  "main": "lib/index.js",
+  "author": "zjh18477514055",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.3.0-rc.1 <0.5.0-0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shipyard-products/dsh-isolated-workspaces.git"
+  },
+  "homepage": "https://github.com/shipyard-products/dsh-isolated-workspaces#readme",
+  "bugs": {
+    "url": "https://github.com/shipyard-products/dsh-isolated-workspaces/issues"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./credentials-ro": "./lib/credentials-ro.js",
+    "./sandbox": "./lib/sandbox-provider.js",
+    "./tenant-workspace": "./lib/tenant-workspace.js",
+    "./cloud-workspace-sync": "./lib/cloud-workspace-sync.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale",
+    "tools",
+    "!tools/*-panel.inc",
+    "vendor",
+    "docs/studio-*.md",
+    "docs/hall-*.md",
+    "cordis.patch.yml",
+    "DESIGN_SYSTEM.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "acorn": "^8.15.0",
+    "yaml": "^2.9.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1 || ~4.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": false,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    },
+    "compatibility": {
+      "dshReleases": [
+        ">=0.3.0-rc.1 <0.4.0-0"
+      ],
+      "platforms": [
+        "win32",
+        "darwin",
+        "linux"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "workspace",
+    "workspaces",
+    "isolation",
+    "sandbox",
+    "mcp"
+  ]
+}

@@ -28,6 +28,118 @@
     "userToggleable": true,
     "removable": false
   },
+  "editions": {
+    "desktop": {
+      "description": "Local XWorkmate desktop runtime retaining local GUI/CUA, browser-use, local CLI subagents, chat importers, and all 5 unified cloud-sync plugins (with lightweight cloud-workspace-sync mode on dsh-isolated-workspaces).",
+      "patchFile": null,
+      "excludedBundles": [],
+      "disabledEntries": [],
+      "allowHostDotfileImporters": true,
+      "allowClaudeSubagent": true
+    },
+    "cloud-web": {
+      "description": "Multi-tenant cloud web runtime (xworkmate-remote-desktop.svc.plus): excludes local-only host importers, desktop bridges, CUA drivers, and strictly enforces No Claude.",
+      "patchFile": "cordis.patch.cloud-web.yml",
+      "excludedBundles": [
+        "@deepseek-ai/dsh-subagent-claude-code",
+        "dsh-chat-import",
+        "ds-harness-remote",
+        "@ai-workspace-lab/dsh-subagent-antigravity",
+        "@ai-workspace-lab/dsh-browser-use-bundle",
+        "@ai-workspace-lab/dsh-xconnect-one"
+      ],
+      "disabledEntries": [
+        "ui-cua",
+        "cua-runtime"
+      ],
+      "allowHostDotfileImporters": false,
+      "allowClaudeSubagent": false,
+      "requiredFrameAncestors": [
+        "'self'",
+        "https://console.svc.plus",
+        "https://xworkmate.svc.plus"
+      ],
+      "cloudExtensions": {
+        "plugins": [
+          {
+            "name": "dsh-litellm-panel",
+            "repository": "https://github.com/shipyard-products/dsh-litellm-panel",
+            "state": "mounted",
+            "visibility": "tenant-readonly",
+            "tenantReadOnly": true,
+            "visibleToRoles": [
+              "tenant",
+              "admin",
+              "operator"
+            ],
+            "editionModes": {
+              "desktop": "tenant-readonly-or-admin",
+              "cloud-web": "tenant-readonly-or-admin"
+            }
+          },
+          {
+            "name": "@wingsky-1/dsh-mcp-manager",
+            "repository": "https://github.com/shipyard-products/dsh-mcp-manager",
+            "state": "mounted",
+            "visibility": "admin",
+            "visibleToRoles": [
+              "admin",
+              "operator"
+            ],
+            "allowNonAdminStdio": false,
+            "editionModes": {
+              "desktop": "local-user-and-admin",
+              "cloud-web": "admin-only-central-registry"
+            }
+          },
+          {
+            "name": "dsh-isolated-workspaces",
+            "repository": "https://github.com/shipyard-products/dsh-isolated-workspaces",
+            "state": "mounted",
+            "visibility": "tenant",
+            "visibleToRoles": [
+              "tenant",
+              "admin",
+              "operator"
+            ],
+            "editionModes": {
+              "desktop": "cloud-workspace-sync",
+              "cloud-web": "enforced-tenant-root"
+            }
+          },
+          {
+            "name": "dsh-daily-backup",
+            "repository": "https://github.com/shipyard-products/dsh-daily-backup",
+            "state": "mounted",
+            "visibility": "tenant",
+            "visibleToRoles": [
+              "tenant",
+              "admin",
+              "operator"
+            ]
+          },
+          {
+            "name": "dsh-butler-memory",
+            "repository": "https://github.com/shipyard-products/dsh-butler-memory",
+            "state": "mounted",
+            "visibility": "tenant",
+            "visibleToRoles": [
+              "tenant",
+              "admin",
+              "operator"
+            ]
+          }
+        ],
+        "connectors": [
+          "owl",
+          "otel-prom",
+          "workbench-analytics",
+          "sre-agent-loop",
+          "release-agent-loop"
+        ]
+      }
+    }
+  },
   "defaultPlugins": [
     {
       "name": "@ai-workspace-lab/dsh-xconnect-one",
@@ -40,10 +152,19 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -57,10 +178,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -74,10 +205,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -91,10 +232,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -108,10 +259,19 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -126,10 +286,19 @@
       "removable": false,
       "bundleLayer": false,
       "mountedBy": "@ai-workspace-lab/dsh-browser-use-bundle",
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -144,10 +313,19 @@
       "removable": false,
       "bundleLayer": false,
       "mountedBy": "@ai-workspace-lab/dsh-browser-use-bundle",
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -161,10 +339,19 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -178,10 +365,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -196,10 +393,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -213,10 +420,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -230,10 +447,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -247,10 +474,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -264,10 +501,19 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -281,10 +527,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -299,10 +555,19 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -316,10 +581,19 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -333,10 +607,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -350,10 +634,20 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
       "platforms": [
         "darwin",
         "linux",
         "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     },
     {
@@ -367,6 +661,172 @@
       "userToggleable": true,
       "removable": false,
       "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ]
+    },
+    {
+      "name": "dsh-litellm-panel",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-litellm-panel",
+      "distroPackageDir": "packages/dsh-litellm-panel",
+      "orgRepository": "https://github.com/shipyard-products/dsh-litellm-panel",
+      "builtIn": true,
+      "enabled": true,
+      "userToggleable": true,
+      "removable": false,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "editionModes": {
+        "desktop": "tenant-readonly-or-admin",
+        "cloud-web": "tenant-readonly-or-admin"
+      },
+      "visibility": "tenant-readonly",
+      "tenantReadOnly": true,
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ]
+    },
+    {
+      "name": "@wingsky-1/dsh-mcp-manager",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-mcp-manager",
+      "distroPackageDir": "packages/dsh-mcp-manager",
+      "orgRepository": "https://github.com/shipyard-products/dsh-mcp-manager",
+      "builtIn": true,
+      "enabled": true,
+      "userToggleable": true,
+      "removable": false,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "editionModes": {
+        "desktop": "local-user-and-admin",
+        "cloud-web": "admin-only-central-registry"
+      },
+      "visibility": "admin",
+      "visibleToRoles": [
+        "admin",
+        "operator"
+      ],
+      "allowNonAdminStdio": false,
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ]
+    },
+    {
+      "name": "dsh-isolated-workspaces",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-isolated-workspaces",
+      "distroPackageDir": "packages/dsh-isolated-workspaces",
+      "orgRepository": "https://github.com/shipyard-products/dsh-isolated-workspaces",
+      "builtIn": true,
+      "enabled": true,
+      "userToggleable": true,
+      "removable": false,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "editionModes": {
+        "desktop": "cloud-workspace-sync",
+        "cloud-web": "enforced-tenant-root"
+      },
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ]
+    },
+    {
+      "name": "dsh-daily-backup",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-daily-backup",
+      "distroPackageDir": "packages/dsh-daily-backup",
+      "orgRepository": "https://github.com/shipyard-products/dsh-daily-backup",
+      "builtIn": true,
+      "enabled": true,
+      "userToggleable": true,
+      "removable": false,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "editionModes": {
+        "desktop": "tenant-r2-sync",
+        "cloud-web": "tenant-r2-sync"
+      },
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ]
+    },
+    {
+      "name": "dsh-butler-memory",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-butler-memory",
+      "distroPackageDir": "packages/dsh-butler-memory",
+      "orgRepository": "https://github.com/shipyard-products/dsh-butler-memory",
+      "builtIn": true,
+      "enabled": true,
+      "userToggleable": true,
+      "removable": false,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "editionModes": {
+        "desktop": "tenant-memory-namespace",
+        "cloud-web": "tenant-memory-namespace"
+      },
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ],
       "platforms": [
         "darwin",
         "linux",
@@ -379,5 +839,36 @@
     "@ai-workspace-lab/dsh-bridge-connector",
     "@ai-workspace-lab/dsh-profile-backup-rollback-and-cloud-sync",
     "@ai-workspace-lab/xworkmate-ui"
+  ],
+  "optionalPlugins": [
+    {
+      "name": "@ai-workspace-lab/dsh-gfeature-flags",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-gfeature-flags",
+      "distroPackageDir": "packages/dsh-gfeature-flags",
+      "builtIn": false,
+      "enabled": false,
+      "userToggleable": true,
+      "removable": true,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "visibility": "admin",
+      "visibleToRoles": [
+        "admin",
+        "operator"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "flagKeys": [
+        "panel-ai-workspace-cloud-web",
+        "xworkmate-web-canary-cohort"
+      ]
+    }
   ]
 }

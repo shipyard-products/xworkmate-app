@@ -415,6 +415,71 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
     upstreamNoticeEn:
       'Apache License 2.0. Provides XWorkmate brand identity, light/dark theme tokens, and this Settings About & Attributions page.',
   },
+  {
+    name: 'dsh-litellm-panel',
+    version: '0.2.6',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-litellm-panel',
+    upstreamNoticeZh:
+      'MIT License。租户只读用量 / 管理员治理：集中式 LiteLLM / litellm-rs 网关模型、MCP、Skills 与个人配额用量面板。',
+    upstreamNoticeEn:
+      'MIT License. Tenant read-only usage / Admin governance: centralized LiteLLM / litellm-rs gateway models, MCP, skills, and personal spend panel.',
+  },
+  {
+    name: '@wingsky-1/dsh-mcp-manager',
+    version: '0.2.15',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-mcp-manager',
+    upstreamNoticeZh:
+      'MIT License。桌面本地可用 / 云端管理员可见：集中式 MCP 服务器治理面板（云端非管理员禁用 stdio）。',
+    upstreamNoticeEn:
+      'MIT License. Local on Desktop / Admin-only on Cloud Web: centralized MCP server registry and allowlist governance (stdio disabled for non-admins on Cloud).',
+  },
+  {
+    name: 'dsh-isolated-workspaces',
+    version: '1.8.0',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-isolated-workspaces',
+    upstreamNoticeZh:
+      'MIT License。桌面云工作区映射 / 云端租户隔离根目录：多租户隔离工作区与配额管理。',
+    upstreamNoticeEn:
+      'MIT License. Desktop cloud-workspace sync / Cloud Web enforced tenant root: multi-tenant isolated workspaces and quota management.',
+  },
+  {
+    name: 'dsh-daily-backup',
+    version: '1.2.13',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-daily-backup',
+    upstreamNoticeZh:
+      'MIT License。租户可见：按租户 R2/JuiceFS 前缀的每日会话备份与回滚。',
+    upstreamNoticeEn:
+      'MIT License. Tenant-visible: per-tenant R2/JuiceFS prefix daily session backup and restore.',
+  },
+  {
+    name: 'dsh-butler-memory',
+    version: '0.1.5',
+    category: 'upstream',
+    source: 'workspace',
+    license: 'Apache-2.0',
+    upstreamOwner: 'shipyard-products',
+    upstreamRepository: 'https://github.com/shipyard-products/dsh-butler-memory',
+    upstreamNoticeZh:
+      'Apache License 2.0。租户可见：按租户命名空间隔离的 Butler Memory 记忆面板。',
+    upstreamNoticeEn:
+      'Apache License 2.0. Tenant-visible: tenant-namespaced Butler Memory panel.',
+  },
 ])
 
 /**

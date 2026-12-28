@@ -10,7 +10,7 @@
   "scripts": {
     "build": "pnpm --filter \"./packages/*\" --if-present run build",
     "typecheck": "pnpm --filter \"./packages/*\" --if-present run typecheck",
-    "test": "pnpm --filter \"./packages/*\" --if-present run test && node --test scripts/host.test.mjs",
+    "test": "pnpm --filter \"./packages/*\" --if-present run test && node --test scripts/host.test.mjs scripts/multi-tenant-plugins.test.mjs packages/dsh-isolated-workspaces/tests/cloud-workspace-sync.test.mjs packages/dsh-daily-backup/tests/cloud-backup-sync.test.mjs packages/dsh-daily-backup/tests/backup-crypto-s3.test.mjs packages/dsh-butler-memory/tests/cloud-memory-sync.test.mjs",
     "verify:distro": "node scripts/verify-distro.mjs"
   },
   "devDependencies": {

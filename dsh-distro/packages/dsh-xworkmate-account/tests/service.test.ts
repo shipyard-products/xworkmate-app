@@ -175,4 +175,88 @@ describe('SvcPlusAccountService', () => {
 
     await ctx.fiber.dispose()
   })
+
+  it('publishes non-sensitive TenantSessionContext, emits tenant-context-changed, and clears on sign-out and session-expired', async () => {
+    const ctx = new Context()
+    const sessionSecret = 'session_secret_never_in_tenant_ctx'
+    const bridgeSecret = 'bridge_secret_never_in_tenant_ctx'
+
+    const fetchFn = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          token: sessionSecret,
+          user: { id: 'usr-42', email: 'alice@svc.plus', name: 'Alice', role: 'operator' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          bridgeServerUrl: 'https://bridge.svc.plus',
+          BRIDGE_AUTH_TOKEN: bridgeSecret,
+          sessionContext: {
+            tenantId: 'tenant-alpha',
+            userId: 'usr-42',
+            role: 'operator',
+            roles: ['operator'],
+            bridgeServerUrl: 'https://bridge.svc.plus',
+            llmGatewayUrl: 'https://gateway.svc.plus/v1',
+            backupPrefix: 'tenants/tenant-alpha/backups/',
+            memoryNamespace: 'tenant:tenant-alpha:user:usr-42',
+            mcpAllowlistVersion: 'v2026.12.28',
+          },
+        }),
+      )
+      // Simulate session expiry on restoreSession()
+      .mockResolvedValueOnce(jsonResponse({ error: 'unauthorized' }, 401))
+
+    const store = new SvcPlusCredentialStore({ inMemoryOnly: true })
+    const service = new SvcPlusAccountService(ctx, {}, { store, fetchFn })
+    const tenantEvents: Array<ReturnType<SvcPlusAccountService['getTenantSessionContext']>> = []
+    ctx.on('svcplus-account/tenant-context-changed', (next) => tenantEvents.push(next))
+
+    // Signed-out baseline
+    expect(service.getTenantSessionContext()).toMatchObject({
+      authenticated: false,
+      tenantId: null,
+      userId: null,
+      role: 'tenant',
+      roles: [],
+      isAdminOrOperator: false,
+      bridgeServerUrl: null,
+      llmGatewayUrl: null,
+      backupPrefix: null,
+      memoryNamespace: null,
+      mcpAllowlistVersion: null,
+    })
+
+    await service.login({ identifier: 'alice@svc.plus', password: 'pw' })
+    const signedInTenant = service.getTenantSessionContext()
+    expect(signedInTenant).toMatchObject({
+      authenticated: true,
+      tenantId: 'tenant-alpha',
+      userId: 'usr-42',
+      role: 'operator',
+      roles: ['operator'],
+      isAdminOrOperator: true,
+      bridgeServerUrl: 'https://bridge.svc.plus',
+      llmGatewayUrl: 'https://gateway.svc.plus/v1',
+      backupPrefix: 'tenants/tenant-alpha/backups/',
+      memoryNamespace: 'tenant:tenant-alpha:user:usr-42',
+      mcpAllowlistVersion: 'v2026.12.28',
+    })
+    expect(JSON.stringify(signedInTenant)).not.toContain(sessionSecret)
+    expect(JSON.stringify(signedInTenant)).not.toContain(bridgeSecret)
+    expect(tenantEvents.some((e) => e.authenticated && e.tenantId === 'tenant-alpha')).toBe(true)
+
+    // Session expiry clears in-memory tenant context immediately.
+    await service.restoreSession()
+    const expiredTenant = service.getTenantSessionContext()
+    expect(expiredTenant.authenticated).toBe(false)
+    expect(expiredTenant.tenantId).toBeNull()
+    expect(expiredTenant.llmGatewayUrl).toBeNull()
+    expect(expiredTenant.backupPrefix).toBeNull()
+    expect(expiredTenant.memoryNamespace).toBeNull()
+    expect(tenantEvents.at(-1)?.authenticated).toBe(false)
+
+    await ctx.fiber.dispose()
+  })
 })
