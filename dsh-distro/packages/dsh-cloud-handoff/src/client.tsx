@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   DEFAULT_CLOUD_URL,
@@ -10,6 +10,7 @@ import {
   type HandoffStatusPayload,
 } from './types.js'
 
+export const HANDOFF_TAB_ID = '@ai-workspace-lab/dsh-cloud-handoff'
 export const HANDOFF_TAB_KEY = 'cloud-handoff'
 
 export interface CloudHandoffClientTransport {
@@ -109,6 +110,147 @@ export const INITIAL_HANDOFF_STATUS: HandoffStatusPayload = {
   sessions: [],
 }
 
+function applyRecordUpdate(prev: HandoffStatusPayload, record: HandoffSessionRecord): HandoffStatusPayload {
+  const nextSessions = [
+    record,
+    ...prev.sessions.filter((s) => s.sessionId !== record.sessionId),
+  ]
+  return {
+    ...prev,
+    activeRelayCount: nextSessions.filter((s) => s.mode === 'cloud-relay').length,
+    sessions: nextSessions,
+  }
+}
+
+export interface HandoffStoreSnapshot {
+  readonly status: HandoffStatusPayload
+  readonly sessions: HandoffCloudSessionSummary[]
+  readonly loaded: boolean
+}
+
+export interface HandoffStore {
+  getSnapshot(): HandoffStoreSnapshot
+  subscribe(listener: () => void): () => void
+  setStatus(status: HandoffStatusPayload): void
+  upsertRecord(record: HandoffSessionRecord): void
+  setSessions(sessions: HandoffCloudSessionSummary[]): void
+  ensureLoaded(transport: CloudHandoffClientTransport): Promise<void>
+  reset(): void
+}
+
+export function createHandoffStore(
+  initialStatus: HandoffStatusPayload = INITIAL_HANDOFF_STATUS,
+): HandoffStore {
+  let snapshot: HandoffStoreSnapshot = {
+    status: initialStatus,
+    sessions: [],
+    loaded: false,
+  }
+  let inflight: Promise<void> | null = null
+  const listeners = new Set<() => void>()
+
+  const emit = () => {
+    for (const listener of listeners) {
+      listener()
+    }
+  }
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    setStatus(status) {
+      snapshot = { ...snapshot, status, loaded: true }
+      emit()
+    },
+    upsertRecord(record) {
+      snapshot = {
+        ...snapshot,
+        status: applyRecordUpdate(snapshot.status, record),
+        loaded: true,
+      }
+      emit()
+    },
+    setSessions(sessions) {
+      snapshot = { ...snapshot, sessions: [...sessions] }
+      emit()
+    },
+    async ensureLoaded(transport) {
+      if (snapshot.loaded) return
+      if (inflight) return inflight
+      inflight = transport.getStatus()
+        .then((next) => {
+          snapshot = { ...snapshot, status: next, loaded: true }
+          emit()
+        })
+        .catch(() => {
+          // Keep UI quiet if host route is temporarily unavailable.
+        })
+        .finally(() => {
+          inflight = null
+        })
+      return inflight
+    },
+    reset() {
+      snapshot = { status: INITIAL_HANDOFF_STATUS, sessions: [], loaded: false }
+      inflight = null
+      emit()
+    },
+  }
+}
+
+export const defaultHandoffStore: HandoffStore = createHandoffStore()
+
+function useHandoffStatus(
+  transport: CloudHandoffClientTransport,
+  initialStatus?: HandoffStatusPayload,
+  store: HandoffStore = defaultHandoffStore,
+): {
+  readonly status: HandoffStatusPayload
+  readonly setStatus: (next: HandoffStatusPayload) => void
+  readonly upsertRecord: (record: HandoffSessionRecord) => void
+} {
+  const [isolatedStatus, setIsolatedStatus] = useState<HandoffStatusPayload>(
+    () => initialStatus ?? INITIAL_HANDOFF_STATUS,
+  )
+  const sharedSnapshot = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  )
+
+  useEffect(() => {
+    if (initialStatus) return
+    void store.ensureLoaded(transport)
+  }, [initialStatus, store, transport])
+
+  const setStatus = useCallback((next: HandoffStatusPayload) => {
+    if (initialStatus) {
+      setIsolatedStatus(next)
+      return
+    }
+    store.setStatus(next)
+  }, [initialStatus, store])
+
+  const upsertRecord = useCallback((record: HandoffSessionRecord) => {
+    if (initialStatus) {
+      setIsolatedStatus((prev) => applyRecordUpdate(prev, record))
+      return
+    }
+    store.upsertRecord(record)
+  }, [initialStatus, store])
+
+  return {
+    status: initialStatus ? isolatedStatus : sharedSnapshot.status,
+    setStatus,
+    upsertRecord,
+  }
+}
+
 function findLocalRecord(status: HandoffStatusPayload, sessionId: string | undefined): HandoffSessionRecord | undefined {
   if (!sessionId) return undefined
   return status.sessions.find((s) => s.sessionId === sessionId)
@@ -140,36 +282,27 @@ export interface CloudHandoffHeaderActionProps {
   readonly sessionId?: string
   readonly transport?: CloudHandoffClientTransport
   readonly initialStatus?: HandoffStatusPayload
-  readonly onOpenDrawer?: () => void
+  readonly store?: HandoffStore
+  readonly onOpenDrawer?: (sessionId?: string) => void
 }
 
 export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
   const [transport] = useState<CloudHandoffClientTransport>(
     () => props.transport ?? createHttpCloudHandoffTransport(),
   )
-  const [status, setStatus] = useState<HandoffStatusPayload>(
-    () => props.initialStatus ?? INITIAL_HANDOFF_STATUS,
-  )
+  const { status, upsertRecord } = useHandoffStatus(transport, props.initialStatus, props.store)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (props.initialStatus) return
-    let cancelled = false
-    void transport.getStatus()
-      .then((next) => {
-        if (!cancelled) setStatus(next)
-      })
-      .catch(() => {
-        // Keep header quiet if host route is temporarily unavailable.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [props.initialStatus, transport])
-
   const record = findLocalRecord(status, props.sessionId)
   const isRelaying = record?.mode === 'cloud-relay'
+
+  // Clear transient push notice whenever another surface toggles the session back to local.
+  useEffect(() => {
+    if (!isRelaying && notice && notice.startsWith('rev ')) {
+      setNotice(null)
+    }
+  }, [isRelaying, notice])
 
   const handleClick = useCallback(async () => {
     if (!props.sessionId) {
@@ -177,31 +310,22 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
       return
     }
     if (isRelaying) {
-      props.onOpenDrawer?.()
+      props.onOpenDrawer?.(props.sessionId)
       return
     }
     setBusy(true)
     setNotice(null)
     try {
       const pushed = await transport.handoff({ sessionId: props.sessionId })
-      setStatus((prev) => ({
-        ...prev,
-        activeRelayCount: prev.sessions.some((s) => s.sessionId === pushed.record.sessionId && s.mode === 'cloud-relay')
-          ? prev.activeRelayCount
-          : prev.activeRelayCount + 1,
-        sessions: [
-          pushed.record,
-          ...prev.sessions.filter((s) => s.sessionId !== pushed.record.sessionId),
-        ],
-      }))
+      upsertRecord(pushed.record)
       setNotice(`rev ${pushed.record.revision}`)
-      props.onOpenDrawer?.()
+      props.onOpenDrawer?.(props.sessionId)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '同步失败')
     } finally {
       setBusy(false)
     }
-  }, [isRelaying, props, transport])
+  }, [isRelaying, props, transport, upsertRecord])
 
   return (
     <button
@@ -247,30 +371,16 @@ export interface CloudHandoffEnvironmentRowProps {
   readonly sessionId?: string
   readonly transport?: CloudHandoffClientTransport
   readonly initialStatus?: HandoffStatusPayload
+  readonly store?: HandoffStore
 }
 
 export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProps) {
   const [transport] = useState<CloudHandoffClientTransport>(
     () => props.transport ?? createHttpCloudHandoffTransport(),
   )
-  const [status, setStatus] = useState<HandoffStatusPayload>(
-    () => props.initialStatus ?? INITIAL_HANDOFF_STATUS,
-  )
+  const { status, upsertRecord } = useHandoffStatus(transport, props.initialStatus, props.store)
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (props.initialStatus) return
-    let cancelled = false
-    void transport.getStatus()
-      .then((next) => {
-        if (!cancelled) setStatus(next)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [props.initialStatus, transport])
 
   const record = findLocalRecord(status, props.sessionId)
   const isRelaying = record?.mode === 'cloud-relay'
@@ -283,29 +393,17 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
     try {
       if (isRelaying) {
         const pulled = await transport.resumeLocal({ sessionId: props.sessionId })
-        setStatus((prev) => ({
-          ...prev,
-          sessions: [
-            pulled.record,
-            ...prev.sessions.filter((s) => s.sessionId !== pulled.record.sessionId),
-          ],
-        }))
+        upsertRecord(pulled.record)
       } else {
         const pushed = await transport.handoff({ sessionId: props.sessionId })
-        setStatus((prev) => ({
-          ...prev,
-          sessions: [
-            pushed.record,
-            ...prev.sessions.filter((s) => s.sessionId !== pushed.record.sessionId),
-          ],
-        }))
+        upsertRecord(pushed.record)
       }
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
     } finally {
       setBusy(false)
     }
-  }, [isRelaying, props.sessionId, transport])
+  }, [isRelaying, props.sessionId, transport, upsertRecord])
 
   return (
     <div
@@ -354,6 +452,7 @@ export interface CloudHandoffPanelProps {
   readonly initialStatus?: HandoffStatusPayload
   readonly initialSessions?: readonly HandoffCloudSessionSummary[]
   readonly initialHandoffParam?: string | null
+  readonly store?: HandoffStore
 }
 
 function readUrlHandoffSession(): string | null {
@@ -371,12 +470,24 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
   const [transport] = useState<CloudHandoffClientTransport>(
     () => props.transport ?? createHttpCloudHandoffTransport(),
   )
-  const [status, setStatus] = useState<HandoffStatusPayload>(
-    () => props.initialStatus ?? INITIAL_HANDOFF_STATUS,
+  const store = props.store ?? defaultHandoffStore
+  const { status, setStatus, upsertRecord } = useHandoffStatus(transport, props.initialStatus, store)
+  const sharedSnapshot = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
   )
-  const [sessions, setSessions] = useState<HandoffCloudSessionSummary[]>(
+  const [isolatedSessions, setIsolatedSessions] = useState<HandoffCloudSessionSummary[]>(
     () => [...(props.initialSessions ?? [])],
   )
+  const sessions = props.initialStatus ? isolatedSessions : sharedSnapshot.sessions
+  const updateSessions = useCallback((next: HandoffCloudSessionSummary[]) => {
+    if (props.initialStatus) {
+      setIsolatedSessions(next)
+      return
+    }
+    store.setSessions(next)
+  }, [props.initialStatus, store])
   const [handoffParam] = useState<string | null>(
     () => props.initialHandoffParam ?? readUrlHandoffSession(),
   )
@@ -399,14 +510,14 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
       setStatus(nextStatus)
       if (nextStatus.connected) {
         const listed = await transport.listSessions()
-        setSessions(listed.sessions)
+        updateSessions(listed.sessions)
       }
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
     } finally {
       setBusy(false)
     }
-  }, [transport])
+  }, [setStatus, transport, updateSessions])
 
   useEffect(() => {
     if (props.initialStatus) return
@@ -420,6 +531,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     void transport.pull({ sessionId: handoffParam, full: true })
       .then((res) => {
         if (!cancelled) {
+          upsertRecord(res.record)
           setLastPulled(res)
           setNotice(`已自动载入云端接力会话 ${res.sessionId} (rev ${res.revision})`)
         }
@@ -432,7 +544,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     return () => {
       cancelled = true
     }
-  }, [handoffParam, props.initialStatus, transport])
+  }, [handoffParam, props.initialStatus, transport, upsertRecord])
 
   const handleHandoff = useCallback(async (force = false) => {
     if (!activeSessionId) {
@@ -446,15 +558,9 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     try {
       const pushed = await transport.handoff({ sessionId: activeSessionId, force })
       setNotice(`已同步并切换为云端接力 (rev ${pushed.record.revision}, seq ${pushed.record.lastSeq})`)
-      setStatus((prev) => ({
-        ...prev,
-        sessions: [
-          pushed.record,
-          ...prev.sessions.filter((s) => s.sessionId !== pushed.record.sessionId),
-        ],
-      }))
+      upsertRecord(pushed.record)
       const listed = await transport.listSessions().catch(() => null)
-      if (listed) setSessions(listed.sessions)
+      if (listed) updateSessions(listed.sessions)
     } catch (error) {
       const err = error as Error & { errorCode?: string; statusCode?: number; details?: { serverRevision?: number } }
       if (err.statusCode === 409 || err.errorCode === 'sync_conflict') {
@@ -464,7 +570,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     } finally {
       setBusy(false)
     }
-  }, [activeSessionId, transport])
+  }, [activeSessionId, transport, updateSessions, upsertRecord])
 
   const handleResumeLocal = useCallback(async (targetId: string) => {
     setBusy(true)
@@ -474,19 +580,13 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
       const pulled = await transport.resumeLocal({ sessionId: targetId })
       setLastPulled(pulled)
       setNotice(`已拉回本地 (rev ${pulled.revision}，新增 ${pulled.events.length} 条事件)`)
-      setStatus((prev) => ({
-        ...prev,
-        sessions: [
-          pulled.record,
-          ...prev.sessions.filter((s) => s.sessionId !== pulled.record.sessionId),
-        ],
-      }))
+      upsertRecord(pulled.record)
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
     } finally {
       setBusy(false)
     }
-  }, [transport])
+  }, [transport, upsertRecord])
 
   const handleRelaySubmit = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -497,19 +597,13 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
       const res = await transport.relay({ sessionId: activeSessionId, content: relayInput })
       setRelayInput('')
       setNotice(`已发送云端接力回合 (rev ${res.record.revision}, seq ${res.appendedSeq})`)
-      setStatus((prev) => ({
-        ...prev,
-        sessions: [
-          res.record,
-          ...prev.sessions.filter((s) => s.sessionId !== res.record.sessionId),
-        ],
-      }))
+      upsertRecord(res.record)
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
     } finally {
       setBusy(false)
     }
-  }, [activeSessionId, relayInput, transport])
+  }, [activeSessionId, relayInput, transport, upsertRecord])
 
   const cloudUrl = activeRecord?.cloudUrl
     ?? `${(status.cloudBaseUrl || DEFAULT_CLOUD_URL).replace(/\/+$/, '')}/?handoffSession=${encodeURIComponent(activeSessionId ?? '')}`
@@ -747,21 +841,86 @@ function CloudHandoffFooterButton({ onOpen }: { readonly onOpen: () => void }) {
   )
 }
 
+interface SidebarRightTabsLike {
+  register(definition: {
+    readonly id: string
+    readonly kind: string
+    readonly multiple?: boolean
+    readonly priority?: 'extension' | 'builtin' | 'fallback'
+    readonly title: (address: string) => string
+  }): () => void
+}
+
+interface SidebarRightLike {
+  openTab?(kind: string): void
+  openTabIn?(sessionId: string, kind: string): void
+}
+
 export const inject = ['slots']
 
 export function apply(ctx: Context): void {
   const slots = (ctx as unknown as { slots?: LooseSlots }).slots
   if (!slots) return
 
-  const openHandoffDrawer = () => {
+  const getOptional = <T,>(key: string): T | undefined => {
     try {
-      const getter = (ctx as unknown as { get?: (key: string) => unknown }).get
-      const sidebarRight = typeof getter === 'function'
-        ? getter.call(ctx, 'sidebarRight') as { openTab?: (key: string) => void } | undefined
-        : undefined
-      sidebarRight?.openTab?.(HANDOFF_TAB_KEY)
+      const getter = (ctx as unknown as { get?: (k: string) => unknown }).get
+      if (typeof getter === 'function') {
+        return getter.call(ctx, key) as T | undefined
+      }
     } catch {
-      // Optional sidebarRight service unavailable in minimal hosts.
+      // Optional service unavailable in minimal hosts.
+    }
+    return undefined
+  }
+
+  // Register rightbar tab type in DSH 0.4.0-rc.1 `sidebarRightTabs` registry so
+  // `sidebarRight.openTab` / `openTabIn` can resolve `kind: 'cloud-handoff'`.
+  const registerTabType = (tabs: SidebarRightTabsLike) => {
+    const dispose = tabs.register({
+      id: HANDOFF_TAB_ID,
+      kind: HANDOFF_TAB_KEY,
+      multiple: false,
+      priority: 'extension',
+      title: () => '云端接力',
+    })
+    return dispose
+  }
+
+  const immediateTabs = getOptional<SidebarRightTabsLike>('sidebarRightTabs')
+  if (immediateTabs && typeof immediateTabs.register === 'function') {
+    const dispose = registerTabType(immediateTabs)
+    ctx.effect?.(() => dispose, 'cloud-handoff:tab-type')
+  } else {
+    const injectFn = (ctx as unknown as { inject?: (deps: string[], cb: (c: Context) => void) => void }).inject
+    if (typeof injectFn === 'function') {
+      injectFn.call(ctx, ['sidebarRightTabs'], (scopedCtx) => {
+        const tabs = (scopedCtx as unknown as { sidebarRightTabs?: SidebarRightTabsLike }).sidebarRightTabs
+        if (!tabs || typeof tabs.register !== 'function') return
+        const dispose = registerTabType(tabs)
+        scopedCtx.effect?.(() => dispose, 'cloud-handoff:tab-type')
+      })
+    }
+  }
+
+  const openHandoffDrawer = (sessionId?: string) => {
+    const sidebarRight = getOptional<SidebarRightLike>('sidebarRight')
+    if (!sidebarRight) {
+      console.warn('[dsh-cloud-handoff] sidebarRight service unavailable')
+      return
+    }
+    try {
+      if (sessionId && typeof sidebarRight.openTabIn === 'function') {
+        sidebarRight.openTabIn(sessionId, HANDOFF_TAB_KEY)
+        return
+      }
+      if (typeof sidebarRight.openTab === 'function') {
+        sidebarRight.openTab(HANDOFF_TAB_KEY)
+        return
+      }
+      console.warn('[dsh-cloud-handoff] sidebarRight has no openTab/openTabIn method')
+    } catch (error) {
+      console.warn('[dsh-cloud-handoff] failed to open cloud-handoff rightbar tab:', error)
     }
   }
 
@@ -783,15 +942,22 @@ export function apply(ctx: Context): void {
 
   slots.inject('sidebar.right.pane.tab', () =>
     slots.register(
-      { name: 'sidebar.right.pane.tab', key: HANDOFF_TAB_KEY },
+      { name: 'sidebar.right.pane.tab', key: HANDOFF_TAB_ID },
       (props: { sessionId?: string }) => <CloudHandoffPanel sessionId={props.sessionId} />,
+    ),
+  )
+
+  slots.inject('sidebar.right.pane.tab.title', () =>
+    slots.register(
+      { name: 'sidebar.right.pane.tab.title', key: HANDOFF_TAB_ID },
+      () => <span>☁️ 云端接力</span>,
     ),
   )
 
   slots.inject('sidebar.footer.action', () =>
     slots.register(
       { name: 'sidebar.footer.action', id: 'cloud-handoff', order: 25 },
-      () => <CloudHandoffFooterButton onOpen={openHandoffDrawer} />,
+      () => <CloudHandoffFooterButton onOpen={() => openHandoffDrawer()} />,
     ),
   )
 }
