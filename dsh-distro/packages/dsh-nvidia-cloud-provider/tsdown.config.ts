@@ -11,6 +11,7 @@ const lib = defineConfig({
   outExtensions: () => ({ js: '.js', dts: '.d.ts' }),
   deps: {
     neverBundle: [/^@deepseek-ai\//],
+    alwaysBundle: [/^@ai-workspace-lab\/dsh-cloud-provider-core/],
   },
 })
 
@@ -31,6 +32,7 @@ const client = defineConfig({
   clean: false,
   deps: {
     neverBundle: ['@deepseek-ai/cordis', 'react', 'react/jsx-runtime'],
+    alwaysBundle: [/^@ai-workspace-lab\/dsh-cloud-provider-core/],
   },
   outputOptions: {
     entryFileNames: 'client.js',
