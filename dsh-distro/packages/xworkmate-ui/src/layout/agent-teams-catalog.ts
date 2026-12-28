@@ -710,17 +710,17 @@ export const CURATED_AGENT_TEAM_SCENARIOS: readonly AgentTeamScenarioTemplate[] 
     titleEn: 'Chaos Mesh Resilience & Fault Injection Loop',
     coverImageUrl: CURATED_SCENARIO_ARTWORK['chaos-mesh-resilience-drill'],
     summaryZh:
-      '基于 Chaos Mesh 2.8.10（helm + kubectl CRD，弃用已移除的 chaosctl）与 macOS OrbStack docker runtime 的 4-Bot 混沌演练闭环：以 chaos-lab / mode: one / 45s TTL 最小爆炸半径模拟边缘代理 NetworkChaos 与 AI Workspace StressChaos (OOMKilled 137)，联动观测云 Owl/DataKit 验收并留存 GitOps 人工闸门。',
+      '基于 Chaos Mesh 2.8.10（helm + kubectl CRD，弃用已移除的 chaosctl）、k6 压力测试与 macOS OrbStack docker runtime 的 4-Bot 混沌演练闭环：以 chaos-lab / mode: one / 45s TTL 最小爆炸半径叠加 k6 阶梯负载模拟边缘代理 NetworkChaos 与 AI Workspace StressChaos (OOMKilled 137)，联动观测云 Owl/DataKit 验收并留存 GitOps 人工闸门。',
     summaryEn:
-      '4-bot resilience drill loop powered by Chaos Mesh 2.8.10 (helm + kubectl CRDs; chaosctl removed in 2.8.0) on macOS OrbStack docker runtime: inject minimum-blast-radius NetworkChaos and StressChaos (OOMKilled 137) in chaos-lab (mode: one, 45s TTL), verify via Guance Owl/DataKit, and gate GitOps changes on human approval.',
+      '4-bot resilience & load-testing loop powered by Chaos Mesh 2.8.10 (helm + kubectl CRDs; chaosctl removed in 2.8.0), k6 load testing, and macOS OrbStack docker runtime: combine step-load k6 probes with minimum-blast-radius NetworkChaos and StressChaos (OOMKilled 137) in chaos-lab (mode: one, 45s TTL), verify via Guance Owl/DataKit, and gate GitOps changes on human approval.',
     deliverableZh:
-      'GitOps Kustomize Chaos CRD 清单 + dry-run/恢复证据链 + 观测云告警时间线验收单 + 自愈 PR 人工审批检查单',
+      'GitOps Kustomize Chaos CRD 清单 + k6 压测报告 + dry-run/恢复证据链 + 观测云告警时间线验收单 + 自愈 PR 人工审批检查单',
     deliverableEn:
-      'GitOps Kustomize Chaos CRD Pack + Dry-Run/Recovery Evidence + Guance Timeline Verification + Human-Gated Remediation PR Checklist',
+      'GitOps Kustomize Chaos CRD Pack + k6 Load Test Report + Dry-Run/Recovery Evidence + Guance Timeline Verification + Human-Gated Remediation PR Checklist',
     hasHumanGate: true,
     roles: [
-      { id: 'chaos-designer', labelZh: 'Chaos-Designer (故障场景与 CRD 设计)', labelEn: 'Chaos-Designer (Scenario & CRD Design)' },
-      { id: 'fault-injector', labelZh: 'Fault-Injector (隔离注错与回滚)', labelEn: 'Fault-Injector (Isolated Injection)' },
+      { id: 'chaos-designer', labelZh: 'Chaos-Designer (故障场景、CRD 与压测设计)', labelEn: 'Chaos-Designer (Scenario, CRD & k6 Design)' },
+      { id: 'fault-injector', labelZh: 'Fault-Injector (隔离注错、k6 压测与回滚)', labelEn: 'Fault-Injector (Isolated Injection & k6 Load)' },
       { id: 'resilience-verifier', labelZh: 'Resilience-Verifier (观测核验与复盘)', labelEn: 'Resilience-Verifier (Telemetry Verify)' },
       { id: 'chaos-gatekeeper', labelZh: 'Chaos-Gatekeeper (暂停与发布闸门)', labelEn: 'Chaos-Gatekeeper (Human Gate)' },
     ],
@@ -747,17 +747,17 @@ export const CURATED_AGENT_TEAM_SCENARIOS: readonly AgentTeamScenarioTemplate[] 
       { id: 'knowledge-playbooks', labelZh: '演练复盘与案例知识库', labelEn: 'Drill Postmortems & Knowledge Repo', pathHint: 'knowledge', role: 'reference', readOnly: true },
     ],
     promptZh:
-      '请作为 AgentTeams Captain 启动「Chaos Mesh 混沌工程与韧性自愈闭环」4-Bot 协同 DAG（严格遵循最小爆炸半径、GitOps 声明式与人工审批闸门）：\n' +
-      '1. chaos-designer（场景与 CRD 设计）：使用 Chaos Mesh 2.8.10 声明式 CRD（helm 部署 + kubectl explain/apply -k；注意 chaosctl 自 2.8.0 起已移除）设计隔离演练，强制限定 namespace: chaos-lab、mode: one、duration <= 45s TTL，覆盖边缘代理 NetworkChaos 抖动与 AI Workspace StressChaos 内存压力；\n' +
-      '2. fault-injector（OrbStack 干跑与隔离注错）：在 macOS OrbStack（docker runtime: /var/run/docker.sock）先执行 kubeconform / kustomize / kubectl apply --dry-run=server，确认无误后在 chaos-lab 验证 StressChaos 触发 OOMKilled (exitCode=137) 并在 45s TTL 到期后 AllRecovered=True；StressChaos 暂停统一使用注解 experiment.chaos-mesh.org/pause: "true"；\n' +
-      '3. resilience-verifier（观测核验与复盘）：联动观测云 Owl MCP / DataKit 与可选 VictoriaMetrics/PromQL（以及 k6 探针）对照故障注入、告警触发、重启与恢复时间线，归档 MTTR 证据与建议（写入 /deja）；\n' +
-      '4. chaos-gatekeeper（人工闸门）：严禁未经审批对生产命名空间注错；暂停演练、调整 resources.limits 或提交 GitOps/自愈 PR 前通过 dsh-mobile-plugin / Slack 发起人工确认。',
+      '请作为 AgentTeams Captain 启动「Chaos Mesh 混沌工程与韧性自愈闭环」4-Bot 协同 DAG（将 k6 压力测试纳入混沌演练核心链路，严格遵循最小爆炸半径、GitOps 声明式与人工审批闸门）：\n' +
+      '1. chaos-designer（场景、CRD 与压测设计）：使用 Chaos Mesh 2.8.10 声明式 CRD（helm 部署 + kubectl explain/apply -k；注意 chaosctl 自 2.8.0 起已移除）与 k6 阶梯负载脚本设计隔离演练，强制限定 namespace: chaos-lab、mode: one、duration <= 45s TTL，覆盖边缘代理 NetworkChaos 抖动、AI Workspace StressChaos 内存压力与并发压测基线；\n' +
+      '2. fault-injector（OrbStack 干跑、k6 压测与隔离注错）：在 macOS OrbStack（docker runtime: /var/run/docker.sock）先执行 kubeconform / kustomize / kubectl apply --dry-run=server 与 k6 基线压测，确认无误后在 chaos-lab 叠加故障注入验证 StressChaos 触发 OOMKilled (exitCode=137) 并在 45s TTL 到期后 AllRecovered=True；StressChaos 暂停统一使用注解 experiment.chaos-mesh.org/pause: "true"；\n' +
+      '3. resilience-verifier（观测核验与复盘）：联动观测云 Owl MCP / DataKit 与可选 VictoriaMetrics/PromQL（辅以 curl 拨测与 k6 P95/P99、错误率对比结果）对照故障注入、告警触发、重启与恢复时间线，归档 MTTR 证据与建议（写入 /deja）；\n' +
+      '4. chaos-gatekeeper（人工闸门）：严禁未经审批对生产命名空间注错或压测；暂停演练、调整 resources.limits 或提交 GitOps/自愈 PR 前通过 dsh-mobile-plugin / Slack 发起人工确认。',
     promptEn:
-      'Act as AgentTeams Captain and launch the "Chaos Mesh Resilience & Fault Injection Loop" 4-bot DAG (minimum blast radius, declarative GitOps, human approval gate):\n' +
-      '1. chaos-designer (scenario & CRD design): design isolated Chaos Mesh 2.8.10 CRDs (helm + kubectl explain/apply -k; chaosctl was removed in 2.8.0) scoped to namespace: chaos-lab, mode: one, and duration <= 45s TTL covering edge-proxy NetworkChaos jitter and AI Workspace StressChaos memory pressure;\n' +
-      '2. fault-injector (OrbStack dry-run & injection): on macOS OrbStack (docker runtime: /var/run/docker.sock), validate with kubeconform / kustomize / kubectl apply --dry-run=server before verifying StressChaos OOMKilled (exitCode=137) and AllRecovered=True after 45s TTL; pause StressChaos via annotation experiment.chaos-mesh.org/pause: "true";\n' +
-      '3. resilience-verifier (telemetry verify & postmortem): correlate fault injection, alerting, restarts, and recovery timelines via Guance Owl MCP / DataKit and optional VictoriaMetrics/PromQL (+ k6 probes), archiving MTTR evidence in /deja;\n' +
-      '4. chaos-gatekeeper (human approval gate): block any unapproved production injection and pause for confirmation via dsh-mobile-plugin / Slack before pausing active drills, changing resources.limits, or merging GitOps/remediation PRs.',
+      'Act as AgentTeams Captain and launch the "Chaos Mesh Resilience & Fault Injection Loop" 4-bot DAG (with k6 load testing built into the core chaos loop; minimum blast radius, declarative GitOps, human approval gate):\n' +
+      '1. chaos-designer (scenario, CRD & k6 design): design isolated Chaos Mesh 2.8.10 CRDs (helm + kubectl explain/apply -k; chaosctl was removed in 2.8.0) alongside k6 step-load scripts scoped to namespace: chaos-lab, mode: one, and duration <= 45s TTL covering edge-proxy NetworkChaos jitter, AI Workspace StressChaos memory pressure, and concurrency baselines;\n' +
+      '2. fault-injector (OrbStack dry-run, k6 load & injection): on macOS OrbStack (docker runtime: /var/run/docker.sock), validate with kubeconform / kustomize / kubectl apply --dry-run=server and a k6 baseline load run before layering fault injection to verify StressChaos OOMKilled (exitCode=137) and AllRecovered=True after 45s TTL; pause StressChaos via annotation experiment.chaos-mesh.org/pause: "true";\n' +
+      '3. resilience-verifier (telemetry verify & postmortem): correlate fault injection, k6 P95/P99 & error-rate deltas (with curl probes), alerting, restarts, and recovery timelines via Guance Owl MCP / DataKit and optional VictoriaMetrics/PromQL, archiving MTTR evidence in /deja;\n' +
+      '4. chaos-gatekeeper (human approval gate): block any unapproved production injection or load test and pause for confirmation via dsh-mobile-plugin / Slack before pausing active drills, changing resources.limits, or merging GitOps/remediation PRs.',
     ...CURATED_SCENARIO_CONFIG_DIMENSIONS['chaos-mesh-resilience-drill'],
     source: 'curated',
   },

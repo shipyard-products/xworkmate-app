@@ -1150,8 +1150,8 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
       },
       {
         id: 'chaos-slo-oom-baselines',
-        labelZh: 'SLO 阈值、OOMKilled (137) 基线与恢复 Runbook',
-        labelEn: 'SLO Thresholds, OOMKilled (137) Baselines & Recovery Runbooks',
+        labelZh: 'SLO 阈值、k6 压测基线与 OOMKilled (137) Runbook',
+        labelEn: 'SLO Thresholds, k6 Load Baselines & OOMKilled (137) Runbooks',
         sourceHint: 'observability.svc.plus/runbooks',
         scope: 'shared',
         readOnly: true,
@@ -1168,8 +1168,8 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
     automations: [
       {
         id: 'weekly-isolated-chaos-drill',
-        labelZh: '每周三 03:00 隔离环境最小爆炸半径混沌演练',
-        labelEn: 'Weekly Wednesday 03:00 Isolated Minimum-Blast-Radius Chaos Drill',
+        labelZh: '每周三 03:00 隔离环境 k6 压测 + 最小爆炸半径混沌演练',
+        labelEn: 'Weekly Wednesday 03:00 Isolated k6 Load + Min-Blast-Radius Chaos Drill',
         schedule: '0 3 * * 3',
         owner: 'xworkmate',
         mode: 'human-gated',
@@ -1266,9 +1266,9 @@ export const CURATED_SCENARIO_CONFIG_DIMENSIONS: Readonly<
     ],
     collaboration: {
       topologyZh:
-        'chaos-designer (最小爆炸半径实验与 GitOps CRD) -> fault-injector (OrbStack/K8s 注错与干跑) -> resilience-verifier (观测云/Owl/PromQL 核验) -> chaos-gatekeeper (暂停/回退/PR 人工闸门)',
+        'chaos-designer (最小爆炸半径实验与 k6 压测脚本) -> fault-injector (OrbStack/K8s 注错与 k6 阶梯压测) -> resilience-verifier (观测云/Owl/PromQL 核验) -> chaos-gatekeeper (暂停/回退/PR 人工闸门)',
       topologyEn:
-        'chaos-designer (Min-Blast-Radius CRD Design) -> fault-injector (OrbStack/K8s Dry-Run & Inject) -> resilience-verifier (Guance/Owl/PromQL Verify) -> chaos-gatekeeper (Human Pause/PR Gate)',
+        'chaos-designer (Min-Blast-Radius CRD & k6 Script Design) -> fault-injector (OrbStack/K8s Inject & k6 Step Load) -> resilience-verifier (Guance/Owl/PromQL Verify) -> chaos-gatekeeper (Human Pause/PR Gate)',
       threadIsolation: true,
       mentionOnly: true,
       maxBotRelays: 4,

@@ -349,6 +349,8 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       'StressChaos',
       'NetworkChaos',
       'OrbStack',
+      'k6',
+      '压力测试',
       'dsh-mobile-plugin',
       'experiment.chaos-mesh.org/pause',
     ]) {
