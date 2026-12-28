@@ -111,7 +111,7 @@ describe('../src/home/index.js', () => {
     expect(openBotTeamPanel).toHaveBeenCalledWith('bot-team')
 
     await dispatchStarterCardAction('remote-desktop', handlers)
-    expect(openRemoteUrl).toHaveBeenCalledWith('https://ai-desktop.svc.plus')
+    expect(openRemoteUrl).toHaveBeenCalledWith('https://xworkmate-cloud.svc.plus')
   })
 
   it('prefers native-bridge-client pickDirectory when Flutter shell is available and falls back to DSH picker', async () => {
@@ -138,7 +138,7 @@ describe('../src/home/index.js', () => {
     expect(html).toContain('跨会话记忆召回')
     expect(html).toContain('启动 Bot 团队')
     expect(html).toContain('远程桌面 / 设备协同')
-    expect(html).toContain('ai-desktop.svc.plus')
+    expect(html).toContain('xworkmate-cloud.svc.plus')
   })
 
   it('supports updating, replacing, pinning, exporting, importing, and resetting the 4 dynamic Home slots', () => {
@@ -282,7 +282,7 @@ describe('../src/home/index.js', () => {
 
     await dispatchStarterCardAction('remote-desktop', handlers)
     expect(winOpen).toHaveBeenCalledWith(
-      'https://ai-desktop.svc.plus/',
+      'https://xworkmate-cloud.svc.plus/',
       '_blank',
       'noopener,noreferrer',
     )

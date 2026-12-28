@@ -128,6 +128,21 @@
               "admin",
               "operator"
             ]
+          },
+          {
+            "name": "@ai-workspace-lab/dsh-cloud-handoff",
+            "repository": "https://github.com/shipyard-products/xworkmate-app",
+            "state": "mounted",
+            "visibility": "tenant",
+            "visibleToRoles": [
+              "tenant",
+              "admin",
+              "operator"
+            ],
+            "editionModes": {
+              "desktop": "push-relay-and-resume",
+              "cloud-web": "receive-handoff-and-continue"
+            }
           }
         ],
         "connectors": [
@@ -820,6 +835,37 @@
       "editionModes": {
         "desktop": "tenant-memory-namespace",
         "cloud-web": "tenant-memory-namespace"
+      },
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ]
+    },
+    {
+      "name": "@ai-workspace-lab/dsh-cloud-handoff",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-cloud-handoff",
+      "distroPackageDir": "packages/dsh-cloud-handoff",
+      "orgRepository": "https://github.com/shipyard-products/xworkmate-app",
+      "builtIn": true,
+      "enabled": true,
+      "userToggleable": true,
+      "removable": false,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "editionModes": {
+        "desktop": "push-relay-and-resume",
+        "cloud-web": "receive-handoff-and-continue"
       },
       "visibility": "tenant",
       "visibleToRoles": [

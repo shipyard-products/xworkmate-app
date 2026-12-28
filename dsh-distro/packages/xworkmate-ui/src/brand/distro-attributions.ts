@@ -403,6 +403,19 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
       'MIT License. Provides zero-secret profile snapshot backup, plugin list/version import-export, LKG state rollback, and multi-account cloud sync orchestration.',
   },
   {
+    name: '@ai-workspace-lab/dsh-cloud-handoff',
+    version: '0.1.0',
+    category: 'distro',
+    source: 'workspace',
+    license: 'MIT',
+    upstreamOwner: 'ai-workspace-lab',
+    upstreamRepository: 'https://github.com/shipyard-products/xworkmate-app',
+    upstreamNoticeZh:
+      'MIT License。提供桌面端与云端 Web（xworkmate-cloud.svc.plus）之间的一键会话接力、云端续跑与增量回传能力。',
+    upstreamNoticeEn:
+      'MIT License. Provides one-click Desktop <-> Cloud-Web (xworkmate-cloud.svc.plus) session handoff, cloud-relay continuation, and incremental local resume.',
+  },
+  {
     name: '@ai-workspace-lab/xworkmate-ui',
     version: '1.2.0',
     category: 'distro',

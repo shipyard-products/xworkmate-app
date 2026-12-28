@@ -33,6 +33,7 @@ const CLOUD_SSO_ATTACH_PREFIXES = [
   '/plugins/svcplus-account',
   '/api/xworkmate/sync',
   '/api/profile-backup',
+  '/api/cloud-handoff',
   '/plugins/connectors',
   '/plugins/bridge-connector',
 ] as const

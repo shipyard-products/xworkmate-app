@@ -506,14 +506,14 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-browser-use-bundle'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-xconnect-one'))
 
-  // Real profile bundles split: desktop mounts all 28 (23 core + 5 unified cloud-sync plugins),
-  // cloud-web mounts 22 (17 core + 5 cloud plugins, strictly excluding the 6 desktop/Claude bundles).
+  // Real profile bundles split: desktop mounts all 29 (24 core + 5 unified cloud-sync plugins),
+  // cloud-web mounts 23 (18 core + 5 cloud plugins, strictly excluding the 6 desktop/Claude bundles).
   const profilePkg = JSON.parse(readFileSync(join(realRuntimeDir, 'profile', 'package.json'), 'utf8'))
   const desktopBundles = profilePkg.dsh.profile.bundles.filter((b) => !desktopCfg.excludedBundles.has(b))
   const cloudBundles = profilePkg.dsh.profile.bundles.filter((b) => !cloudCfg.excludedBundles.has(b))
 
-  assert.equal(desktopBundles.length, 28)
-  assert.equal(cloudBundles.length, 22)
+  assert.equal(desktopBundles.length, 29)
+  assert.equal(cloudBundles.length, 23)
   assert.notDeepEqual(desktopBundles, cloudBundles)
 
   for (const unifiedFive of [
@@ -522,6 +522,7 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
     'dsh-isolated-workspaces',
     'dsh-daily-backup',
     'dsh-butler-memory',
+    '@ai-workspace-lab/dsh-cloud-handoff',
   ]) {
     assert.ok(desktopBundles.includes(unifiedFive), `desktop must mount ${unifiedFive}`)
     assert.ok(cloudBundles.includes(unifiedFive), `cloud-web must mount ${unifiedFive}`)

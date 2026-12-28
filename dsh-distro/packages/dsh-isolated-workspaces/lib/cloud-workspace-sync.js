@@ -274,6 +274,7 @@ export async function pushWorkspaceToCloud(ctx, { workspaceId, localDir, env = p
   const manifestPushRes = await account.invokeCloudSync('xworkmate.sync.workspace.manifest.push', {
     workspaceId: safeWorkspaceId,
     expectedRevision,
+    files: scanned.files,
     manifest: {
       workspaceId: safeWorkspaceId,
       files: scanned.files,
