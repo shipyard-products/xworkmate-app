@@ -16,9 +16,15 @@ import test from 'node:test'
 
 import {
   buildDshSpawnArgs,
+  canViewPlugin,
   ensureProfileBootReady,
   ensureSafeModeProfile,
+  filterPluginsByRole,
+  loadEditionConfig,
+  normalizeUserRole,
   parseArgs,
+  resolveProfilePatchFiles,
+  resolveRuntimeEdition,
   syncProfileAllowBuilds,
   syncProfileNodeModules,
   syncProfilePackageJson,
@@ -205,6 +211,55 @@ test('syncProfilePackageJson preserves user plugins and refreshes bundled link p
     )
     assert.ok(written.dsh.profile.bundles.includes('dsh-mobile-plugin'))
     assert.ok(written.dsh.profile.bundles.includes('@ai-workspace-lab/dsh-xworkmate-account'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('syncProfilePackageJson strips retired bundled plugins from existing user profiles', () => {
+  const root = createTempDir('xworkmate-host-test-')
+  try {
+    const { bundledProfileDir, bundledNodeModules } = createFakeRuntime(root)
+    const targetDir = join(root, 'target-profile')
+    mkdirSync(targetDir, { recursive: true })
+    const targetPkgPath = join(targetDir, 'package.json')
+
+    writeFileSync(
+      targetPkgPath,
+      JSON.stringify(
+        {
+          name: 'xworkmate-distro-profile',
+          private: true,
+          dependencies: {
+            '@deepseek-ai/dsh': '0.3.0-rc.1',
+            '@deepseek-ai/dsh-cua-bundle': '0.3.0-rc.1',
+            'user-custom-plugin': '1.0.0',
+          },
+          dsh: {
+            profile: {
+              bundles: [
+                '@deepseek-ai/dsh-cua-bundle',
+                'user-custom-plugin',
+              ],
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    )
+
+    syncProfilePackageJson(
+      join(bundledProfileDir, 'package.json'),
+      targetPkgPath,
+      bundledNodeModules,
+    )
+
+    const written = JSON.parse(readFileSync(targetPkgPath, 'utf8'))
+    assert.equal(written.dependencies['@deepseek-ai/dsh-cua-bundle'], undefined)
+    assert.ok(!written.dsh.profile.bundles.includes('@deepseek-ai/dsh-cua-bundle'))
+    assert.equal(written.dependencies['user-custom-plugin'], '1.0.0')
+    assert.ok(written.dsh.profile.bundles.includes('user-custom-plugin'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -403,6 +458,266 @@ test('ensureSafeModeProfile creates isolated safe profile with empty cordis.patc
     assert.equal(readFileSync(join(regularProfileDir, 'cordis.patch.yml'), 'utf8'), customPatchYml)
     assert.equal(readFileSync(join(regularProfileDir, 'user-notes.txt'), 'utf8'), 'keep-me')
     assert.ok(!existsSync(join(regularProfileDir, 'node_modules')))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('resolveRuntimeEdition defaults to desktop, supports cloud-web, and rejects invalid editions', () => {
+  assert.equal(resolveRuntimeEdition(undefined), 'desktop')
+  assert.equal(resolveRuntimeEdition(''), 'desktop')
+  assert.equal(resolveRuntimeEdition('desktop'), 'desktop')
+  assert.equal(resolveRuntimeEdition('CLOUD-WEB'), 'cloud-web')
+  assert.throws(() => resolveRuntimeEdition('invalid-edition'), /Invalid XWORKMATE_RUNTIME_EDITION/)
+
+  const prev = process.env.XWORKMATE_RUNTIME_EDITION
+  try {
+    delete process.env.XWORKMATE_RUNTIME_EDITION
+    assert.equal(parseArgs([]).edition, 'desktop')
+    process.env.XWORKMATE_RUNTIME_EDITION = 'cloud-web'
+    assert.equal(parseArgs([]).edition, 'cloud-web')
+    assert.equal(parseArgs(['--edition', 'desktop']).edition, 'desktop')
+  } finally {
+    if (prev === undefined) {
+      delete process.env.XWORKMATE_RUNTIME_EDITION
+    } else {
+      process.env.XWORKMATE_RUNTIME_EDITION = prev
+    }
+  }
+})
+
+test('desktop and cloud-web editions in real distro.manifest.json are distinct, deterministic, enforce role visibility, and enforce No Claude on cloud-web', () => {
+  const realRuntimeDir = join(import.meta.dirname, '..')
+  const manifest = JSON.parse(readFileSync(join(realRuntimeDir, 'distro.manifest.json'), 'utf8'))
+  const desktopCfg = loadEditionConfig(realRuntimeDir, 'desktop')
+  const cloudCfg = loadEditionConfig(realRuntimeDir, 'cloud-web')
+
+  assert.equal(desktopCfg.patchFile, null)
+  assert.equal(manifest.editions.desktop.allowClaudeSubagent, true)
+  assert.equal(desktopCfg.excludedBundles.size, 0, 'desktop includes all 28 unified bundles')
+
+  assert.equal(cloudCfg.patchFile, 'cordis.patch.cloud-web.yml')
+  assert.equal(manifest.editions['cloud-web'].allowClaudeSubagent, false)
+  assert.equal(manifest.editions['cloud-web'].allowHostDotfileImporters, false)
+  assert.ok(cloudCfg.excludedBundles.has('@deepseek-ai/dsh-subagent-claude-code'))
+  assert.ok(cloudCfg.excludedBundles.has('dsh-chat-import'))
+  assert.ok(cloudCfg.excludedBundles.has('ds-harness-remote'))
+  assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-subagent-antigravity'))
+  assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-browser-use-bundle'))
+  assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-xconnect-one'))
+
+  // Real profile bundles split: desktop mounts all 29 (24 core + 5 unified cloud-sync plugins),
+  // cloud-web mounts 23 (18 core + 5 cloud plugins, strictly excluding the 6 desktop/Claude bundles).
+  const profilePkg = JSON.parse(readFileSync(join(realRuntimeDir, 'profile', 'package.json'), 'utf8'))
+  const desktopBundles = profilePkg.dsh.profile.bundles.filter((b) => !desktopCfg.excludedBundles.has(b))
+  const cloudBundles = profilePkg.dsh.profile.bundles.filter((b) => !cloudCfg.excludedBundles.has(b))
+
+  assert.equal(desktopBundles.length, 29)
+  assert.equal(cloudBundles.length, 23)
+  assert.notDeepEqual(desktopBundles, cloudBundles)
+
+  for (const unifiedFive of [
+    'dsh-litellm-panel',
+    '@wingsky-1/dsh-mcp-manager',
+    'dsh-isolated-workspaces',
+    'dsh-daily-backup',
+    'dsh-butler-memory',
+    '@ai-workspace-lab/dsh-cloud-handoff',
+  ]) {
+    assert.ok(desktopBundles.includes(unifiedFive), `desktop must mount ${unifiedFive}`)
+    assert.ok(cloudBundles.includes(unifiedFive), `cloud-web must mount ${unifiedFive}`)
+  }
+
+  for (const required of [
+    '@deepseek-ai/dsh-base',
+    '@deepseek-ai/dsh-web-app',
+    '@ai-workspace-lab/xworkmate-ui',
+    'dshmarket',
+    '@nanmicoder/dsh-agent-teams',
+    '@ai-workspace-lab/dsh-xworkmate-account',
+    '@ai-workspace-lab/dsh-connectors',
+    '@ai-workspace-lab/dsh-aistudio-cloud-provider',
+    'dsh-mobile-plugin',
+    'dsh-litellm-panel',
+    '@wingsky-1/dsh-mcp-manager',
+    'dsh-isolated-workspaces',
+    'dsh-daily-backup',
+    'dsh-butler-memory',
+  ]) {
+    assert.ok(cloudBundles.includes(required), `cloud-web must retain ${required}`)
+  }
+
+  for (const forbidden of [
+    '@deepseek-ai/dsh-subagent-claude-code',
+    'dsh-chat-import',
+    'ds-harness-remote',
+    '@ai-workspace-lab/dsh-subagent-antigravity',
+    '@ai-workspace-lab/dsh-browser-use-bundle',
+    '@ai-workspace-lab/dsh-xconnect-one',
+  ]) {
+    assert.ok(!cloudBundles.includes(forbidden), `cloud-web must exclude ${forbidden}`)
+  }
+
+  // Role-based visibility filtering
+  assert.equal(normalizeUserRole('superadmin'), 'admin')
+  assert.equal(normalizeUserRole('operator'), 'operator')
+  assert.equal(normalizeUserRole('member'), 'tenant')
+
+  const cloudPlugins = manifest.defaultPlugins.filter(
+    (p) => !Array.isArray(p.editions) || p.editions.includes('cloud-web'),
+  )
+  const tenantCloudVisible = filterPluginsByRole(cloudPlugins, 'tenant', 'cloud-web').map((p) => p.name)
+  const tenantDesktopVisible = filterPluginsByRole(cloudPlugins, 'tenant', 'desktop').map((p) => p.name)
+  const adminVisible = filterPluginsByRole(cloudPlugins, 'admin', 'cloud-web').map((p) => p.name)
+  const operatorVisible = filterPluginsByRole(cloudPlugins, 'operator', 'cloud-web').map((p) => p.name)
+
+  // On cloud-web: dsh-litellm-panel is visible in tenant-readonly mode; @wingsky-1/dsh-mcp-manager is admin/operator only.
+  assert.ok(tenantCloudVisible.includes('dsh-litellm-panel'))
+  assert.ok(!tenantCloudVisible.includes('@wingsky-1/dsh-mcp-manager'))
+  assert.ok(tenantCloudVisible.includes('dsh-isolated-workspaces'))
+  assert.ok(tenantCloudVisible.includes('dsh-daily-backup'))
+  assert.ok(tenantCloudVisible.includes('dsh-butler-memory'))
+  assert.equal(canViewPlugin(cloudPlugins.find((p) => p.name === 'dsh-litellm-panel'), 'tenant', 'cloud-web'), true)
+  assert.equal(canViewPlugin(cloudPlugins.find((p) => p.name === '@wingsky-1/dsh-mcp-manager'), 'tenant', 'cloud-web'), false)
+  // On desktop: @wingsky-1/dsh-mcp-manager is locally usable by tenants.
+  assert.ok(tenantDesktopVisible.includes('@wingsky-1/dsh-mcp-manager'))
+  assert.equal(canViewPlugin(cloudPlugins.find((p) => p.name === '@wingsky-1/dsh-mcp-manager'), 'tenant', 'desktop'), true)
+
+  const isolatedManifest = manifest.defaultPlugins.find((p) => p.name === 'dsh-isolated-workspaces')
+  assert.equal(isolatedManifest?.editionModes?.desktop, 'cloud-workspace-sync')
+  assert.equal(isolatedManifest?.editionModes?.['cloud-web'], 'enforced-tenant-root')
+
+  assert.equal(adminVisible.length, cloudPlugins.length)
+  assert.equal(operatorVisible.length, cloudPlugins.length)
+  assert.ok(adminVisible.includes('dsh-litellm-panel'))
+  assert.ok(adminVisible.includes('@wingsky-1/dsh-mcp-manager'))
+
+  // Optional plugins: @ai-workspace-lab/dsh-gfeature-flags is opt-in only, NOT built-in by default
+  assert.ok(!manifest.defaultPlugins.some((p) => p.name === '@ai-workspace-lab/dsh-gfeature-flags'))
+  assert.ok(!(manifest.distroPlugins ?? []).includes('@ai-workspace-lab/dsh-gfeature-flags'))
+  assert.ok(!Object.hasOwn(profilePkg.dependencies ?? {}, '@ai-workspace-lab/dsh-gfeature-flags'))
+  assert.ok(!desktopBundles.includes('@ai-workspace-lab/dsh-gfeature-flags'))
+  assert.ok(!cloudBundles.includes('@ai-workspace-lab/dsh-gfeature-flags'))
+
+  const gfeatureOpt = (manifest.optionalPlugins ?? []).find(
+    (p) => p.name === '@ai-workspace-lab/dsh-gfeature-flags',
+  )
+  assert.ok(gfeatureOpt, 'manifest.optionalPlugins must register @ai-workspace-lab/dsh-gfeature-flags')
+  assert.equal(gfeatureOpt.version, 'workspace:*')
+  assert.equal(gfeatureOpt.source, 'workspace:packages/dsh-gfeature-flags')
+  assert.equal(gfeatureOpt.distroPackageDir, 'packages/dsh-gfeature-flags')
+  assert.equal(gfeatureOpt.builtIn, false)
+  assert.equal(gfeatureOpt.enabled, false)
+  assert.equal(gfeatureOpt.userToggleable, true)
+  assert.equal(gfeatureOpt.removable, true)
+  assert.equal(gfeatureOpt.bundleLayer, true)
+  assert.deepEqual(gfeatureOpt.editions, ['desktop', 'cloud-web'])
+  assert.equal(gfeatureOpt.visibility, 'admin')
+  assert.deepEqual(gfeatureOpt.visibleToRoles, ['admin', 'operator'])
+  assert.deepEqual(gfeatureOpt.platforms, ['darwin', 'linux', 'win32'])
+  assert.deepEqual(gfeatureOpt.flagKeys, [
+    'panel-ai-workspace-cloud-web',
+    'xworkmate-web-canary-cohort',
+  ])
+})
+
+test('ensureProfileBootReady with cloud-web strips excluded bundles and copies edition patch overlay', () => {
+  const root = createTempDir('xworkmate-host-edition-')
+  try {
+    const { runtimeDir, bundledProfileDir } = createFakeRuntime(root)
+    writeFileSync(
+      join(runtimeDir, 'distro.manifest.json'),
+      JSON.stringify({
+        editions: {
+          desktop: { excludedBundles: [], patchFile: null },
+          'cloud-web': {
+            excludedBundles: ['@deepseek-ai/dsh-subagent-claude-code'],
+            patchFile: 'cordis.patch.cloud-web.yml',
+          },
+        },
+        defaultPlugins: [],
+      }),
+    )
+    writeFileSync(
+      join(bundledProfileDir, 'package.json'),
+      JSON.stringify({
+        name: 'xworkmate-distro-profile',
+        private: true,
+        dependencies: {
+          '@deepseek-ai/dsh': '0.4.0-rc.1',
+          '@deepseek-ai/dsh-subagent-claude-code': '0.4.0-rc.1',
+          '@ai-workspace-lab/xworkmate-ui': 'workspace:*',
+        },
+        dsh: {
+          profile: {
+            bundles: [
+              '@deepseek-ai/dsh-subagent-claude-code',
+              '@ai-workspace-lab/xworkmate-ui',
+            ],
+          },
+        },
+      }),
+    )
+    writeFileSync(
+      join(bundledProfileDir, 'cordis.patch.cloud-web.yml'),
+      '- id: subagent-claude-code\n  disabled: true\n',
+    )
+
+    const dshHome = join(root, 'dsh-home')
+    const existingProfileDir = join(dshHome, 'profiles', 'xworkmate-distro')
+    mkdirSync(existingProfileDir, { recursive: true })
+    writeFileSync(
+      join(existingProfileDir, 'package.json'),
+      JSON.stringify({
+        dependencies: {
+          '@deepseek-ai/dsh-subagent-claude-code': '0.4.0-rc.1',
+          'user-custom-cloud-plugin': '1.0.0',
+        },
+        dsh: {
+          profile: {
+            bundles: ['@deepseek-ai/dsh-subagent-claude-code', 'user-custom-cloud-plugin'],
+          },
+        },
+      }),
+    )
+
+    const profileDir = ensureProfileBootReady(dshHome, 'xworkmate-distro', runtimeDir, { edition: 'cloud-web' })
+    const pkg = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
+    assert.equal(pkg.dependencies['@deepseek-ai/dsh-subagent-claude-code'], undefined)
+    assert.ok(!pkg.dsh.profile.bundles.includes('@deepseek-ai/dsh-subagent-claude-code'))
+    assert.equal(pkg.dependencies['user-custom-cloud-plugin'], '1.0.0')
+    assert.ok(pkg.dsh.profile.bundles.includes('user-custom-cloud-plugin'))
+    assert.ok(existsSync(join(profileDir, 'cordis.patch.cloud-web.yml')))
+
+    const editionConfig = loadEditionConfig(runtimeDir, 'cloud-web')
+    const patchFiles = resolveProfilePatchFiles(profileDir, editionConfig)
+    assert.deepEqual(patchFiles, [join(profileDir, 'cordis.patch.cloud-web.yml')])
+
+    const opts = parseArgs([
+      '--host', '127.0.0.1',
+      '--port', '3000',
+      '--profile', 'xworkmate-distro',
+      '--edition', 'cloud-web',
+      '--public-url', 'https://xworkmate-remote-desktop.svc.plus',
+      '--trusted-host', 'xworkmate-remote-desktop.svc.plus',
+    ])
+    assert.deepEqual(buildDshSpawnArgs(opts, '/app/bin.js', { patchFiles }), [
+      '--max-http-header-size=131072',
+      '/app/bin.js',
+      '--profile',
+      'xworkmate-distro',
+      '--patch',
+      join(profileDir, 'cordis.patch.cloud-web.yml'),
+      '--no-open',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      '3000',
+      '--public-url',
+      'https://xworkmate-remote-desktop.svc.plus',
+      '--trusted-host',
+      'xworkmate-remote-desktop.svc.plus',
+    ])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

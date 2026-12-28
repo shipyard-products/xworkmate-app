@@ -180,6 +180,14 @@ test('隧道接通后补推镜像并立即上报总控', () => {
   verifyTunnelUp(read(INDEX));
 });
 
+test('cloudflare/cloudflareNamed 禁用桩返回非空对象，且 getIngressView 使用可选链避免 Cordis 4.3 致命加载失败', () => {
+  const src = read(INDEX);
+  assert.match(src, /const cloudflare = \{ status: \(\) => \(\{ available: false/, 'cloudflare 禁用桩必须返回含 available: false 的对象');
+  assert.match(src, /const cloudflareNamed = \{ status: \(\) => \(\{ available: false/, 'cloudflareNamed 禁用桩必须返回含 available: false 的对象');
+  assert.match(src, /cloudflareAvailable:\s*cloudflare\.status\(\)\?\.available === true/, 'getIngressView 必须容忍 cloudflare.status() 为 null/undefined');
+  assert.doesNotMatch(src, /cloudflare\.status\(\)\.available/, '禁止对 cloudflare.status() 做非空断言直读');
+});
+
 test('变异：移除镜像补推或总控上报都会被接线断言拒绝', () => {
   const src = read(INDEX);
   const hook = src.match(/sidecarLifecycle\.onTunnelUp\(\(\) => \{[\s\S]*?\n  \}\)/)[0];

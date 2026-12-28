@@ -1,0 +1,178 @@
+export type ExecutionMode = 'local' | 'cloud-relay'
+
+export type RuntimeEdition = 'desktop' | 'cloud-web'
+
+export const DEFAULT_CLOUD_URL = 'https://xworkmate-cloud.svc.plus'
+
+export interface SyncEventRecord {
+  readonly seq: number
+  readonly type?: string
+  readonly role?: string
+  readonly content?: unknown
+  readonly payload?: Record<string, unknown>
+  readonly createdAt?: string
+}
+
+export interface HandoffSessionRecord {
+  readonly sessionId: string
+  readonly title: string
+  readonly mode: ExecutionMode
+  readonly revision: number
+  readonly lastSeq: number
+  readonly updatedAt: string
+  readonly sourceEdition: RuntimeEdition
+  readonly cloudUrl: string
+  readonly workspaceId?: string
+  readonly workspaceRevision?: number
+  readonly memoryRevision?: number
+  readonly lastSyncedAtMs: number
+}
+
+export interface HandoffCloudSessionSummary {
+  readonly sessionId: string
+  readonly title: string
+  readonly revision: number
+  readonly lastSeq: number
+  readonly updatedAt: string
+  readonly mode: ExecutionMode
+  readonly cloudUrl: string
+  readonly trackedLocally: boolean
+  readonly localRevision?: number
+  readonly localLastSeq?: number
+}
+
+export interface HandoffWorkspaceSyncSummary {
+  readonly workspaceId: string
+  readonly revision: number
+  readonly uploaded: readonly string[]
+  readonly unchanged: readonly string[]
+  readonly skipped: readonly unknown[]
+}
+
+export interface HandoffWorkspacePullSummary {
+  readonly workspaceId: string
+  readonly found: boolean
+  readonly revision: number
+  readonly downloaded: readonly string[]
+  readonly unchanged: readonly string[]
+  readonly skipped: readonly unknown[]
+}
+
+export interface HandoffMemorySyncSummary {
+  readonly namespace: string
+  readonly revision: number
+  readonly mergedCount: number
+  readonly tombstoneCount: number
+}
+
+export interface HandoffPushInput {
+  readonly sessionId: string
+  readonly title?: string
+  readonly metadata?: Record<string, unknown>
+  readonly events?: readonly SyncEventRecord[]
+  readonly force?: boolean
+  readonly expectedRevision?: number
+  readonly includeWorkspace?: boolean
+  readonly workspaceId?: string
+  readonly workspaceDir?: string
+  readonly workspaceFiles?: readonly Record<string, unknown>[]
+  readonly includeMemory?: boolean
+  readonly memoryEntries?: readonly Record<string, unknown>[]
+}
+
+export interface HandoffPushResult {
+  readonly ok: true
+  readonly record: HandoffSessionRecord
+  readonly tenantId: string
+  readonly cloudUrl: string
+  readonly workspaceSync?: HandoffWorkspaceSyncSummary
+  readonly memorySync?: HandoffMemorySyncSummary
+}
+
+export interface HandoffPullInput {
+  readonly sessionId: string
+  readonly afterSeq?: number
+  readonly full?: boolean
+  readonly pullWorkspace?: boolean
+  readonly workspaceId?: string
+  readonly workspaceDir?: string
+}
+
+export interface HandoffPullResult {
+  readonly ok: true
+  readonly sessionId: string
+  readonly title: string
+  readonly tenantId: string
+  readonly revision: number
+  readonly lastSeq: number
+  readonly updatedAt: string
+  readonly truncated: boolean
+  readonly metadata: Record<string, unknown>
+  readonly events: SyncEventRecord[]
+  readonly record: HandoffSessionRecord
+  readonly workspacePull?: HandoffWorkspacePullSummary
+}
+
+export interface HandoffRelayTurnInput {
+  readonly sessionId: string
+  readonly content: string
+  readonly role?: string
+  readonly type?: string
+  readonly payload?: Record<string, unknown>
+}
+
+export interface HandoffRelayTurnResult {
+  readonly ok: true
+  readonly record: HandoffSessionRecord
+  readonly appendedSeq: number
+}
+
+export interface HandoffStatusPayload {
+  readonly edition: RuntimeEdition
+  readonly connected: boolean
+  readonly bridgeEndpointHost: string | null
+  readonly tenantId: string | null
+  readonly cloudBaseUrl: string
+  readonly activeRelayCount: number
+  readonly sessions: HandoffSessionRecord[]
+}
+
+export interface CloudHandoffConfig {
+  readonly defaultCloudUrl: string
+  readonly syncWorkspaceOnHandoff: boolean
+  readonly syncMemoryOnHandoff: boolean
+}
+
+export interface CloudSyncStatusLike {
+  readonly enabled: boolean
+  readonly edition: RuntimeEdition
+  readonly tenantId: string | null
+  readonly bridgeEndpointHost: string | null
+  readonly lastSyncAtMs: number | null
+  readonly lastError: string | null
+}
+
+export interface TenantSessionContextLike {
+  readonly authenticated: boolean
+  readonly tenantId: string | null
+  readonly userId: string | null
+  readonly role: string
+  readonly edition: RuntimeEdition
+  readonly bridgeServerUrl: string | null
+  readonly memoryNamespace: string | null
+}
+
+/**
+ * Minimal duck-typed interface over `svcplusAccount` so `dsh-cloud-handoff`
+ * never touches raw tokens, DB creds, or object storage secrets.
+ */
+export interface SvcPlusAccountLike {
+  getCloudSyncStatus(): CloudSyncStatusLike
+  getTenantSessionContext(): TenantSessionContextLike
+  invokeCloudSync<T>(
+    method: string,
+    params?: Record<string, unknown>,
+    options?: { readonly timeoutMs?: number },
+  ): Promise<T>
+  getKnownSecretsForRedaction?(): readonly string[]
+}

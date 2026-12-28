@@ -160,7 +160,13 @@ export class OllamaCloudAdapter extends LlmAdapter {
     opts?: { unfiltered?: boolean },
   ): Promise<readonly LlmModelInfo[]> {
     const config = this.deps.config()
-    const discovered = await refreshCatalog(config, this.fetchImpl)
+    let apiKey: string | undefined
+    try {
+      apiKey = (await this.deps.resolveKey(provider)).key
+    } catch {
+      apiKey = undefined
+    }
+    const discovered = await refreshCatalog(config, this.fetchImpl, false, apiKey)
     const ids = [...new Set([
       ...discovered,
       ...config.manualModels.map((model) => model.id),

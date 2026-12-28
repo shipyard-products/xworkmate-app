@@ -1,0 +1,11 @@
+# XWorkmate DSH Distribution — Cloud Web edition patch overlay.
+# Applied when XWORKMATE_RUNTIME_EDITION=cloud-web (or --edition cloud-web).
+# Disables local-machine GUI/CUA drivers bundled inside @deepseek-ai/dsh-web-app/cua.patch.yml.
+# Strict No Claude and host dotfile-importer exclusion are enforced at the bundle layer
+# in distro.manifest.json -> editions.cloud-web.excludedBundles (zero patch noise).
+
+- id: ui-cua
+  disabled: true
+
+- id: cua-runtime
+  disabled: true

@@ -1,0 +1,456 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  CloudHandoffError,
+  CloudHandoffService,
+  type MemorySyncAdapter,
+  type SvcPlusAccountLike,
+  type WorkspaceSyncAdapter,
+} from '../src/index.js'
+
+const tempDirs: string[] = []
+
+function makeTempStateFile(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cloud-handoff-svc-'))
+  tempDirs.push(dir)
+  return join(dir, 'state.json')
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function createMockAccount(options: {
+  readonly enabled?: boolean
+  readonly edition?: 'desktop' | 'cloud-web'
+  readonly tenantId?: string | null
+  readonly bridgeServerUrl?: string | null
+  readonly secrets?: readonly string[]
+  readonly invokeCloudSync?: SvcPlusAccountLike['invokeCloudSync']
+} = {}): {
+  readonly account: SvcPlusAccountLike
+  readonly invokeSpy: ReturnType<typeof vi.fn<SvcPlusAccountLike['invokeCloudSync']>>
+} {
+  const enabled = options.enabled ?? true
+  const edition = options.edition ?? 'desktop'
+  const tenantId = options.tenantId === undefined ? 'tenant-alpha' : options.tenantId
+  const bridgeServerUrl =
+    options.bridgeServerUrl === undefined ? 'https://xworkmate-cloud.svc.plus' : options.bridgeServerUrl
+
+  const invokeSpy = vi.fn<SvcPlusAccountLike['invokeCloudSync']>(
+    options.invokeCloudSync ?? (async () => ({ ok: true }) as never),
+  )
+
+  const account: SvcPlusAccountLike = {
+    getCloudSyncStatus: () => ({
+      enabled,
+      edition,
+      tenantId,
+      bridgeEndpointHost: bridgeServerUrl ? new URL(bridgeServerUrl).host : null,
+      lastSyncAtMs: enabled ? 1_766_900_000_000 : null,
+      lastError: null,
+    }),
+    getTenantSessionContext: () => ({
+      authenticated: enabled,
+      tenantId,
+      userId: enabled ? 'user-alpha' : null,
+      role: 'tenant',
+      edition,
+      bridgeServerUrl,
+      memoryNamespace: tenantId ? `tenant:${tenantId}:user:user-alpha` : null,
+    }),
+    invokeCloudSync: invokeSpy,
+    getKnownSecretsForRedaction: () => options.secrets ?? ['bridge_tok_super_secret_xyz'],
+  }
+
+  return { account, invokeSpy }
+}
+
+function createLiveSessionCtx(sessionId: string, events: unknown[], workspaceDir?: string): Context {
+  const ctx = new Context()
+  const origGet = ctx.get.bind(ctx)
+  ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) => {
+    if (key === 'sessions') {
+      return {
+        get: (id: string) =>
+          id === sessionId
+            ? {
+                id: sessionId,
+                title: 'Live Desktop Investigation',
+                ownEvents: () => events,
+                snapshot: () => ({ metadata: { model: 'deepseek-r1' } }),
+              }
+            : undefined,
+      }
+    }
+    if (key === 'workspaceRegistry' && workspaceDir) {
+      return {
+        resolveBySession: (id: string) => (id === sessionId ? { directory: workspaceDir } : undefined),
+      }
+    }
+    return origGet(key as never)
+  }
+  return ctx
+}
+
+describe('CloudHandoffService', () => {
+  it('handoffToCloud collects live DSH events, pushes cloud-relay, orchestrates workspace & memory sync, persists 0600 state with zero secrets, and returns zero-token URL', async () => {
+    const stateFilePath = makeTempStateFile()
+    const secretToken = 'bridge_tok_super_secret_xyz'
+    const ctx = createLiveSessionCtx(
+      'sess-live-01',
+      [
+        { seq: 1, type: 'message', role: 'user', content: 'Inspect prod rollout' },
+        { seq: 2, type: 'message', role: 'assistant', content: 'Checking pods now' },
+      ],
+      '/tmp/fake-workspace',
+    )
+
+    const { account, invokeSpy } = createMockAccount({
+      secrets: [secretToken],
+      invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+        if (method === 'xworkmate.sync.session.push') {
+          expect(params?.sessionId).toBe('sess-live-01')
+          expect((params?.metadata as Record<string, unknown>)?.executionMode).toBe('cloud-relay')
+          expect((params?.metadata as Record<string, unknown>)?.model).toBe('deepseek-r1')
+          expect(Array.isArray(params?.events)).toBe(true)
+          expect((params?.events as unknown[]).length).toBe(2)
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId: 'sess-live-01',
+            revision: 1,
+            lastSeq: 2,
+            updatedAt: '2026-12-28T15:00:00.000Z',
+          } as T
+        }
+        throw new Error(`Unexpected RPC call: ${method}`)
+      },
+    })
+
+    const workspaceSync: WorkspaceSyncAdapter = {
+      pushWorkspaceToCloud: vi.fn(async (_adapterCtx, input) => ({
+        workspaceId: input.workspaceId,
+        revision: 4,
+        uploaded: ['src/index.ts'],
+        unchanged: ['README.md'],
+        skipped: [],
+      })),
+      pullWorkspaceFromCloud: vi.fn(),
+    }
+
+    const memorySync: MemorySyncAdapter = {
+      syncDesktopMemoryWithCloud: vi.fn(async () => ({
+        namespace: 'tenant:tenant-alpha:user:user-alpha',
+        revision: 3,
+        mergedCount: 2,
+        tombstoneCount: 0,
+      })),
+    }
+
+    const service = new CloudHandoffService(
+      ctx,
+      {},
+      {
+        accountService: account,
+        workspaceSync,
+        memorySync,
+        stateFilePath,
+        now: () => 1_766_934_000_000,
+      },
+    )
+
+    const result = await service.handoffToCloud({
+      sessionId: 'sess-live-01',
+      workspaceId: 'ws-alpha',
+      memoryEntries: [{ id: 'mem-1', content: 'remember zero-secret sync', updatedAt: '2026-12-28T14:59:00.000Z' }],
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.cloudUrl).toBe('https://xworkmate-cloud.svc.plus/?handoffSession=sess-live-01')
+    expect(result.cloudUrl).not.toContain('token')
+    expect(result.cloudUrl).not.toContain(secretToken)
+    expect(result.record).toMatchObject({
+      sessionId: 'sess-live-01',
+      title: 'Live Desktop Investigation',
+      mode: 'cloud-relay',
+      revision: 1,
+      lastSeq: 2,
+      workspaceId: 'ws-alpha',
+      workspaceRevision: 4,
+      memoryRevision: 3,
+      cloudUrl: 'https://xworkmate-cloud.svc.plus/?handoffSession=sess-live-01',
+    })
+    expect(workspaceSync.pushWorkspaceToCloud).toHaveBeenCalledWith(
+      expect.anything(),
+      { workspaceId: 'ws-alpha', localDir: '/tmp/fake-workspace' },
+    )
+    expect(memorySync.syncDesktopMemoryWithCloud).toHaveBeenCalledTimes(1)
+    expect(invokeSpy).toHaveBeenCalledTimes(1)
+
+    // Verify 0600 file permissions and zero secrets persisted on disk.
+    const mode = statSync(stateFilePath).mode & 0o777
+    expect(mode).toBe(0o600)
+    const rawDisk = readFileSync(stateFilePath, 'utf8')
+    expect(rawDisk).not.toContain(secretToken)
+    const parsedDisk = JSON.parse(rawDisk) as { v: number; sessions: Array<{ sessionId: string }> }
+    expect(parsedDisk.v).toBe(1)
+    expect(parsedDisk.sessions[0]?.sessionId).toBe('sess-live-01')
+  })
+
+  it('sendRelayTurn pulls and pushes incremented revision and seq', async () => {
+    const ctx = new Context()
+    let storedRevision = 2
+    let storedEvents = [
+      { seq: 1, type: 'message', role: 'user', content: 'first' },
+      { seq: 2, type: 'message', role: 'assistant', content: 'second' },
+    ]
+
+    const { account, invokeSpy } = createMockAccount({
+      invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+        if (method === 'xworkmate.sync.session.pull') {
+          expect(params).toEqual({ sessionId: 'sess-relay-1', afterSeq: 0 })
+          return {
+            ok: true,
+            sessionId: 'sess-relay-1',
+            title: 'Relay Session',
+            revision: storedRevision,
+            lastSeq: 2,
+            events: storedEvents,
+            metadata: { executionMode: 'cloud-relay' },
+          } as T
+        }
+        if (method === 'xworkmate.sync.session.push') {
+          expect(params?.expectedRevision).toBe(2)
+          const events = params?.events as Array<{ seq: number; content: string }>
+          expect(events).toHaveLength(3)
+          expect(events[2]).toMatchObject({ seq: 3, content: 'continue on cloud' })
+          storedRevision = 3
+          storedEvents = events as typeof storedEvents
+          return {
+            ok: true,
+            sessionId: 'sess-relay-1',
+            revision: 3,
+            lastSeq: 3,
+            updatedAt: '2026-12-28T15:05:00.000Z',
+          } as T
+        }
+        throw new Error(`Unexpected RPC call: ${method}`)
+      },
+    })
+
+    const service = new CloudHandoffService(ctx, {}, { accountService: account, inMemoryOnly: true })
+    const relayRes = await service.sendRelayTurn({
+      sessionId: 'sess-relay-1',
+      content: 'continue on cloud',
+    })
+
+    expect(relayRes.ok).toBe(true)
+    expect(relayRes.appendedSeq).toBe(3)
+    expect(relayRes.record).toMatchObject({
+      sessionId: 'sess-relay-1',
+      mode: 'cloud-relay',
+      revision: 3,
+      lastSeq: 3,
+    })
+    expect(invokeSpy).toHaveBeenCalledTimes(2)
+    await ctx.fiber.dispose()
+  })
+
+  it('resumeLocal pulls incremental afterSeq events, orchestrates workspaceSync.pullWorkspaceFromCloud, and switches mode back to local', async () => {
+    const ctx = new Context()
+    const { account } = createMockAccount({
+      invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+        if (method === 'xworkmate.sync.session.push') {
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId: 'sess-resume-1',
+            revision: 1,
+            lastSeq: 2,
+            updatedAt: '2026-12-28T15:00:00.000Z',
+          } as T
+        }
+        if (method === 'xworkmate.sync.session.pull') {
+          expect(params).toEqual({ sessionId: 'sess-resume-1', afterSeq: 2 })
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId: 'sess-resume-1',
+            title: 'Resumed Session',
+            revision: 4,
+            lastSeq: 5,
+            updatedAt: '2026-12-28T15:10:00.000Z',
+            truncated: false,
+            metadata: { executionMode: 'cloud-relay' },
+            events: [
+              { seq: 3, type: 'message', role: 'user', content: 'cloud prompt' },
+              { seq: 4, type: 'tool', content: 'patched file' },
+              { seq: 5, type: 'message', role: 'assistant', content: 'done' },
+            ],
+          } as T
+        }
+        throw new Error(`Unexpected RPC call: ${method}`)
+      },
+    })
+
+    const workspaceSync: WorkspaceSyncAdapter = {
+      pushWorkspaceToCloud: vi.fn(async (_ctx, input) => ({
+        workspaceId: input.workspaceId,
+        revision: 1,
+        uploaded: ['a.ts'],
+        unchanged: [],
+        skipped: [],
+      })),
+      pullWorkspaceFromCloud: vi.fn(async (_ctx, input) => ({
+        workspaceId: input.workspaceId,
+        found: true,
+        revision: 2,
+        downloaded: ['a.ts', 'b.ts'],
+        unchanged: [],
+        skipped: [],
+      })),
+    }
+
+    const service = new CloudHandoffService(
+      ctx,
+      {},
+      { accountService: account, workspaceSync, inMemoryOnly: true },
+    )
+
+    await service.handoffToCloud({
+      sessionId: 'sess-resume-1',
+      events: [
+        { seq: 1, content: 'one' },
+        { seq: 2, content: 'two' },
+      ],
+      workspaceId: 'ws-resume',
+      workspaceDir: '/tmp/resume-ws',
+      includeMemory: false,
+    })
+
+    const resumed = await service.resumeLocal({
+      sessionId: 'sess-resume-1',
+      workspaceDir: '/tmp/resume-ws',
+    })
+
+    expect(resumed.ok).toBe(true)
+    expect(resumed.revision).toBe(4)
+    expect(resumed.lastSeq).toBe(5)
+    expect(resumed.events.map((e) => e.seq)).toEqual([3, 4, 5])
+    expect(resumed.record.mode).toBe('local')
+    expect(resumed.record.workspaceRevision).toBe(2)
+    expect(resumed.workspacePull).toEqual({
+      workspaceId: 'ws-resume',
+      found: true,
+      revision: 2,
+      downloaded: ['a.ts', 'b.ts'],
+      unchanged: [],
+      skipped: [],
+    })
+    expect(workspaceSync.pullWorkspaceFromCloud).toHaveBeenCalledWith(
+      expect.anything(),
+      { workspaceId: 'ws-resume', localDir: '/tmp/resume-ws' },
+    )
+    await ctx.fiber.dispose()
+  })
+
+  it('surfaces 409 sync_conflict with serverRevision while preserving local tracked state', async () => {
+    const ctx = new Context()
+    let pushCount = 0
+    const { account } = createMockAccount({
+      invokeCloudSync: async <T,>(method: string): Promise<T> => {
+        if (method === 'xworkmate.sync.session.push') {
+          pushCount += 1
+          if (pushCount === 1) {
+            return {
+              ok: true,
+              tenantId: 'tenant-alpha',
+              sessionId: 'sess-conflict-1',
+              revision: 2,
+              lastSeq: 1,
+              updatedAt: '2026-12-28T15:00:00.000Z',
+            } as T
+          }
+          const conflictErr = Object.assign(
+            new Error('sync_conflict: expected revision 2, server revision is 5'),
+            { statusCode: 409, errorCode: 'sync_conflict' },
+          )
+          throw conflictErr
+        }
+        throw new Error(`Unexpected RPC call: ${method}`)
+      },
+    })
+
+    const service = new CloudHandoffService(ctx, {}, { accountService: account, inMemoryOnly: true })
+    await service.handoffToCloud({
+      sessionId: 'sess-conflict-1',
+      events: [{ seq: 1, content: 'initial' }],
+      includeWorkspace: false,
+      includeMemory: false,
+    })
+
+    let caught: unknown
+    try {
+      await service.handoffToCloud({
+        sessionId: 'sess-conflict-1',
+        events: [{ seq: 1, content: 'stale overwrite' }],
+        includeWorkspace: false,
+        includeMemory: false,
+      })
+    } catch (error) {
+      caught = error
+    }
+
+    expect(caught).toBeInstanceOf(CloudHandoffError)
+    const handoffErr = caught as CloudHandoffError
+    expect(handoffErr.statusCode).toBe(409)
+    expect(handoffErr.errorCode).toBe('sync_conflict')
+    expect(handoffErr.details).toEqual({ serverRevision: 5 })
+
+    // Local tracked record remains intact at revision 2.
+    expect(service.getSessionRecord('sess-conflict-1')).toMatchObject({
+      sessionId: 'sess-conflict-1',
+      revision: 2,
+      lastSeq: 1,
+    })
+    await ctx.fiber.dispose()
+  })
+
+  it('fails closed with 401 when svcplusAccount is disconnected or signed out', async () => {
+    const ctx = new Context()
+    const { account, invokeSpy } = createMockAccount({ enabled: false, tenantId: null })
+    const service = new CloudHandoffService(ctx, {}, { accountService: account, inMemoryOnly: true })
+
+    await expect(
+      service.handoffToCloud({ sessionId: 'sess-unauth-1' }),
+    ).rejects.toMatchObject({
+      name: 'CloudHandoffError',
+      statusCode: 401,
+      errorCode: 'bridge_disconnected',
+    })
+
+    await expect(
+      service.resumeLocal({ sessionId: 'sess-unauth-1' }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      errorCode: 'bridge_disconnected',
+    })
+
+    await expect(
+      service.sendRelayTurn({ sessionId: 'sess-unauth-1', content: 'hello' }),
+    ).rejects.toMatchObject({
+      statusCode: 401,
+      errorCode: 'bridge_disconnected',
+    })
+
+    expect(invokeSpy).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+})

@@ -35,9 +35,7 @@ describe('SvcPlusCredentialStore', () => {
     await store.saveBridgeSync({
       bridgeToken,
       services: {
-        bridgeServerUrl: 'https://bridge.svc.plus',
-        aiDesktopUrl: 'https://ai-desktop.svc.plus',
-        mausbotUrl: null,
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
       },
       syncedAtMs: 1_700_000_000_000,
     })
@@ -58,7 +56,7 @@ describe('SvcPlusCredentialStore', () => {
     await reloaded.load()
     expect(reloaded.getSessionToken()).toBe(sessionToken)
     expect(reloaded.getBridgeToken()).toBe(bridgeToken)
-    expect(reloaded.getSyncedServices()?.bridgeServerUrl).toBe('https://bridge.svc.plus')
+    expect(reloaded.getSyncedServices()?.bridgeServerUrl).toBe('https://xworkmate-cloud.svc.plus')
 
     await reloaded.clearAll()
     expect(reloaded.getSessionToken()).toBeNull()
@@ -100,9 +98,7 @@ describe('SvcPlusCredentialStore', () => {
     await store.saveBridgeSync({
       bridgeToken: 'kc_bridge_456',
       services: {
-        bridgeServerUrl: 'https://bridge.svc.plus',
-        aiDesktopUrl: null,
-        mausbotUrl: 'https://mausbot.svc.plus',
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
       },
       syncedAtMs: 1_700_000_001_000,
     })

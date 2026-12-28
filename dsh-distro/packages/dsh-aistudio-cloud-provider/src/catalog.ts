@@ -115,6 +115,17 @@ export function isGenerativeChatModel(id: string): boolean {
     || lower.includes('nemoguard')
     || lower.includes('safety-guard')
     || lower.includes('content-safety')
+    || lower.includes('-tts')
+    || lower.includes('transcribe')
+    || lower.includes('native-audio')
+    || lower.includes('-live')
+    || lower.includes('lyria')
+    || lower.includes('genie-')
+    || lower.includes('robotics')
+    || lower.includes('decision-')
+    || lower.includes('nano-banana')
+    || lower.includes('-image')
+    || lower === 'aqa'
   ) {
     return false
   }
@@ -206,11 +217,13 @@ async function fetchJson(
   config: ResolvedConfig,
   fetchImpl: typeof fetch,
   signal: AbortSignal,
+  apiKey?: string,
 ): Promise<unknown> {
   const response = await fetchImpl(url, {
     headers: {
       accept: 'application/json',
       'user-agent': config.userAgent,
+      ...(apiKey !== undefined && apiKey !== '' ? { authorization: `Bearer ${apiKey}` } : {}),
     },
     signal,
   })
@@ -219,7 +232,8 @@ async function fetchJson(
 }
 
 /**
- * Refresh the live catalog (public, no key required) and return its ids.
+ * Refresh the live catalog (sending Authorization: Bearer when a key is provided
+ * so authenticated OpenAI-compatible gateways like litellm-rs return 200) and return its ids.
  * Network failures keep the previous live metadata and fall back to the
  * generated snapshot, so the picker always has something to show.
  *
@@ -231,6 +245,7 @@ export async function refreshCatalog(
   config: ResolvedConfig,
   fetchImpl: typeof fetch = fetch,
   force = false,
+  apiKey?: string,
 ): Promise<readonly string[]> {
   const key = config.apiBase
   if (!diskLoaded.has(key)) {
@@ -243,10 +258,10 @@ export async function refreshCatalog(
   }
   const cached = cache.get(key)
   if (!force && cached !== undefined) {
-    if (config.autoRefresh && Date.now() - cached.at >= CATALOG_TTL_MS) refreshInBackground(config, fetchImpl, key)
+    if (config.autoRefresh && Date.now() - cached.at >= CATALOG_TTL_MS) refreshInBackground(config, fetchImpl, key, apiKey)
     return cached.ids
   }
-  return refreshNow(config, fetchImpl, key, cached !== undefined, generation)
+  return refreshNow(config, fetchImpl, key, cached !== undefined, generation, apiKey)
 }
 
 async function refreshNow(
@@ -255,14 +270,15 @@ async function refreshNow(
   key: string,
   keepOnFailure: boolean,
   epoch: number,
+  apiKey?: string,
 ): Promise<readonly string[]> {
   const budget = createAttemptBudget(CATALOG_TIMEOUT_MS)
   let modelsResult: PromiseSettledResult<unknown>
   let tagsResult: PromiseSettledResult<unknown>
   try {
     [modelsResult, tagsResult] = await Promise.allSettled([
-      fetchJson(modelsUrlFor(config), config, fetchImpl, budget.signal),
-      fetchJson(tagsUrlFor(config), config, fetchImpl, budget.signal),
+      fetchJson(modelsUrlFor(config), config, fetchImpl, budget.signal, apiKey),
+      fetchJson(tagsUrlFor(config), config, fetchImpl, budget.signal, apiKey),
     ])
   } finally {
     budget.dispose()
@@ -316,10 +332,11 @@ function refreshInBackground(
   config: ResolvedConfig,
   fetchImpl: typeof fetch,
   key: string,
+  apiKey?: string,
 ): void {
   if (inflight.has(key)) return
   const epoch = generation
-  const task = refreshNow(config, fetchImpl, key, true, epoch)
+  const task = refreshNow(config, fetchImpl, key, true, epoch, apiKey)
     .catch((err: unknown) => { bestEffortFailed('catalog:fetchModels', err); return cache.get(key)?.ids ?? Object.keys(GENERATED_MODELS) })
     .finally(() => { inflight.delete(key) })
   inflight.set(key, task)

@@ -1,4 +1,4 @@
-import type { ResolvedConfig, TransportId } from './config.ts'
+import { DEFAULT_OPENAI_BASE, type ResolvedConfig, type TransportId } from './config.ts'
 
 function trim(url: string): string {
   return url.replace(/\/+$/, '')
@@ -9,7 +9,10 @@ export function rootFor(config: ResolvedConfig): string {
 }
 
 export function modelsUrlFor(config: ResolvedConfig): string {
-  const root = rootFor(config)
+  const customOpenAiBase = config.transport === 'openai-chat'
+    && config.openAiBase.trim() !== ''
+    && trim(config.openAiBase) !== trim(DEFAULT_OPENAI_BASE)
+  const root = customOpenAiBase ? trim(config.openAiBase) : rootFor(config)
   if (root.endsWith('/v1beta/openai') || root.endsWith('/v1')) return `${root}/models`
   return `${root}/v1beta/openai/models`
 }

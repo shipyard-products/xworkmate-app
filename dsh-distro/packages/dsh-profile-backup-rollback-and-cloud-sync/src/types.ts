@@ -120,7 +120,7 @@ export interface CloudSyncProviderStatus {
   readonly connected: boolean
   readonly accountLabel?: string
   readonly lastSyncAt?: string
-  readonly phase: 'phase-2' | 'phase-3' | 'phase-4'
+  readonly phase: 'phase-2' | 'phase-3' | 'phase-4' | 'planned'
   readonly note: string
 }
 

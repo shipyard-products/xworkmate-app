@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
@@ -12,6 +13,19 @@ import type {
   BridgeConnectionStatus,
   BridgeRpcCallOptions,
 } from './types.js'
+
+const CLOUD_SSO_SESSION_SYMBOL = Symbol.for('xworkmate.cloudSsoSession')
+
+interface WebRouteLike {
+  readonly kind: 'exact'
+  readonly path: string
+  readonly handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void
+}
+
+interface WebServerLike {
+  register?(route: WebRouteLike): () => void
+  verifyDesktop?(req: IncomingMessage): Promise<boolean>
+}
 
 export { BridgeRpcClient, BridgeRpcError, type BridgeRpcClientOptions } from './bridge-client.js'
 export {
@@ -39,7 +53,7 @@ export interface BridgeConnectorConfig {
 
 export const Config = z.object({
   autoConnect: z.boolean().default(false),
-  healthMethod: z.string().default('bridge.ping'),
+  healthMethod: z.string().default('health'),
   requestTimeoutMs: z.number().default(30_000),
 })
 
@@ -97,7 +111,7 @@ export class BridgeConnectorService extends Service {
       injectedAccount: deps.svcplusAccount,
       config: {
         autoConnect: config.autoConnect ?? false,
-        healthMethod: config.healthMethod ?? 'bridge.ping',
+        healthMethod: config.healthMethod ?? 'health',
         requestTimeoutMs: config.requestTimeoutMs ?? 30_000,
       },
       listeners: new Set(),
@@ -321,6 +335,26 @@ export class BridgeConnectorService extends Service {
     }
   }
 
+  /**
+   * Executes a `xworkmate.sync.*` JSON-RPC call over `${bridgeServerUrl}/acp/rpc`.
+   * Rejects non-sync method names and fails closed when disconnected.
+   */
+  async callSync<T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    options: BridgeRpcCallOptions = {},
+  ): Promise<T> {
+    const trimmed = method.trim()
+    if (!trimmed.startsWith('xworkmate.sync.') || trimmed === 'xworkmate.sync.') {
+      throw new BridgeRpcError({
+        code: 'invalid_sync_method',
+        statusCode: 400,
+        message: 'Bridge sync RPC method must start with "xworkmate.sync."',
+      })
+    }
+    return this.call<T>(trimmed, params, options)
+  }
+
   #getAccountService(s: ConnectorInternals): SvcPlusAccountService | undefined {
     if (s.injectedAccount) return s.injectedAccount
     return (this.ctx as unknown as { get?: (key: string) => unknown }).get?.('svcplusAccount') as
@@ -406,6 +440,82 @@ export class BridgeConnectorService extends Service {
   }
 }
 
+export interface BridgeConnectorRouteOptions {
+  readonly service: BridgeConnectorService
+  readonly verifyHost?: (req: IncomingMessage) => Promise<boolean>
+}
+
+function createBridgeStateVerifier(ctx: Context): (req: IncomingMessage) => Promise<boolean> {
+  return async (req: IncomingMessage) => {
+    const cloudSso = (req as unknown as Record<symbol, { authenticated?: boolean }>)[
+      CLOUD_SSO_SESSION_SYMBOL
+    ]
+    if (cloudSso?.authenticated === true) {
+      return true
+    }
+    const server = (ctx as unknown as { get?: (key: string) => unknown }).get?.('webServer') as
+      | WebServerLike
+      | undefined
+    if (server && typeof server.verifyDesktop === 'function') {
+      return server.verifyDesktop(req)
+    }
+    const host = (req.headers.host ?? '').toLowerCase()
+    return host.startsWith('127.0.0.1') || host.startsWith('localhost')
+  }
+}
+
+export function applyBridgeConnectorRoutes(
+  ctx: Context,
+  options: BridgeConnectorRouteOptions,
+): () => void {
+  const webServer = ((ctx as unknown as { webServer?: WebServerLike }).webServer
+    ?? (ctx as unknown as { get?: (key: string) => unknown }).get?.('webServer')) as
+    | WebServerLike
+    | undefined
+
+  if (!webServer || typeof webServer.register !== 'function') {
+    return () => {}
+  }
+
+  const verifyHost = options.verifyHost ?? createBridgeStateVerifier(ctx)
+
+  const dispose = webServer.register({
+    kind: 'exact',
+    path: '/plugins/bridge-connector/state',
+    handler: async (req, res) => {
+      if (req.method !== 'GET') {
+        res.statusCode = 405
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.setHeader('cache-control', 'no-store')
+        res.end(JSON.stringify({ error: 'Method Not Allowed' }))
+        return
+      }
+      if (!(await verifyHost(req))) {
+        res.statusCode = 403
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.setHeader('cache-control', 'no-store')
+        res.end(JSON.stringify({ error: 'Forbidden' }))
+        return
+      }
+      res.statusCode = 200
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      res.setHeader('cache-control', 'no-store')
+      res.end(JSON.stringify({ state: options.service.getState() }))
+    },
+  })
+
+  return dispose
+}
+
 export function apply(ctx: Context, config: Partial<BridgeConnectorConfig> = {}): void {
-  new BridgeConnectorService(ctx, config)
+  const service = new BridgeConnectorService(ctx, config)
+  const injectFn = (ctx as unknown as {
+    inject?: (deps: string[], cb: (c: Context) => void) => void
+  }).inject
+  if (typeof injectFn === 'function') {
+    injectFn.call(ctx, ['webServer'], (webCtx: Context) => {
+      const dispose = applyBridgeConnectorRoutes(webCtx, { service })
+      webCtx.effect(() => dispose, 'dsh-bridge-connector: routes')
+    })
+  }
 }

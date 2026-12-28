@@ -133,3 +133,28 @@ test('hostMetadata 只有一个版本来源（包自己的 package.json）', () 
   assert.equal(meta.appVersion, require('../package.json').version);
   assert.equal(meta.osVersion, require('node:os').release());
 });
+
+test('status() 结合 ingressGuard 与禁用的 cloudflare 桩返回安全回退原因而不抛错', () => {
+  const ingressGuard = require('../lib/relay/ingress-guard.cjs');
+  const cloudflare = { status: () => ({ available: false, running: false, url: '', error: '' }) };
+  const status = createStatusView(baseDeps({
+    getIngressView: () => {
+      const signals = { needsBypass: true, conflict: 'shadowed', loopbackConflict: true };
+      const { fallbackReason, routeIssue } = ingressGuard.routeIssueOf({
+        signals,
+        ingressPort: 18788,
+        hasUsableRoute: false,
+        cloudflareAvailable: cloudflare.status()?.available === true,
+        portLocked: false,
+        externalTarget: false,
+        provider: '',
+        hasLegacyTunnel: false,
+        legacyTunnelPort: 0,
+      });
+      return { ingressPort: 18788, bypassing: signals.needsBypass, conflict: signals.conflict, fallbackReason, routeIssue };
+    },
+  }))();
+  assert.equal(status.lan.ingressPort, 18788);
+  assert.equal(status.lan.bypassing, true);
+  assert.equal(status.lan.fallbackReason, 'cloudflare-unavailable');
+});

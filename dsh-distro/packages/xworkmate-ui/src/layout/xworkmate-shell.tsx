@@ -251,7 +251,7 @@ export const DEFAULT_SERVICES: readonly RemoteServiceStatus[] = [
   { id: 'local', label: 'Local DSH Host', endpoint: '127.0.0.1', connected: true },
   { id: 'xconnectOne', label: 'XConnect-One Overlay', endpoint: 'https://accounts.svc.plus', connected: false },
   { id: 'bridge', label: 'Gateway Bridge', endpoint: 'https://bridge.svc.plus', connected: true },
-  { id: 'aiDesktop', label: 'Remote Desktop', endpoint: 'https://ai-desktop.svc.plus', connected: false },
+  { id: 'aiDesktop', label: 'XWorkmate Cloud Web', endpoint: 'https://xworkmate-cloud.svc.plus', connected: false },
 ]
 
 export function XWorkmateShell({

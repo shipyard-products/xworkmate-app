@@ -239,6 +239,60 @@ function main() {
     )
   }
 
+  // 4b. Validate optionalPlugins: must exist as valid workspace packages and MUST NOT be forced into built-in profile.
+  for (const optPlugin of manifest.optionalPlugins ?? []) {
+    if (typeof optPlugin.version === 'string' && (optPlugin.version.startsWith('file:') || optPlugin.version.startsWith('link:'))) {
+      throw new Error(`distro.manifest.json optionalPlugins[${optPlugin.name}] uses forbidden version ${optPlugin.version}`)
+    }
+    if (typeof optPlugin.source === 'string' && (optPlugin.source.startsWith('file:') || optPlugin.source.startsWith('link:'))) {
+      throw new Error(`distro.manifest.json optionalPlugins[${optPlugin.name}] uses forbidden source ${optPlugin.source}`)
+    }
+    assert.equal(
+      optPlugin.builtIn,
+      false,
+      `distro.manifest.json optionalPlugins[${JSON.stringify(optPlugin.name)}] must have builtIn === false`,
+    )
+    assert.equal(
+      optPlugin.enabled,
+      false,
+      `distro.manifest.json optionalPlugins[${JSON.stringify(optPlugin.name)}] must have enabled === false`,
+    )
+    assert.equal(
+      optPlugin.userToggleable,
+      true,
+      `distro.manifest.json optionalPlugins[${JSON.stringify(optPlugin.name)}] must have userToggleable === true`,
+    )
+    assert.equal(
+      optPlugin.removable,
+      true,
+      `distro.manifest.json optionalPlugins[${JSON.stringify(optPlugin.name)}] must have removable === true`,
+    )
+    assert.equal(
+      typeof optPlugin.distroPackageDir,
+      'string',
+      `distro.manifest.json optionalPlugins[${JSON.stringify(optPlugin.name)}] must declare distroPackageDir`,
+    )
+    const pkgDir = resolve(DISTRO_ROOT, optPlugin.distroPackageDir)
+    assert.ok(
+      pkgDir.startsWith(DISTRO_ROOT + '/'),
+      `optionalPlugin distroPackageDir ${JSON.stringify(optPlugin.distroPackageDir)} must stay under dsh-distro/`,
+    )
+    const pkgManifestPath = join(pkgDir, 'package.json')
+    assert.ok(
+      existsSync(pkgManifestPath),
+      `Missing package.json for optionalPlugin ${JSON.stringify(optPlugin.name)} at ${pkgManifestPath}`,
+    )
+    readJson(pkgManifestPath, `${optPlugin.distroPackageDir}/package.json`)
+    assert.ok(
+      !Object.hasOwn(profilePkg.dependencies ?? {}, optPlugin.name),
+      `profile/package.json dependencies must NOT include optionalPlugin ${JSON.stringify(optPlugin.name)} by default`,
+    )
+    assert.ok(
+      !bundles.includes(optPlugin.name),
+      `profile/package.json dsh.profile.bundles must NOT include optionalPlugin ${JSON.stringify(optPlugin.name)} by default`,
+    )
+  }
+
   const profileNodeModules = join(PROFILE_DIR, 'node_modules')
   if (!existsSync(profileNodeModules)) {
     throw new Error(`Missing ${profileNodeModules}. Run \`pnpm install\` in dsh-distro before running verify-distro.`)
@@ -320,13 +374,7 @@ function main() {
       .map((line) => line.trim())
       .filter(Boolean)
 
-    const unexpectedDiagnostics = stderrLines.filter((line) => {
-      // @deepseek-ai/dsh-cua-bundle is darwin-only by manifest; ignore expected non-darwin platform skip.
-      if (process.platform !== 'darwin' && line.includes('"@deepseek-ai/dsh-cua-bundle"') && line.includes('platform')) {
-        return false
-      }
-      return true
-    })
+    const unexpectedDiagnostics = stderrLines
 
     if (unexpectedDiagnostics.length > 0) {
       throw new Error(

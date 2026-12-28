@@ -35,6 +35,58 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const RUNTIME_DIR = resolve(__dirname, '..')
 const UNDECIDED_BUILD = 'set this to true or false'
+const RETIRED_BUNDLED_PLUGINS = new Set(['@deepseek-ai/dsh-cua-bundle'])
+export const SUPPORTED_EDITIONS = new Set(['desktop', 'cloud-web'])
+export const ADMIN_OPERATOR_ROLES = new Set(['admin', 'operator'])
+
+export function normalizeUserRole(rawRole, rawRoles = []) {
+  const candidates = []
+  if (typeof rawRole === 'string' && rawRole.trim()) {
+    candidates.push(rawRole.trim().toLowerCase())
+  }
+  if (Array.isArray(rawRoles)) {
+    for (const r of rawRoles) {
+      if (typeof r === 'string' && r.trim()) {
+        candidates.push(r.trim().toLowerCase())
+      }
+    }
+  }
+  if (candidates.includes('admin') || candidates.includes('superadmin') || candidates.includes('owner')) {
+    return 'admin'
+  }
+  if (candidates.includes('operator') || candidates.includes('ops')) {
+    return 'operator'
+  }
+  return 'tenant'
+}
+
+export function canViewPlugin(plugin, role = 'tenant', edition = 'cloud-web') {
+  const normalizedRole = normalizeUserRole(role)
+  if (!plugin || typeof plugin !== 'object') {
+    return false
+  }
+  const normalizedEdition = String(edition || 'cloud-web').trim().toLowerCase()
+  if (normalizedEdition === 'desktop' && plugin.editionModes?.desktop === 'local-user-and-admin') {
+    return true
+  }
+  if (plugin.tenantReadOnly === true || plugin.visibility === 'tenant-readonly') {
+    return true
+  }
+  if (Array.isArray(plugin.visibleToRoles) && plugin.visibleToRoles.length > 0) {
+    return plugin.visibleToRoles.some((r) => String(r).trim().toLowerCase() === normalizedRole)
+  }
+  if (plugin.visibility === 'admin') {
+    return ADMIN_OPERATOR_ROLES.has(normalizedRole)
+  }
+  return true
+}
+
+export function filterPluginsByRole(plugins, role = 'tenant', edition = 'cloud-web') {
+  if (!Array.isArray(plugins)) {
+    return []
+  }
+  return plugins.filter((plugin) => canViewPlugin(plugin, role, edition))
+}
 
 function isTruthyEnvFlag(value) {
   if (typeof value !== 'string') {
@@ -44,6 +96,60 @@ function isTruthyEnvFlag(value) {
   return normalized === '1' || normalized === 'true'
 }
 
+export function resolveRuntimeEdition(rawValue = process.env.XWORKMATE_RUNTIME_EDITION) {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+    return 'desktop'
+  }
+  const normalized = String(rawValue).trim().toLowerCase()
+  if (!SUPPORTED_EDITIONS.has(normalized)) {
+    throw new Error(
+      `Invalid XWORKMATE_RUNTIME_EDITION: ${JSON.stringify(rawValue)} (expected 'desktop' or 'cloud-web')`,
+    )
+  }
+  return normalized
+}
+
+export function loadEditionConfig(runtimeDir = RUNTIME_DIR, edition = resolveRuntimeEdition()) {
+  const manifestPath = join(runtimeDir, 'distro.manifest.json')
+  if (!existsSync(manifestPath)) {
+    return {
+      edition,
+      excludedBundles: new Set(),
+      disabledEntries: [],
+      patchFile: null,
+    }
+  }
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const rawEdition = manifest?.editions?.[edition]
+  if (!rawEdition || typeof rawEdition !== 'object') {
+    throw new Error(`distro.manifest.json is missing editions[${JSON.stringify(edition)}]`)
+  }
+  const excludedBundles = new Set(
+    Array.isArray(rawEdition.excludedBundles)
+      ? rawEdition.excludedBundles.filter((name) => typeof name === 'string' && name.trim().length > 0)
+      : [],
+  )
+  // Also exclude any bundleLayer=false defaultPlugin explicitly excluded from this edition.
+  for (const plugin of manifest.defaultPlugins ?? []) {
+    if (
+      plugin &&
+      typeof plugin.name === 'string' &&
+      Array.isArray(plugin.editions) &&
+      !plugin.editions.includes(edition)
+    ) {
+      excludedBundles.add(plugin.name)
+    }
+  }
+  return {
+    edition,
+    excludedBundles,
+    disabledEntries: Array.isArray(rawEdition.disabledEntries) ? [...rawEdition.disabledEntries] : [],
+    patchFile: typeof rawEdition.patchFile === 'string' && rawEdition.patchFile.trim().length > 0
+      ? rawEdition.patchFile.trim()
+      : null,
+  }
+}
+
 export function parseArgs(argv = process.argv.slice(2)) {
   const opts = {
     host: process.env.DSH_HOST || '127.0.0.1',
@@ -51,6 +157,9 @@ export function parseArgs(argv = process.argv.slice(2)) {
     profile: process.env.DSH_PROFILE || 'xworkmate-distro',
     home: process.env.DSH_HOME?.trim() || '',
     safeMode: isTruthyEnvFlag(process.env.DSH_SAFE_MODE),
+    edition: resolveRuntimeEdition(process.env.XWORKMATE_RUNTIME_EDITION),
+    publicUrl: process.env.DSH_PUBLIC_URL?.trim() || '',
+    trustedHosts: [],
   }
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -68,6 +177,15 @@ export function parseArgs(argv = process.argv.slice(2)) {
     } else if (arg === '--home' && next) {
       opts.home = next
       i += 1
+    } else if (arg === '--edition' && next) {
+      opts.edition = resolveRuntimeEdition(next)
+      i += 1
+    } else if (arg === '--public-url' && next) {
+      opts.publicUrl = next
+      i += 1
+    } else if (arg === '--trusted-host' && next) {
+      opts.trustedHosts.push(next)
+      i += 1
     } else if (arg === '--safe-mode') {
       opts.safeMode = true
     }
@@ -79,19 +197,43 @@ export function parseArgs(argv = process.argv.slice(2)) {
   return opts
 }
 
-export function buildDshSpawnArgs(opts, dshBin) {
+export function buildDshSpawnArgs(opts, dshBin, extra = {}) {
   const effectiveProfile = opts.safeMode ? `${opts.profile}-safe` : opts.profile
-  return [
+  const args = [
     '--max-http-header-size=131072',
     dshBin,
     '--profile',
     effectiveProfile,
+  ]
+  // DSH launcher flags (--patch) must precede app flags (--no-open, --host, --port, ...).
+  const patchFiles = Array.isArray(extra.patchFiles) ? extra.patchFiles : []
+  for (const patchFile of patchFiles) {
+    if (typeof patchFile === 'string' && patchFile.trim().length > 0) {
+      args.push('--patch', patchFile.trim())
+    }
+  }
+  args.push(
     '--no-open',
     '--host',
     opts.host,
     '--port',
     String(opts.port),
-  ]
+  )
+  const publicUrl = extra.publicUrl ?? opts.publicUrl
+  if (typeof publicUrl === 'string' && publicUrl.trim().length > 0) {
+    args.push('--public-url', publicUrl.trim())
+  }
+  const trustedHosts = Array.isArray(extra.trustedHosts)
+    ? extra.trustedHosts
+    : Array.isArray(opts.trustedHosts)
+      ? opts.trustedHosts
+      : []
+  for (const host of trustedHosts) {
+    if (typeof host === 'string' && host.trim().length > 0) {
+      args.push('--trusted-host', host.trim())
+    }
+  }
+  return args
 }
 
 function ensureSymlink(target, linkPath) {
@@ -130,11 +272,17 @@ function resolveDependencyMap(deps, bundledNodeModules) {
   return resolved
 }
 
-function buildBundledProfilePackageJson(bundledPkgPath, bundledNodeModules) {
+function buildBundledProfilePackageJson(bundledPkgPath, bundledNodeModules, excludedBundles = new Set()) {
   const bundledPkg = JSON.parse(readFileSync(bundledPkgPath, 'utf8'))
-  const bundledDeps = resolveDependencyMap(bundledPkg.dependencies, bundledNodeModules)
+  const rawDeps = resolveDependencyMap(bundledPkg.dependencies, bundledNodeModules)
+  const bundledDeps = {}
+  for (const [key, val] of Object.entries(rawDeps)) {
+    if (!excludedBundles.has(key)) {
+      bundledDeps[key] = val
+    }
+  }
   const bundledBundles = Array.isArray(bundledPkg?.dsh?.profile?.bundles)
-    ? [...bundledPkg.dsh.profile.bundles]
+    ? bundledPkg.dsh.profile.bundles.filter((name) => !excludedBundles.has(name))
     : []
   return { bundledPkg, bundledDeps, bundledBundles }
 }
@@ -143,10 +291,15 @@ export function syncProfilePackageJson(
   bundledPkgPath,
   targetPkgPath,
   bundledNodeModules = join(dirname(bundledPkgPath), 'node_modules'),
+  options = {},
 ) {
+  const excludedBundles = options?.excludedBundles instanceof Set
+    ? options.excludedBundles
+    : new Set(Array.isArray(options?.excludedBundles) ? options.excludedBundles : [])
   const { bundledPkg, bundledDeps, bundledBundles } = buildBundledProfilePackageJson(
     bundledPkgPath,
     bundledNodeModules,
+    excludedBundles,
   )
 
   let existingPkg = null
@@ -163,6 +316,9 @@ export function syncProfilePackageJson(
     : {}
   const extraDeps = {}
   for (const [key, val] of Object.entries(existingDeps)) {
+    if (RETIRED_BUNDLED_PLUGINS.has(key) || excludedBundles.has(key)) {
+      continue
+    }
     if (!Object.hasOwn(bundledDeps, key)) {
       extraDeps[key] = resolveWorkspaceSpecifier(key, val, bundledNodeModules)
     }
@@ -173,7 +329,12 @@ export function syncProfilePackageJson(
     : []
   const mergedBundles = [...bundledBundles]
   for (const b of existingBundles) {
-    if (typeof b === 'string' && !mergedBundles.includes(b)) {
+    if (
+      typeof b === 'string' &&
+      !RETIRED_BUNDLED_PLUGINS.has(b) &&
+      !excludedBundles.has(b) &&
+      !mergedBundles.includes(b)
+    ) {
       mergedBundles.push(b)
     }
   }
@@ -427,8 +588,17 @@ function resolveBundledProfilePaths(runtimeDir) {
   }
 }
 
-export function ensureProfileBootReady(dshHome, profileName, runtimeDir = RUNTIME_DIR) {
+export function resolveProfilePatchFiles(profileDir, editionConfig) {
+  if (!editionConfig?.patchFile) {
+    return []
+  }
+  const target = join(profileDir, editionConfig.patchFile)
+  return existsSync(target) ? [target] : []
+}
+
+export function ensureProfileBootReady(dshHome, profileName, runtimeDir = RUNTIME_DIR, options = {}) {
   const {
+    bundledProfileDir,
     bundledPkgJson,
     bundledCordisYml,
     bundledPatchYml,
@@ -437,15 +607,19 @@ export function ensureProfileBootReady(dshHome, profileName, runtimeDir = RUNTIM
     bundledWorkspaceYaml,
   } = resolveBundledProfilePaths(runtimeDir)
 
+  const edition = options?.edition ? resolveRuntimeEdition(options.edition) : resolveRuntimeEdition()
+  const editionConfig = loadEditionConfig(runtimeDir, edition)
+
   const targetProfileDir = join(dshHome, 'profiles', profileName)
   mkdirSync(targetProfileDir, { recursive: true })
 
-  // Keep bundled dependency closure synchronized while preserving user-installed
-  // optional plugins in package.json, node_modules, and cordis.patch.yml.
+  // Keep bundled dependency closure synchronized for the active edition while
+  // preserving user-installed optional plugins in package.json, node_modules, and cordis.patch.yml.
   syncProfilePackageJson(
     bundledPkgJson,
     join(targetProfileDir, 'package.json'),
     bundledNodeModules,
+    { excludedBundles: editionConfig.excludedBundles },
   )
   syncProfileAllowBuilds(
     bundledWorkspaceYaml,
@@ -460,6 +634,12 @@ export function ensureProfileBootReady(dshHome, profileName, runtimeDir = RUNTIM
   const targetPatchYml = join(targetProfileDir, 'cordis.patch.yml')
   if (!existsSync(targetPatchYml) && existsSync(bundledPatchYml)) {
     copyFileSync(bundledPatchYml, targetPatchYml)
+  }
+  if (editionConfig.patchFile) {
+    const bundledEditionPatch = join(bundledProfileDir, editionConfig.patchFile)
+    if (existsSync(bundledEditionPatch)) {
+      copyFileSync(bundledEditionPatch, join(targetProfileDir, editionConfig.patchFile))
+    }
   }
 
   syncProfileNodeModules(bundledNodeModules, join(targetProfileDir, 'node_modules'))
@@ -529,23 +709,27 @@ function main() {
   const dshHome = opts.home || join(homedir(), '.xworkmate')
   mkdirSync(dshHome, { recursive: true })
 
+  const editionConfig = loadEditionConfig(RUNTIME_DIR, opts.edition)
   const profileDir = opts.safeMode
     ? ensureSafeModeProfile(dshHome, opts.profile)
-    : ensureProfileBootReady(dshHome, opts.profile)
+    : ensureProfileBootReady(dshHome, opts.profile, RUNTIME_DIR, { edition: opts.edition })
   const dshBin = join(RUNTIME_DIR, 'profile', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   if (!existsSync(dshBin)) {
     throw new Error(`Bundled @deepseek-ai/dsh CLI not found at ${dshBin}`)
   }
 
+  const patchFiles = opts.safeMode ? [] : resolveProfilePatchFiles(profileDir, editionConfig)
+
   const child = spawn(
     process.execPath,
-    buildDshSpawnArgs(opts, dshBin),
+    buildDshSpawnArgs(opts, dshBin, { patchFiles }),
     {
       cwd: profileDir,
       stdio: 'inherit',
       env: {
         ...process.env,
         DSH_HOME: dshHome,
+        XWORKMATE_RUNTIME_EDITION: opts.edition,
       },
     },
   )

@@ -1,0 +1,61 @@
+{
+  "meta": {
+    "title": "Workspaces",
+    "description": "Manage isolated workspaces, personal roles, models and MCP, and coordinate tasks and workflows across workspaces."
+  },
+  "nav": {
+    "workspaces": "Workspaces",
+    "mainView": "Main View",
+    "spaceSettings": "Settings",
+    "openHall": "Open Workspace Hall",
+    "newSession": "New Session"
+  },
+  "hall": {
+    "title": "Workspaces",
+    "cardCreate": "Create Workspace",
+    "cardCreateDesc": "Pick a primary directory and extra directories with isolated plugins, MCP, models, and ledger.",
+    "cardSelect": "Select Workspace",
+    "cardSelectDesc": "Quickly launch or switch to an existing workspace tab.",
+    "cardDetails": "Workspace Details",
+    "cardDetailsDesc": "Inspect ledger summary, recent sessions, allowlists, and disk usage; clone, archive, or delete.",
+    "templates": "Create a workspace template",
+    "approvals": "Monitoring Center",
+    "doctor": "Workspace diagnostics",
+    "teams": "Team board",
+    "settings": "Workspace plugin settings",
+    "roleCreate": "Create a role",
+    "roleManage": "Manage roles",
+    "roleAssign": "Assign to workspaces",
+    "roleTeams": "Defaults and teams"
+  },
+  "status": {
+    "running": "Running",
+    "busy": "Task Active",
+    "sleeping": "Sleeping",
+    "archived": "Archived",
+    "dirMissing": "Directory Missing",
+    "safeMode": "Safe Mode",
+    "needsReload": "Plugin changes require reloading this workspace",
+    "reloadNow": "Reload Now"
+  },
+  "actions": {
+    "enter": "Enter",
+    "close": "Close Tab",
+    "restart": "Restart Workspace",
+    "stopHost": "Stop Host Process",
+    "clone": "Clone Workspace",
+    "archive": "Archive",
+    "unarchive": "Unarchive",
+    "delete": "Delete",
+    "exportTemplate": "Export Template",
+    "importTemplate": "Import Template",
+    "relocateDir": "Relocate Directory",
+    "openSafeMode": "Open in Safe Mode",
+    "rollbackConfig": "Rollback Last Snapshot"
+  },
+  "errors": {
+    "credentialsReadOnly": "Credentials are read-only inside a workspace. Edit API keys or sign-in status from Main View settings.",
+    "workspaceNotFound": "Workspace not found.",
+    "dirNotFound": "Directory does not exist or is not a folder."
+  }
+}

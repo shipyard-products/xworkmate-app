@@ -28,8 +28,8 @@ afterEach(() => {
 })
 
 describe('AgentTeams Scenario Catalog domain & view', () => {
-  it('defines 11 curated AgentTeams scenario templates with unique ids, role flows, deliverables, plugins, skills, and workspaces', () => {
-    expect(CURATED_AGENT_TEAM_SCENARIOS).toHaveLength(11)
+  it('defines 12 curated AgentTeams scenario templates with unique ids, role flows, deliverables, plugins, skills, and workspaces', () => {
+    expect(CURATED_AGENT_TEAM_SCENARIOS).toHaveLength(12)
     expect(CURATED_AGENT_TEAM_SCENARIOS.map((item) => item.id)).toEqual([
       'sre-closed-loop',
       'daily-briefing-cron',
@@ -42,6 +42,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       'web-growth-seo-ads-loop',
       'static-analysis-arch-governance',
       'pg-dba-audit-optimization',
+      'chaos-mesh-resilience-drill',
     ])
 
     for (const template of CURATED_AGENT_TEAM_SCENARIOS) {
@@ -256,6 +257,42 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       maxBotRelays: 4,
     })
 
+    const chaosTemplate = CURATED_AGENT_TEAM_SCENARIOS[11]
+    expect(chaosTemplate.id).toBe('chaos-mesh-resilience-drill')
+    expect(chaosTemplate.category).toBe('sre')
+    expect(chaosTemplate.hasHumanGate).toBe(true)
+    expect(chaosTemplate.coverImageUrl?.startsWith('data:image/svg+xml;base64,')).toBe(true)
+    expect(chaosTemplate.roles.map((r) => r.id)).toEqual([
+      'chaos-designer',
+      'fault-injector',
+      'resilience-verifier',
+      'chaos-gatekeeper',
+    ])
+    expect(
+      chaosTemplate.recommendedPlugins.filter((p) => p.required === true).map((p) => p.id),
+    ).toEqual([
+      '@nanmicoder/dsh-agent-teams',
+      '@ai-workspace-lab/dsh-connector-owl',
+      '@ai-workspace-lab/dsh-connector-otel-prom',
+      '@ai-workspace-lab/dsh-connectors',
+    ])
+    expect(
+      chaosTemplate.recommendedPlugins.filter((p) => p.required !== true).map((p) => p.id),
+    ).toEqual(['dsh-deja', 'dsh-mobile-plugin', 'dsh-slack'])
+    expect(
+      (chaosTemplate.requiredSkills ?? []).filter((s) => s.required === true).map((s) => s.id),
+    ).toEqual([
+      'observability-slo-and-alerting',
+      'incident-response-and-change-management',
+      'owl-diagnostics',
+      'gitops-canonical-resource-delivery',
+    ])
+    expect(chaosTemplate.workspaces?.map((w) => w.id)).toEqual([
+      'gitops-chaos',
+      'observability-runbooks',
+      'knowledge-playbooks',
+    ])
+
     expect(AGENT_TEAM_SCENARIO_CATEGORIES.map((c) => c.id)).toEqual([
       'all',
       'pinned',
@@ -271,7 +308,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
   })
 
   it('filters scenarios by category and query across Chinese, English, roles, plugins, skills, and workspaces', () => {
-    expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'all' })).toHaveLength(11)
+    expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'all' })).toHaveLength(12)
     expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'engineering' }).map((s) => s.id)).toEqual([
       'multi-repo-pr-review',
       'multi-platform-release-loop',
@@ -305,7 +342,22 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     }
     expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'sre' }).map((s) => s.id)).toEqual([
       'sre-closed-loop',
+      'chaos-mesh-resilience-drill',
     ])
+    for (const q of [
+      'chaos-mesh',
+      'StressChaos',
+      'NetworkChaos',
+      'OrbStack',
+      'k6',
+      '压力测试',
+      'dsh-mobile-plugin',
+      'experiment.chaos-mesh.org/pause',
+    ]) {
+      expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { query: q }).map((s) => s.id)).toContain(
+        'chaos-mesh-resilience-drill',
+      )
+    }
     expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { category: 'finops' }).map((s) => s.id)).toEqual([
       'finops-cost-governance',
     ])
@@ -333,6 +385,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       'sre-closed-loop',
       'daily-briefing-cron',
       'finops-cost-governance',
+      'chaos-mesh-resilience-drill',
     ])
     expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { query: 'aws-billing-and-cost-management' }).map((s) => s.id)).toEqual([
       'finops-cost-governance',
@@ -344,6 +397,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       'sre-closed-loop',
       'daily-briefing-cron',
       'finops-cost-governance',
+      'chaos-mesh-resilience-drill',
     ])
     for (const q of ['opencost.svc.plus', 'agent-api.guance.com', '#finops', 'C0CS9HY21HQ', '@finops-guance', '0 9 * * *', 'opencost.cur2']) {
       expect(filterAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, { query: q }).map((s) => s.id)).toContain(
@@ -472,14 +526,14 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     ]
 
     const merged = mergeAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, customList)
-    expect(merged).toHaveLength(12)
+    expect(merged).toHaveLength(13)
     expect(merged[0].titleZh).toBe('定制 SRE 闭环')
     expect(merged[0].source).toBe('custom')
-    expect(merged[11].id).toBe('custom-extra')
+    expect(merged[12].id).toBe('custom-extra')
     expect(CURATED_AGENT_TEAM_SCENARIOS[0].titleZh).toBe('观测驱动 SRE 自动闭环')
 
     const restored = mergeAgentTeamScenarios(CURATED_AGENT_TEAM_SCENARIOS, [])
-    expect(restored).toHaveLength(11)
+    expect(restored).toHaveLength(12)
     expect(restored[0].titleZh).toBe('观测驱动 SRE 自动闭环')
   })
 
@@ -532,7 +586,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     expect(selectConversationPanel).toHaveBeenCalledTimes(2)
   })
 
-  it('renders 11 curated cards, human-gate badges, role chains, plugins, skills, workspaces, and bot-team.catalog extra slot cards', () => {
+  it('renders 12 curated cards, human-gate badges, role chains, plugins, skills, workspaces, and bot-team.catalog extra slot cards', () => {
     const html = renderToStaticMarkup(
       createElement(AgentTeamsCatalogSection, {
         locale: 'zh',
@@ -541,10 +595,11 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     )
 
     expect(html).toContain('data-xw-scenario-catalog="true"')
-    expect(html.match(/data-xw-scenario-card=/g)).toHaveLength(11)
-    expect(html.match(/data-xw-scenario-visual="true"/g)).toHaveLength(11)
-    expect(html.match(/data-xw-scenario-cover=/g)).toHaveLength(11)
-    expect(html.match(/data-xw-scenario-hover-detail=/g)).toHaveLength(11)
+    expect(html.match(/data-xw-scenario-card=/g)).toHaveLength(12)
+    expect(html.match(/data-xw-scenario-visual="true"/g)).toHaveLength(12)
+    expect(html.match(/data-xw-scenario-cover=/g)).toHaveLength(12)
+    expect(html.match(/data-xw-scenario-hover-detail=/g)).toHaveLength(12)
+    expect(html).toContain('Chaos Mesh 混沌工程与韧性自愈闭环')
     expect(html).toContain('观测驱动 SRE 自动闭环')
     expect(html).toContain('每日值守巡检 &amp; 晨报生成')
     expect(html).toContain('多仓 PR 联合评审 &amp; 安全门禁')
@@ -592,8 +647,8 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
 
     expect(listener).toHaveBeenCalledTimes(1)
     expect(registry.getPluginTemplates()).toHaveLength(1)
-    expect(registry.getSnapshot()).toHaveLength(12)
-    expect(registry.getSnapshot()[11]).toMatchObject({
+    expect(registry.getSnapshot()).toHaveLength(13)
+    expect(registry.getSnapshot()[12]).toMatchObject({
       id: 'plugin-k8s-audit',
       source: 'plugin',
       ownerPluginId: '@community/dsh-k3s-ops',
@@ -605,7 +660,7 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
         registry,
       }),
     )
-    expect(htmlWithPlugin.match(/data-xw-scenario-card=/g)).toHaveLength(12)
+    expect(htmlWithPlugin.match(/data-xw-scenario-card=/g)).toHaveLength(13)
     expect(htmlWithPlugin).toContain('data-xw-scenario-plugin-source="@community/dsh-k3s-ops"')
 
     const precedenceMerged = mergeAgentTeamScenarios(
@@ -627,13 +682,13 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
       ],
     )
     expect(precedenceMerged[0]).toMatchObject({ titleZh: '插件增强 SRE 闭环', source: 'plugin' })
-    expect(precedenceMerged[11]).toMatchObject({ titleZh: '用户覆盖插件模板', source: 'custom' })
+    expect(precedenceMerged[12]).toMatchObject({ titleZh: '用户覆盖插件模板', source: 'custom' })
 
     disposePlugin()
     unsubscribe()
     expect(listener).toHaveBeenCalledTimes(2)
     expect(registry.getPluginTemplates()).toHaveLength(0)
-    expect(registry.getSnapshot()).toHaveLength(11)
+    expect(registry.getSnapshot()).toHaveLength(12)
   })
 
   it('supports user-customizable pin selection, persistent pin order, pinned-first sorting, and SSR markers', () => {
@@ -789,5 +844,19 @@ describe('AgentTeams Scenario Catalog domain & view', () => {
     expect(pgDbaHtml).toContain('data-xw-scenario-config-dims="pg-dba-audit-optimization"')
     expect(pgDbaHtml).toContain('data-xw-scenario-mcps="pg-dba-audit-optimization"')
     expect(pgDbaHtml).toContain('postgres-mcp')
+
+    const chaosHtml = renderToStaticMarkup(
+      createElement(AgentTeamScenarioDetailView, {
+        template: CURATED_AGENT_TEAM_SCENARIOS[11],
+        locale: 'zh',
+        isPinned: false,
+        onBack: () => undefined,
+        onTogglePin: () => undefined,
+      }),
+    )
+    expect(chaosHtml).toContain('data-xw-scenario-detail="chaos-mesh-resilience-drill"')
+    expect(chaosHtml).toContain('data-xw-scenario-config-dims="chaos-mesh-resilience-drill"')
+    expect(chaosHtml).toContain('data-xw-scenario-mcps="chaos-mesh-resilience-drill"')
+    expect(chaosHtml).toContain('Chaos Mesh 2.8.10')
   })
 })

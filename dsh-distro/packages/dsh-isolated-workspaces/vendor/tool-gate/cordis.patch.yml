@@ -1,0 +1,30 @@
+# ============================================================================
+# dsh-int-tool-visibility-gate —— DSH bundle 补丁层
+# ============================================================================
+# 四处身份位必须一致（漏一处会静默不加载或整个 profile 起不来）：
+#   ① 本文件的 id 与 name
+#   ② package.json 的 name
+#   ③ lib/client.js 里 window.__ModuleLoader__.load({ id }) 的 id
+#   ④ lib/index.js 的 export const name
+#
+# Bundle declaration requirements:
+#   · insert 的值必须是**列表**（下面 `- id:` 缩进式），写成映射会被静默跳过；
+#   · 条目的 name 是**包名**，不是显示名；
+#   · 名字一律加单引号；
+#   · 合法字段只有 id / name / config / group / disabled / inject。
+# ============================================================================
+
+- insert:
+    - id: 'dsh-int-tool-visibility-gate'
+      name: 'dsh-int-tool-visibility-gate'
+      # config 是**整体替换**，不是深合并 —— 改一个键也要写全。
+      config:
+        # 门控总开关。false 时完全不干预任何请求（等于插件不存在）。
+        enabled: true
+        # 数据目录覆盖（排障 / 测试用）。空串 = 用 <home>/plugin-data/<包名>/
+        dataDir: ''
+        # 默认是否让新出现的组可见。true = 新工具默认可见（推荐，避免工具静默消失）。
+        defaultVisible: true
+        # 是否按「常切换的组排到工具列表末尾」重排工具（降低缓存失效代价）。
+        # ★ 排序键是纯函数，不会抖动；但重排本身也会让缓存失效一次，故默认关闭。
+        reorderForCache: false

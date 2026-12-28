@@ -113,15 +113,62 @@ function stageBuiltPackages(sourcePackagesDir, targetPackagesDir) {
     const pkgDst = path.join(targetPackagesDir, entry.name);
     fs.mkdirSync(pkgDst, { recursive: true });
 
-    for (const fileName of ['package.json', 'cordis.patch.yml', 'icon.svg']) {
+    for (const fileName of [
+      'package.json',
+      'cordis.patch.yml',
+      'cordis.mobile-host.yml',
+      'icon.svg',
+      'icon.png',
+      'client.js',
+      'host.js',
+    ]) {
       const filePath = path.join(pkgSrc, fileName);
       if (fs.existsSync(filePath)) {
         fs.copyFileSync(filePath, path.join(pkgDst, fileName));
       }
     }
 
-    for (const sub of ['lib', 'dist', 'build', 'assets', 'public', 'bin', 'locale', 'docs']) {
+    for (const sub of [
+      'lib',
+      'dist',
+      'build',
+      'assets',
+      'public',
+      'bin',
+      'locale',
+      'docs',
+      'host',
+      'vendor',
+      'shared',
+      'skills',
+      path.join('client', 'dist'),
+    ]) {
       safeCopyDir(path.join(pkgSrc, sub), path.join(pkgDst, sub));
+    }
+
+    // Fail fast if a package's declared main or ./client export target is missing from staging.
+    const pkgJsonPath = path.join(pkgDst, 'package.json');
+    if (fs.existsSync(pkgJsonPath)) {
+      const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+      const requiredRelPaths = [];
+      if (typeof pkgJson.main === 'string' && pkgJson.main.trim()) {
+        requiredRelPaths.push(pkgJson.main.trim());
+      }
+      const clientExport = pkgJson.exports?.['./client'];
+      if (typeof clientExport === 'string' && clientExport.trim()) {
+        requiredRelPaths.push(clientExport.trim());
+      } else if (clientExport && typeof clientExport.default === 'string' && clientExport.default.trim()) {
+        requiredRelPaths.push(clientExport.default.trim());
+      }
+      for (const rel of requiredRelPaths) {
+        if (!rel.startsWith('.') && rel.includes('*')) continue;
+        const resolved = path.join(pkgDst, rel);
+        if (!fs.existsSync(resolved)) {
+          throw new Error(
+            `Staged package "${entry.name}" is missing required runtime file: ${rel}`,
+          );
+        }
+      }
     }
 
     const pkgNodeModules = path.join(pkgSrc, 'node_modules');
