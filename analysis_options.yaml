@@ -43,3 +43,41 @@ linter:
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options
+
+# Opt-in dart_code_linter CLI configuration (read by `dart_code_linter:metrics` in
+# weekly-static-audit.yml without requiring analyzer plugin coupling in pubspec.yaml).
+dart_code_linter:
+  metrics:
+    cyclomatic-complexity: 20
+    number-of-parameters: 4
+    maximum-nesting-level: 5
+  metrics-exclude:
+    - "test/**"
+    - "dist/**"
+    - "build/**"
+    - "third_party/**"
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "**/l10n/**"
+  rules-exclude:
+    - "test/**"
+    - "dist/**"
+    - "build/**"
+    - "third_party/**"
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+    - "**/l10n/**"
+  rules:
+    - avoid-dynamic
+    - avoid-passing-async-when-sync-expected
+    - avoid-redundant-async
+    - avoid-unnecessary-setstate
+    - avoid-non-null-assertion
+    - avoid-unnecessary-type-assertions
+    - avoid-unnecessary-type-casts
+    - avoid-unrelated-type-assertions
+    - avoid-unused-parameters
+    - avoid-nested-conditional-expressions
+    - no-empty-block
+    - no-equal-then-else
+    - prefer-match-file-name
