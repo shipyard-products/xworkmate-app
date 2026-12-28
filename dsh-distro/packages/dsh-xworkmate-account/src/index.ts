@@ -237,13 +237,9 @@ export class SvcPlusAccountService extends Service {
     const services = s.status === 'signed-in'
       ? (s.store.getSyncedServices() ?? {
           bridgeServerUrl: null,
-          aiDesktopUrl: null,
-          mausbotUrl: null,
         })
       : {
           bridgeServerUrl: null,
-          aiDesktopUrl: null,
-          mausbotUrl: null,
         }
 
     return {
@@ -640,8 +636,6 @@ export class SvcPlusAccountService extends Service {
         bridgeToken: synced.bridgeToken,
         services: {
           bridgeServerUrl: synced.bridgeServerUrl,
-          aiDesktopUrl: synced.aiDesktopUrl,
-          mausbotUrl: synced.mausbotUrl,
         },
         syncedAtMs: synced.syncedAtMs,
       })

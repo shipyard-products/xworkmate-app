@@ -32,10 +32,8 @@ describe('SvcPlusAccountService', () => {
       )
       .mockResolvedValueOnce(
         jsonResponse({
-          bridgeServerUrl: 'https://bridge.svc.plus',
+          bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
           bridgeCredential: { token: bridgeSecret },
-          aiDesktopUrl: 'https://ai-desktop.svc.plus',
-          mausbotUrl: 'https://mausbot.svc.plus',
         }),
       )
 
@@ -61,14 +59,12 @@ describe('SvcPlusAccountService', () => {
     expect(signedInState.syncStatus).toBe('ready')
     expect(signedInState.tokenConfigured).toEqual({ session: true, bridge: true })
     expect(signedInState.services).toEqual({
-      bridgeServerUrl: 'https://bridge.svc.plus',
-      aiDesktopUrl: 'https://ai-desktop.svc.plus',
-      mausbotUrl: 'https://mausbot.svc.plus',
+      bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
     })
 
     // Host-only accessor returns the bridge credentials.
     expect(service.getManagedBridgeAuth()).toEqual({
-      bridgeServerUrl: 'https://bridge.svc.plus',
+      bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
       bridgeToken: bridgeSecret,
     })
 
@@ -89,8 +85,6 @@ describe('SvcPlusAccountService', () => {
     expect(afterSignOut.tokenConfigured).toEqual({ session: false, bridge: false })
     expect(afterSignOut.services).toEqual({
       bridgeServerUrl: null,
-      aiDesktopUrl: null,
-      mausbotUrl: null,
     })
     expect(service.getManagedBridgeAuth()).toBeNull()
     expect(signedOutEvents).toHaveBeenCalledTimes(1)

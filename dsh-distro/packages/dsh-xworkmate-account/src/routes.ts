@@ -101,8 +101,6 @@ function projectCloudSsoAccountState(
     syncStatus: 'ready',
     services: {
       bridgeServerUrl,
-      aiDesktopUrl: null,
-      mausbotUrl: null,
     },
     tokenConfigured: {
       session: true,

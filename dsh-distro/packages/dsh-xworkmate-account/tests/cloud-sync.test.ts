@@ -365,8 +365,6 @@ describe('dsh-xworkmate-account cloud sync RPC & host routes', () => {
         tenantId: 'tenant-cloud-99',
         services: {
           bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
-          aiDesktopUrl: null,
-          mausbotUrl: null,
         },
         tokenConfigured: { session: true, bridge: true },
         user: {

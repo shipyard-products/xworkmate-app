@@ -85,10 +85,8 @@ describe('AccountsSvcPlusClient', () => {
       )
       .mockResolvedValueOnce(
         mockJsonResponse({
-          bridgeServerUrl: 'https://bridge.svc.plus/',
+          bridgeServerUrl: 'https://xworkmate-cloud.svc.plus/',
           bridgeCredential: { token: 'bridge_auth_secret_789' },
-          aiDesktopUrl: 'https://ai-desktop.svc.plus/',
-          mausbotUrl: 'https://mausbot.svc.plus/',
         }),
       )
 
@@ -117,10 +115,8 @@ describe('AccountsSvcPlusClient', () => {
     expect(sessionRes.user.userId).toBe('user-42')
 
     const syncRes = await client.syncProfile(mfaRes.token)
-    expect(syncRes.bridgeServerUrl).toBe('https://bridge.svc.plus')
+    expect(syncRes.bridgeServerUrl).toBe('https://xworkmate-cloud.svc.plus')
     expect(syncRes.bridgeToken).toBe('bridge_auth_secret_789')
-    expect(syncRes.aiDesktopUrl).toBe('https://ai-desktop.svc.plus')
-    expect(syncRes.mausbotUrl).toBe('https://mausbot.svc.plus')
 
     expect(fetchFn).toHaveBeenCalledTimes(5)
     expect(fetchFn.mock.calls[0]?.[0]).toBe('https://accounts.svc.plus/api/auth/login')

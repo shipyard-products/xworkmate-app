@@ -316,20 +316,6 @@ export class AccountsSvcPlusClient {
       profile.bridgeServerUrl,
       profileFallbackBridgeUrl,
     ])
-    const rawAiDesktopUrl = firstNonEmptyString([
-      payload.aiDesktopUrl,
-      payload.AI_DESKTOP_URL,
-      services.aiDesktop,
-      endpoints.aiDesktop,
-      profile.aiDesktopUrl,
-    ])
-    const rawMausbotUrl = firstNonEmptyString([
-      payload.mausbotUrl,
-      payload.MAUSBOT_URL,
-      services.mausbot,
-      endpoints.mausbot,
-      profile.mausbotUrl,
-    ])
 
     const bridgeToken = firstNonEmptyString([
       bridgeCredential.token,
@@ -367,8 +353,6 @@ export class AccountsSvcPlusClient {
     return {
       bridgeServerUrl: validateOptionalServiceUrl(rawBridgeUrl, { label: 'Bridge' }),
       bridgeToken: bridgeToken || null,
-      aiDesktopUrl: validateOptionalServiceUrl(rawAiDesktopUrl, { label: 'AI Desktop' }),
-      mausbotUrl: validateOptionalServiceUrl(rawMausbotUrl, { label: 'Mausbot' }),
       sessionContext,
       syncedAtMs: Date.now(),
     }

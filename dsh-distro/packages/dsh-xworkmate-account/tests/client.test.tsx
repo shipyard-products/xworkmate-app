@@ -72,7 +72,7 @@ describe('SvcPlusAccountPanel', () => {
     expect(html).toContain('TOTP Verification Code')
   })
 
-  it('renders signed-in profile & synced svc.plus services without any raw tokens', () => {
+  it('renders signed-in profile & active XWorkmate Cloud service without legacy services or raw tokens', () => {
     const signedInState: SvcPlusAccountPublicState = {
       status: 'signed-in',
       accountsBaseUrl: 'https://accounts.svc.plus',
@@ -88,9 +88,7 @@ describe('SvcPlusAccountPanel', () => {
       mfaPending: false,
       syncStatus: 'ready',
       services: {
-        bridgeServerUrl: 'https://bridge.svc.plus',
-        aiDesktopUrl: 'https://ai-desktop.svc.plus',
-        mausbotUrl: 'https://mausbot.svc.plus',
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
       },
       tokenConfigured: { session: true, bridge: true },
       lastSyncAtMs: 1_700_000_000_000,
@@ -101,11 +99,14 @@ describe('SvcPlusAccountPanel', () => {
     )
     expect(html).toContain('svcplus-signed-in-view')
     expect(html).toContain('operator@svc.plus')
-    expect(html).toContain('https://bridge.svc.plus')
-    expect(html).toContain('https://ai-desktop.svc.plus')
-    expect(html).toContain('https://mausbot.svc.plus')
+    expect(html).toContain('XWorkmate Cloud')
+    expect(html).toContain('https://xworkmate-cloud.svc.plus')
     expect(html).toContain('Bridge Ready')
     expect(html).toContain('BRIDGE_AUTH_TOKEN configured')
+    expect(html).not.toContain('bridge.svc.plus')
+    expect(html).not.toContain('ai-desktop.svc.plus')
+    expect(html).not.toContain('mausbot.svc.plus')
+    expect(html).not.toContain('Not configured')
   })
 
   it('renders Cloud SSO Connected card instead of Desktop login form when authMode is cloud-sso', () => {
@@ -127,8 +128,6 @@ describe('SvcPlusAccountPanel', () => {
       syncStatus: 'ready',
       services: {
         bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
-        aiDesktopUrl: null,
-        mausbotUrl: null,
       },
       tokenConfigured: { session: true, bridge: true },
       lastSyncAtMs: null,

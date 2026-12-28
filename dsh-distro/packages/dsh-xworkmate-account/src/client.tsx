@@ -98,8 +98,6 @@ export const INITIAL_PUBLIC_STATE: SvcPlusAccountPublicState = {
   syncStatus: 'idle',
   services: {
     bridgeServerUrl: null,
-    aiDesktopUrl: null,
-    mausbotUrl: null,
   },
   tokenConfigured: {
     session: false,
@@ -439,17 +437,11 @@ export function SvcPlusAccountPanel(props: SvcPlusAccountPanelProps) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <h3 style={{ margin: 0, fontSize: 14 }}>Synced Services</h3>
             <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '150px 1fr', gap: '6px 12px', fontSize: 13 }}>
-              <dt style={{ opacity: 0.7 }}>bridge.svc.plus</dt>
+              <dt style={{ opacity: 0.7 }}>XWorkmate Cloud</dt>
               <dd style={{ margin: 0 }}>
                 {state.services.bridgeServerUrl ?? 'Not configured'}{' '}
                 ({state.tokenConfigured.bridge ? 'BRIDGE_AUTH_TOKEN configured' : 'Missing BRIDGE_AUTH_TOKEN'})
               </dd>
-
-              <dt style={{ opacity: 0.7 }}>ai-desktop.svc.plus</dt>
-              <dd style={{ margin: 0 }}>{state.services.aiDesktopUrl ?? 'Not configured'}</dd>
-
-              <dt style={{ opacity: 0.7 }}>mausbot.svc.plus</dt>
-              <dd style={{ margin: 0 }}>{state.services.mausbotUrl ?? 'Not configured'}</dd>
 
               <dt style={{ opacity: 0.7 }}>Last Sync</dt>
               <dd style={{ margin: 0 }}>

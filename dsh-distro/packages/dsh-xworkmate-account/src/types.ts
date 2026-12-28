@@ -45,8 +45,6 @@ export interface TenantSessionContext {
 
 export interface SvcPlusSyncedServices {
   readonly bridgeServerUrl: string | null
-  readonly aiDesktopUrl: string | null
-  readonly mausbotUrl: string | null
 }
 
 export interface SvcPlusTokenPresence {
@@ -104,8 +102,6 @@ export interface SvcPlusSyncedSessionContext {
 export interface SvcPlusSyncedProfileResult {
   readonly bridgeServerUrl: string | null
   readonly bridgeToken: string | null
-  readonly aiDesktopUrl: string | null
-  readonly mausbotUrl: string | null
   readonly sessionContext?: SvcPlusSyncedSessionContext | null
   readonly syncedAtMs: number
 }
