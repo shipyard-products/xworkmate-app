@@ -28,3 +28,23 @@ Repo chain: `xworkmate-app` ↔ `xworkmate-bridge` ↔ `DSH Host` (`dsh-pty-proc
 
 ### S3: QMD Historical Context Continuation
 - QMD synchronized task records are immutable historical sources. Selecting a QMD record loads its briefing as historical context for a new session draft; it does not mutate the QMD archive or resurrect an unrelated process.
+
+## 2. Unified Zero-Secret Desktop ↔ Cloud Web Sync
+
+Repo chain: `DSH Host` (`dsh-xworkmate-account` + sync plugins) ↔ `xworkmate-bridge` (`/acp/rpc`) ↔ `accounts.svc.plus` (introspection) ↔ Cloud Web JuiceFS/R2 (`/mnt/xworkmate/tenants/<tenantId>/`)
+
+### Transport, Principal Derivation & Fail-Closed Auth
+- Desktop ↔ Cloud Web synchronization routes exclusively through the unified managed bridge endpoint `POST ${bridgeServerUrl}/acp/rpc` (`Authorization: Bearer ${BRIDGE_AUTH_TOKEN}`). Direct `/acp-server/*`, `/gateway/*`, or cloud DB/S3/R2 endpoints are forbidden.
+- Missing `BRIDGE_AUTH_TOKEN` or signed-out state fails closed immediately (`-32001` on `xworkmate-bridge`, `bridge_disconnected` in `dsh-xworkmate-account`) with zero credential or endpoint fallback.
+- **Server-authoritative tenant derivation**: `xworkmate-bridge` resolves `{ active, accountId, tenantId, credentialId }` from `accounts.svc.plus` credential introspection (deriving sanitized `accountId` when `tenantId` is empty). Any client `params.tenantId` mismatch is rejected with `-32003`. Desktop holds **zero** PostgreSQL, S3, or R2 root credentials.
+
+### Sync RPC Method Families (`xworkmate.sync.*`)
+- **Sessions** (`xworkmate.sync.session.push` / `pull` / `list`, `<= 2 MiB`): `pull` supports `afterSeq` cursor replay with `truncated` gap detection so Desktop and Cloud Web can resume conversation timelines without duplicating or dropping events.
+- **Workspaces** (`xworkmate.sync.workspace.manifest.push` / `pull`, `file.put` / `get`, file `<= 4 MiB`, workspace `<= 50 MiB`): incremental manifest diff + SHA-256 verified file transfer.
+- **Backups** (`xworkmate.sync.backup.push` / `list` / `pull`, `<= 50 MiB`): date-partitioned (`YYYY-MM-DD`) SHA-256 verified backup archives.
+- **Memory** (`xworkmate.sync.memory.push` / `pull`, `<= 4 MiB`): namespace strictly enforced as `tenant:<tenantId>:...`; clients apply deterministic per-entry LWW merge by `updatedAt` while preserving `deleted: true` tombstones.
+- **Profiles** (`xworkmate.sync.profile.push` / `pull` / `list`, `<= 5 MiB`): redacted snapshots verified by `checksumSha256` before storage or import.
+
+### Optimistic Concurrency & Shared Cloud Web Ownership
+- Mutable sync records use a monotonic `revision` counter; writes presenting a stale `expectedRevision` receive a structured `sync_conflict` error (`{ errorCode: "sync_conflict", serverRevision, updatedAt }`) so callers pull and merge instead of silently overwriting.
+- On Cloud Web, `xworkmate-bridge` (`XWORKMATE_SYNC_ROOT=/mnt/xworkmate`) and `xworkmate-web` share the **`xworkmate-web:xworkmate-web`** service identity over the tenant-scoped JuiceFS/R2 mount `/mnt/xworkmate/tenants/<tenantId>/` with zero local SSD persistence.
