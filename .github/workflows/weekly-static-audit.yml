@@ -26,12 +26,14 @@ jobs:
   audit:
     uses: shipyard-kit/.github/.github/workflows/reusable-static-audit.yml@main
     with:
-      stack: multi
+      stack: flutter-dart
       repo_label: ${{ github.repository }}
       opengrep_rules_ref: main
       enable_knip: false
       enable_deadcode: false
       enable_golangci: false
+      enable_flutter_analyze: true
+      enable_dart_code_linter: true
       enable_jscpd: true
       enable_depcruise: false
       enable_opengrep: true
@@ -40,6 +42,8 @@ jobs:
       enable_kubelinter: false
       enable_flux_local: false
       enable_db_readonly: false
+      flutter_version: "3.47.0"
+      flutter_working_directory: "."
       fetch_days: 95
       upsert_issue: true
       issue_label: tech-debt-audit
