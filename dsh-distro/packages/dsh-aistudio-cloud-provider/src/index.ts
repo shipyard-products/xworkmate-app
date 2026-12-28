@@ -66,9 +66,17 @@ export function apply(ctx: Context, config: Config): void {
   }])
   ctx.llm.registerAdapter([PROVIDER], adapter)
   logger.info(`registered provider: ${PROVIDER}`)
+  const optionalApiKey = async (): Promise<string | undefined> => {
+    try {
+      return (await keys.resolve(PROVIDER)).key
+    } catch {
+      return undefined
+    }
+  }
   if (typeof (ctx.llm as { registerModelDiscovery?: unknown }).registerModelDiscovery === 'function') {
-    ctx.llm.registerModelDiscovery(NS, async (_request, signal) => {
-      const ids = await refreshCatalog(current(), fetch, true)
+    ctx.llm.registerModelDiscovery(NS, async (_request, _signal) => {
+      const apiKey = await optionalApiKey()
+      const ids = await refreshCatalog(current(), fetch, true, apiKey)
       return ids.map((id) => {
         const eff = effectiveModel(id, current())
         return {
@@ -87,7 +95,11 @@ export function apply(ctx: Context, config: Config): void {
     const warm = initial.autoRefresh
       ? setTimeout(() => {
           const config = current()
-          if (config.autoRefresh) void refreshCatalog(config, fetch).catch((err: unknown) => bestEffortFailed('warmCatalog', err))
+          if (config.autoRefresh) {
+            void optionalApiKey()
+              .then((apiKey) => refreshCatalog(config, fetch, false, apiKey))
+              .catch((err: unknown) => bestEffortFailed('warmCatalog', err))
+          }
         }, 1_000)
       : undefined
     warm?.unref?.()
@@ -96,7 +108,9 @@ export function apply(ctx: Context, config: Config): void {
       ? setInterval(() => {
           const config = current()
           if (!config.autoRefresh || config.refreshMinutes <= 0) return
-          void refreshCatalog(config, fetch, true).catch((err: unknown) => bestEffortFailed('refreshCatalog', err))
+          void optionalApiKey()
+            .then((apiKey) => refreshCatalog(config, fetch, true, apiKey))
+            .catch((err: unknown) => bestEffortFailed('refreshCatalog', err))
         }, intervalMs)
       : undefined
     timer?.unref?.()

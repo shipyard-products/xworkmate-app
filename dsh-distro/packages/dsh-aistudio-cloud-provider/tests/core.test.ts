@@ -150,6 +150,44 @@ test('a later catalog response removes disappeared live models', async () => {
   assert.equal(effectiveModel('second:1b', scope).contextWindow, 4096)
 })
 
+test('catalog refreshes authenticated OpenAI-compatible gateway via openAiBase with Bearer key and filters non-chat models', async () => {
+  const gatewayCfg = resolveConfig({
+    transport: 'openai-chat',
+    apiBase: 'http://127.0.0.1:4000',
+    openAiBase: 'http://127.0.0.1:4000/v1',
+    showAllModels: true,
+  })
+  const calls: Array<{ url: string; auth: string | null }> = []
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const href = String(input)
+    const headers = new Headers(init?.headers)
+    calls.push({ url: href, auth: headers.get('authorization') })
+    if (href.endsWith('/v1/models')) {
+      return new Response(JSON.stringify({
+        object: 'list',
+        data: [
+          { id: 'gemini-4-neon' },
+          { id: 'gemini-3.5-flash-lite' },
+          { id: 'gemini-2.5-flash-preview-tts' },
+          { id: 'gemini-embedding-001' },
+        ],
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response('not found', { status: 404 })
+  }) as typeof fetch
+
+  clearCatalogCache()
+  const ids = await refreshCatalog(gatewayCfg, fakeFetch, true, 'sk-xw-demo-key')
+  assert.ok(calls.some((c) => c.url === 'http://127.0.0.1:4000/v1/models' && c.auth === 'Bearer sk-xw-demo-key'))
+  assert.deepEqual(ids, ['gemini-4-neon', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-preview-tts', 'gemini-embedding-001'])
+  const picker = sortForPicker(ids, gatewayCfg)
+  assert.ok(picker.includes('gemini-4-neon'))
+  assert.ok(picker.includes('gemini-3.5-flash-lite'))
+  assert.ok(!picker.includes('gemini-2.5-flash-preview-tts'))
+  assert.ok(!picker.includes('gemini-embedding-001'))
+  clearCatalogCache()
+})
+
 test('explicit empty visibility means none while legacy empty means all', () => {
   assert.equal(modelVisible('x', resolveConfig({ visibleModels: [] })), true)
   assert.equal(modelVisible('x', resolveConfig({ visibleModels: [], showAllModels: false })), false)
