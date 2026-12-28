@@ -129,7 +129,8 @@
     "react-dom": "18.3.1",
     "tsdown": "^0.22.2",
     "tsx": "^4.23.12",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "@ai-workspace-lab/dsh-cloud-provider-core": "workspace:*"
   },
   "overrides": {
     "zod": "^4.6.7"

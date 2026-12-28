@@ -1,0 +1,159 @@
+{
+  "name": "@ai-workspace-lab/dsh-cloud-provider-core",
+  "version": "0.1.0",
+  "description": "Shared internal core helpers and UI primitives for XWorkmate DSH cloud provider plugins.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./types": {
+      "types": "./lib/types.d.ts",
+      "default": "./lib/types.js"
+    },
+    "./attempt": {
+      "types": "./lib/attempt.d.ts",
+      "default": "./lib/attempt.js"
+    },
+    "./best-effort": {
+      "types": "./lib/best-effort.d.ts",
+      "default": "./lib/best-effort.js"
+    },
+    "./endpoints": {
+      "types": "./lib/endpoints.d.ts",
+      "default": "./lib/endpoints.js"
+    },
+    "./files": {
+      "types": "./lib/files.d.ts",
+      "default": "./lib/files.js"
+    },
+    "./images": {
+      "types": "./lib/images.d.ts",
+      "default": "./lib/images.js"
+    },
+    "./local-host": {
+      "types": "./lib/local-host.d.ts",
+      "default": "./lib/local-host.js"
+    },
+    "./reasoning": {
+      "types": "./lib/reasoning.d.ts",
+      "default": "./lib/reasoning.js"
+    },
+    "./retry": {
+      "types": "./lib/retry.d.ts",
+      "default": "./lib/retry.js"
+    },
+    "./route-guard": {
+      "types": "./lib/route-guard.d.ts",
+      "default": "./lib/route-guard.js"
+    },
+    "./sanitize": {
+      "types": "./lib/sanitize.d.ts",
+      "default": "./lib/sanitize.js"
+    },
+    "./tool-schema": {
+      "types": "./lib/tool-schema.d.ts",
+      "default": "./lib/tool-schema.js"
+    },
+    "./tools": {
+      "types": "./lib/tools.d.ts",
+      "default": "./lib/tools.js"
+    },
+    "./web": {
+      "types": "./lib/web.d.ts",
+      "default": "./lib/web.js"
+    },
+    "./plugin-updater": {
+      "types": "./lib/plugin-updater.d.ts",
+      "default": "./lib/plugin-updater.js"
+    },
+    "./request-log": {
+      "types": "./lib/request-log.d.ts",
+      "default": "./lib/request-log.js"
+    },
+    "./catalog-cache": {
+      "types": "./lib/catalog-cache.d.ts",
+      "default": "./lib/catalog-cache.js"
+    },
+    "./analytics": {
+      "types": "./lib/analytics.d.ts",
+      "default": "./lib/analytics.js"
+    },
+    "./quota-model": {
+      "types": "./lib/quota-model.d.ts",
+      "default": "./lib/quota-model.js"
+    },
+    "./transports/ndjson": {
+      "types": "./lib/transports/ndjson.d.ts",
+      "default": "./lib/transports/ndjson.js"
+    },
+    "./transports/sse": {
+      "types": "./lib/transports/sse.d.ts",
+      "default": "./lib/transports/sse.js"
+    },
+    "./transports/tool-call-id": {
+      "types": "./lib/transports/tool-call-id.d.ts",
+      "default": "./lib/transports/tool-call-id.js"
+    },
+    "./transports/native": {
+      "types": "./lib/transports/native.d.ts",
+      "default": "./lib/transports/native.js"
+    },
+    "./client/styles": {
+      "types": "./lib/client/styles.d.ts",
+      "default": "./lib/client/styles.js"
+    },
+    "./client/usage-bars": {
+      "types": "./lib/client/usage-bars.d.ts",
+      "default": "./lib/client/usage-bars.js"
+    },
+    "./client/heatmap": {
+      "types": "./lib/client/heatmap.d.ts",
+      "default": "./lib/client/heatmap.js"
+    },
+    "./client/usage-analytics": {
+      "types": "./lib/client/usage-analytics.d.ts",
+      "default": "./lib/client/usage-analytics.js"
+    },
+    "./client/model-groups": {
+      "types": "./lib/client/model-groups.d.ts",
+      "default": "./lib/client/model-groups.js"
+    },
+    "./client/update-state": {
+      "types": "./lib/client/update-state.d.ts",
+      "default": "./lib/client/update-state.js"
+    },
+    "./client/settings-widgets": {
+      "types": "./lib/client/settings-widgets.d.ts",
+      "default": "./lib/client/settings-widgets.js"
+    },
+    "./client/update-card": {
+      "types": "./lib/client/update-card.d.ts",
+      "default": "./lib/client/update-card.js"
+    },
+    "./client/quota-card": {
+      "types": "./lib/client/quota-card.d.ts",
+      "default": "./lib/client/quota-card.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.0.4 || ~4.0.5 || ~4.0.6-alpha.1 || ~4.1.0 || ~4.2.0",
+    "@deepseek-ai/dsh-attachment": "0.2.0-rc.2 || >=0.2.1-rc.2 <0.2.3-0 || >=0.2.2-0 <0.2.3-0 || >=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-llm": "0.2.0-rc.2 || >=0.2.1-rc.2 <0.2.3-0 || >=0.2.2-0 <0.2.3-0 || >=0.3.0-alpha.1 <0.4.0-0",
+    "@deepseek-ai/dsh-web": "0.2.0-rc.2 || >=0.2.1-rc.2 <0.2.3-0 || >=0.2.2-0 <0.2.3-0 || >=0.3.0-alpha.1 <0.4.0-0",
+    "react": "^18.2.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-web": "0.3.0-rc.1",
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.1",
+    "react": "^18.3.1",
+    "typescript": "^5.7.2"
+  }
+}
