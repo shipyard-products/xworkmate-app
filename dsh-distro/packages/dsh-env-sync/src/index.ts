@@ -2,16 +2,28 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { applyEnvSyncRoutes } from './routes.js'
 import { EnvSyncService } from './service.js'
-import { DEFAULT_FEATURE_FLAG_KEY, DEFAULT_VAULT_ENV, type EnvSyncConfig } from './types.js'
+import {
+  DEFAULT_FEATURE_FLAG_KEY,
+  DEFAULT_PLAYBOOKS_REPO_URL,
+  DEFAULT_RECONCILE_FLAG_KEY,
+  DEFAULT_VAULT_ENV,
+  DEFAULT_WINDOWS_RECONCILE_SCRIPT,
+  type EnvSyncConfig,
+} from './types.js'
 
 export const name = '@ai-workspace-lab/dsh-env-sync'
 
 export const Config = Schema.object({
   enabled: Schema.boolean().default(false),
   featureFlagKey: Schema.string().default(DEFAULT_FEATURE_FLAG_KEY),
+  reconcileEnabled: Schema.boolean().default(false),
+  reconcileFlagKey: Schema.string().default(DEFAULT_RECONCILE_FLAG_KEY),
   vaultEnv: Schema.string().default(DEFAULT_VAULT_ENV),
   deviceId: Schema.string(),
   secretKeys: Schema.array(Schema.string()),
+  playbooksRepoUrl: Schema.string().default(DEFAULT_PLAYBOOKS_REPO_URL),
+  windowsReconcileScriptPath: Schema.string().default(DEFAULT_WINDOWS_RECONCILE_SCRIPT),
+  miseRoot: Schema.string(),
 })
 
 export function apply(ctx: Context, config: Partial<EnvSyncConfig> = {}): void {
@@ -57,14 +69,28 @@ export {
 } from './cloud-web-bridge.js'
 export {
   EnvSyncError,
+  assertZeroSecretsInDesiredProfile,
   assertZeroSecretsInInventory,
   buildVaultSecretPath,
   isCredentialedGitRemote,
   isUnnormalizedAbsolutePath,
   normalizeLogicalPath,
   redactSecrets,
+  resolveUserScopedMiseRoot,
   sanitizeGitRemote,
 } from './sanitizer.js'
+export {
+  assertSafeReconcileArgs,
+  buildAllowlistedReconcileInvocation,
+  defaultReconcileSpawnFn,
+  normalizePlatform,
+  summarizeReconcileOutput,
+  type BuildReconcileInvocationParams,
+  type ReconcileInvocation,
+  type ReconcileSpawnFn,
+  type ReconcileSpawnInput,
+  type ReconcileSpawnOutput,
+} from './reconciler.js'
 export {
   DEFAULT_CLI_ALLOWLIST,
   DEFAULT_SECRET_REF_KEYS,

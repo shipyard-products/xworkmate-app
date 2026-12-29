@@ -1,9 +1,16 @@
 export type RuntimeEdition = 'desktop' | 'cloud-web'
 
 export const ENV_INVENTORY_SCHEMA_VERSION = 1 as const
+export const DESIRED_ENV_SCHEMA_VERSION = 1 as const
 export const DEFAULT_FEATURE_FLAG_KEY = 'xworkmate_env_sync_enabled'
+export const DEFAULT_RECONCILE_FLAG_KEY = 'xworkmate_env_reconcile_enabled'
 export const DEFAULT_CLOUD_WEB_PUBLIC_URL = 'https://xworkmate-cloud.svc.plus'
 export const DEFAULT_VAULT_ENV = 'prod'
+export const DEFAULT_PLAYBOOKS_REPO_URL = 'https://github.com/shipyard-platform/playbooks.git'
+export const DEFAULT_WINDOWS_RECONCILE_SCRIPT = 'roles/vhosts/xworkmate_dev_env/files/xworkmate-env-reconcile.ps1'
+
+export type EnvPlatform = 'darwin' | 'linux' | 'windows'
+export type EnvVersionPolicy = 'exact' | 'minor' | 'latest-stable'
 
 export interface EnvToolV1 {
   readonly id: string
@@ -185,9 +192,154 @@ export interface EnvDiffResponse {
 export interface EnvSyncConfig {
   readonly enabled?: boolean
   readonly featureFlagKey?: string
+  readonly reconcileEnabled?: boolean
+  readonly reconcileFlagKey?: string
   readonly vaultEnv?: string
   readonly deviceId?: string
   readonly secretKeys?: readonly string[]
+  readonly playbooksRepoUrl?: string
+  readonly windowsReconcileScriptPath?: string
+  readonly miseRoot?: string
+}
+
+export interface DesiredEnvToolV1 {
+  readonly id: string
+  readonly versionPolicy: EnvVersionPolicy
+  readonly version?: string
+}
+
+export interface DesiredEnvSkillV1 {
+  readonly id: string
+  readonly version?: string
+  readonly source?: string
+}
+
+export interface DesiredEnvPluginV1 {
+  readonly id: string
+  readonly version?: string
+  readonly enabled?: boolean
+}
+
+export interface DesiredEnvSecretRefV1 {
+  readonly key: string
+  readonly vaultPath?: string
+}
+
+export interface DesiredEnvPayloadV1 {
+  readonly schemaVersion?: 1
+  readonly tools: readonly DesiredEnvToolV1[]
+  readonly skills: readonly DesiredEnvSkillV1[]
+  readonly plugins: readonly DesiredEnvPluginV1[]
+  readonly secretRefs: readonly DesiredEnvSecretRefV1[]
+}
+
+export interface DesiredEnvGetResponse {
+  readonly ok: boolean
+  readonly exists: boolean
+  readonly tenantId: string
+  readonly accountId: string
+  readonly schemaVersion: number
+  readonly revision: number
+  readonly updatedAt: string
+  readonly createdAt?: string
+  readonly updatedByDeviceId?: string
+  readonly checksumSha256?: string
+  readonly desiredYaml?: string
+  readonly tools: readonly DesiredEnvToolV1[]
+  readonly skills: readonly DesiredEnvSkillV1[]
+  readonly plugins: readonly DesiredEnvPluginV1[]
+  readonly secretRefs: readonly DesiredEnvSecretRefV1[]
+}
+
+export interface DesiredEnvUpsertRequest {
+  readonly desired: DesiredEnvPayloadV1
+  readonly expectedRevision?: number
+  readonly deviceId?: string
+}
+
+export interface DesiredEnvUpsertResponse extends DesiredEnvGetResponse {
+  readonly sizeBytes?: number
+}
+
+export interface EnvReconcilePlanRequest {
+  readonly targetEdition?: RuntimeEdition
+  readonly platform?: EnvPlatform
+}
+
+export interface EnvReconcileMissingTool {
+  readonly id: string
+  readonly versionPolicy: EnvVersionPolicy
+  readonly desiredVersion?: string
+}
+
+export interface EnvReconcileVersionMismatch {
+  readonly id: string
+  readonly versionPolicy: EnvVersionPolicy
+  readonly desiredVersion: string
+  readonly currentVersion: string
+}
+
+export interface EnvReconcileMissingPlugin {
+  readonly id: string
+  readonly version?: string
+}
+
+export interface EnvReconcilePlan {
+  readonly schemaVersion: number
+  readonly dryRun: boolean
+  readonly source: 'desired' | 'peer-snapshot' | 'none'
+  readonly targetEdition: RuntimeEdition
+  readonly platform: EnvPlatform
+  readonly hasTargetSnapshot: boolean
+  readonly targetSnapshotId?: string
+  readonly desiredRevision: number
+  readonly inSync: boolean
+  readonly sudoRequired: boolean
+  readonly miseRoot?: string
+  readonly recommendedCommand: string
+  readonly recommendedArgs: readonly string[]
+  readonly missingTools: readonly EnvReconcileMissingTool[]
+  readonly versionMismatches: readonly EnvReconcileVersionMismatch[]
+  readonly missingSkills: readonly DesiredEnvSkillV1[]
+  readonly missingPlugins: readonly EnvReconcileMissingPlugin[]
+  readonly missingSecretRefs: readonly DesiredEnvSecretRefV1[]
+}
+
+export interface EnvReconcilePlanResponse {
+  readonly ok: boolean
+  readonly tenantId: string
+  readonly accountId: string
+  readonly plan: EnvReconcilePlan
+}
+
+export interface EnvReconcileLkgSnapshot {
+  readonly snapshotId: string
+  readonly createdAt: string
+  readonly reason: string
+  readonly source: 'hook' | 'inventory-metadata'
+}
+
+export interface EnvReconcileApplyRequest {
+  readonly confirmed: boolean
+  readonly targetEdition?: RuntimeEdition
+  readonly platform?: EnvPlatform
+}
+
+export interface EnvReconcileApplyResult {
+  readonly ok: boolean
+  readonly platform: EnvPlatform
+  readonly edition: RuntimeEdition
+  readonly sudoRequired: false
+  readonly miseRoot?: string
+  readonly command: string
+  readonly exitCode: number
+  readonly stdoutSummary: string
+  readonly stderrSummary: string
+  readonly lkgSnapshot: EnvReconcileLkgSnapshot | null
+  readonly postPushSnapshotId: string | null
+  readonly converged: boolean
+  readonly diff: EnvDiffResult | null
+  readonly appliedAt: string
 }
 
 export interface CloudSyncStatusLike {
@@ -222,8 +374,12 @@ export interface SvcPlusAccountLike {
 
 export interface EnvSyncStatusPayload {
   readonly edition: RuntimeEdition
+  readonly platform: EnvPlatform
   readonly enabled: boolean
   readonly featureFlagKey: string
+  readonly reconcileEnabled: boolean
+  readonly reconcileFlagKey: string
+  readonly adr03ZeroSudo: boolean
   readonly connected: boolean
   readonly tenantId: string | null
   readonly accountId: string | null
@@ -232,4 +388,6 @@ export interface EnvSyncStatusPayload {
   readonly lastScanAt: string | null
   readonly lastPushAt: string | null
   readonly lastSnapshotId: string | null
+  readonly lastApplyAt: string | null
+  readonly lastLkgSnapshotId: string | null
 }

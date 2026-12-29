@@ -453,4 +453,131 @@ describe('CloudHandoffService', () => {
     expect(invokeSpy).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
   })
+
+  it('runs optional dsh-env-sync preflight returning missing tools/secretRefs and fails open on error or timeout', async () => {
+    const { account } = createMockAccount({
+      invokeCloudSync: async <T,>() =>
+        ({
+          ok: true,
+          tenantId: 'tenant-alpha',
+          sessionId: 'sess-preflight-1',
+          revision: 1,
+          lastSeq: 1,
+          updatedAt: '2026-12-29T07:45:00.000Z',
+        }) as T,
+    })
+
+    // 1) Enabled dsh-env-sync returns structured missingTools & missingSecretRefs (key names only)
+    const ctx1 = new Context()
+    const activeService = new CloudHandoffService(
+      ctx1,
+      {},
+      {
+        accountService: account,
+        inMemoryOnly: true,
+        envSync: {
+          isEnabled: async () => true,
+          getReconcilePlan: async () => ({
+            plan: {
+              missingTools: [{ id: 'flutter' }, { id: 'jq' }],
+              missingSecretRefs: [{ key: 'OPENAI_API_KEY' }],
+            },
+          }),
+        },
+      },
+    )
+    const okRes = await activeService.handoffToCloud({
+      sessionId: 'sess-preflight-1',
+      events: [{ seq: 1, content: 'hi' }],
+      includeWorkspace: false,
+      includeMemory: false,
+    })
+    expect(okRes.envPreflight).toEqual({
+      checked: true,
+      missingTools: ['flutter', 'jq'],
+      missingSecretRefs: ['OPENAI_API_KEY'],
+      warning: 'missing tools on cloud-web: flutter, jq; missing secret refs on cloud-web: OPENAI_API_KEY',
+    })
+    await ctx1.fiber.dispose()
+
+    // 2) Disabled dsh-env-sync skips cleanly without warning
+    const ctx2 = new Context()
+    const disabledService = new CloudHandoffService(
+      ctx2,
+      {},
+      {
+        accountService: account,
+        inMemoryOnly: true,
+        envSync: {
+          isEnabled: async () => false,
+          getDiff: vi.fn(),
+        },
+      },
+    )
+    const disabledRes = await disabledService.handoffToCloud({
+      sessionId: 'sess-preflight-2',
+      events: [{ seq: 1, content: 'hi' }],
+      includeWorkspace: false,
+      includeMemory: false,
+    })
+    expect(disabledRes.envPreflight).toEqual({
+      checked: false,
+      missingTools: [],
+      missingSecretRefs: [],
+    })
+    await ctx2.fiber.dispose()
+
+    // 3) Failing / timing-out dsh-env-sync fails open so handoff still succeeds with redacted warning
+    const ctx3 = new Context()
+    const flakyService = new CloudHandoffService(
+      ctx3,
+      {},
+      {
+        accountService: account,
+        inMemoryOnly: true,
+        envPreflightTimeoutMs: 25,
+        envSync: {
+          isEnabled: async () => true,
+          getDiff: async () => new Promise(() => {}),
+        },
+      },
+    )
+    const timeoutRes = await flakyService.handoffToCloud({
+      sessionId: 'sess-preflight-3',
+      events: [{ seq: 1, content: 'hi' }],
+      includeWorkspace: false,
+      includeMemory: false,
+    })
+    expect(timeoutRes.ok).toBe(true)
+    expect(timeoutRes.envPreflight?.checked).toBe(false)
+    expect(timeoutRes.envPreflight?.warning).toMatch(/timed out/)
+    await ctx3.fiber.dispose()
+
+    const ctx4 = new Context()
+    const errorService = new CloudHandoffService(
+      ctx4,
+      {},
+      {
+        accountService: account,
+        inMemoryOnly: true,
+        envSync: {
+          isEnabled: async () => true,
+          getDiff: async () => {
+            throw new Error('upstream boom bridge_tok_super_secret_xyz')
+          },
+        },
+      },
+    )
+    const errRes = await errorService.handoffToCloud({
+      sessionId: 'sess-preflight-4',
+      events: [{ seq: 1, content: 'hi' }],
+      includeWorkspace: false,
+      includeMemory: false,
+    })
+    expect(errRes.ok).toBe(true)
+    expect(errRes.envPreflight?.checked).toBe(false)
+    expect(errRes.envPreflight?.warning).toContain('[REDACTED]')
+    expect(errRes.envPreflight?.warning).not.toContain('bridge_tok_super_secret_xyz')
+    await ctx4.fiber.dispose()
+  })
 })

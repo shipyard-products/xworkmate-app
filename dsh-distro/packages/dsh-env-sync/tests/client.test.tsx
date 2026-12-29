@@ -105,6 +105,72 @@ describe('dsh-env-sync client UI & DSH 0.4.0-rc.1 slots', () => {
     expect(html).toContain('1 Missing')
     expect(html).not.toContain('sk-')
     expect(html).not.toContain('Bearer')
+    expect(html).toContain('data-testid="env-sync-select-tool-agy"')
+    expect(html).toContain('data-testid="env-sync-select-skill-local-skill"')
+    expect(html).toContain('data-testid="env-sync-plan-btn"')
+    expect(html).toContain('预览对齐计划 (Dry-Run)')
+  })
+
+  it('renders Dry-Run reconcile plan with ADR-03 zero-sudo badge and gates apply behind flag + confirmation', () => {
+    const plan = {
+      schemaVersion: 1,
+      dryRun: true,
+      source: 'desired' as const,
+      targetEdition: 'cloud-web' as const,
+      platform: 'linux' as const,
+      hasTargetSnapshot: true,
+      desiredRevision: 2,
+      inSync: false,
+      sudoRequired: false,
+      miseRoot: '/mnt/xworkmate/tenants/tenant-alpha/user-alpha/env/mise',
+      recommendedCommand: 'ansible-pull -U https://github.com/shipyard-platform/playbooks.git local-linux.yml --check --diff',
+      recommendedArgs: ['ansible-pull', 'local-linux.yml', '--check', '--diff'],
+      missingTools: [{ id: 'jq', versionPolicy: 'latest-stable' as const }],
+      versionMismatches: [],
+      missingSkills: [{ id: 'harness-workflow', source: 'user-global' }],
+      missingPlugins: [],
+      missingSecretRefs: [{ key: 'OPENAI_API_KEY' }],
+    }
+
+    const flagOffHtml = renderToStaticMarkup(
+      <EnvSyncPanel
+        initialStatus={{
+          ...INITIAL_ENV_SYNC_STATUS,
+          edition: 'cloud-web',
+          platform: 'linux',
+          adr03ZeroSudo: true,
+          enabled: true,
+          reconcileEnabled: false,
+          connected: true,
+        }}
+        initialPlan={plan}
+      />,
+    )
+    expect(flagOffHtml).toContain('data-testid="env-sync-reconcile-plan"')
+    expect(flagOffHtml).toContain('data-testid="env-sync-adr03-badge"')
+    expect(flagOffHtml).toContain('ADR-03 Zero-Sudo')
+    expect(flagOffHtml).toContain('data-testid="env-sync-plan-command"')
+    expect(flagOffHtml).toContain('data-testid="env-sync-reconcile-disabled-note"')
+    expect(flagOffHtml).not.toContain('data-testid="env-sync-apply-btn"')
+
+    const flagOnHtml = renderToStaticMarkup(
+      <EnvSyncPanel
+        initialStatus={{
+          ...INITIAL_ENV_SYNC_STATUS,
+          edition: 'cloud-web',
+          platform: 'linux',
+          adr03ZeroSudo: true,
+          enabled: true,
+          reconcileEnabled: true,
+          connected: true,
+        }}
+        initialPlan={plan}
+      />,
+    )
+    expect(flagOnHtml).toContain('data-testid="env-sync-confirm-checkbox"')
+    expect(flagOnHtml).toContain('data-testid="env-sync-apply-btn"')
+    expect(flagOnHtml).toContain('执行对齐')
+    expect(flagOnHtml).toMatch(/data-testid="env-sync-apply-btn"[^>]*disabled/)
   })
 
   it('registers sidebarRightTabs and DSH 0.4.0-rc.1 slots cleanly', () => {

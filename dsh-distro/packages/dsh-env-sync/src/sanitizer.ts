@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import type { EnvInventoryV1 } from './types.js'
+import type { DesiredEnvPayloadV1, EnvInventoryV1, EnvVersionPolicy } from './types.js'
 
 const WINDOWS_ABS_USER_PATH_RE = /^[a-z]:[\\/]+users[\\/]+[^\\/]+/i
 const WINDOWS_DRIVE_PATH_RE = /^[a-z]:[\\/]/i
@@ -357,4 +357,167 @@ export function assertZeroSecretsInInventory(
   }
 
   return inventory
+}
+
+const VALID_VERSION_POLICIES = new Set<EnvVersionPolicy>(['exact', 'minor', 'latest-stable'])
+const SAFE_TENANT_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const TENANT_MISE_ROOT_RE = /^\/mnt\/xworkmate\/tenants\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/env\/mise$/
+
+/**
+ * Resolves and strictly validates the ADR-03 user-scoped `mise` root directory for Linux / Cloud-Web.
+ * Rejects system roots (`/etc`, `/usr`, `/root`, `/var`), `..` traversal, and user home paths.
+ */
+export function resolveUserScopedMiseRoot(params: {
+  readonly tenantId?: string | null
+  readonly accountId?: string | null
+  readonly override?: string | null
+}): string {
+  const override = (params.override ?? '').trim().replace(/\/+$/, '')
+  if (override) {
+    if (override.includes('\0') || override.split('/').some((seg) => seg === '..')) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_mise_root',
+        message: 'ADR-03 miseRoot must not contain null bytes or ".." segments',
+      })
+    }
+    if (!TENANT_MISE_ROOT_RE.test(override)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_mise_root',
+        message: 'ADR-03 requires user-scoped miseRoot matching /mnt/xworkmate/tenants/<tenantId>/<accountId>/env/mise',
+      })
+    }
+    return override
+  }
+
+  const tenantId = (params.tenantId ?? '').trim()
+  const accountId = (params.accountId ?? '').trim()
+  if (!SAFE_TENANT_SEGMENT_RE.test(tenantId) || !SAFE_TENANT_SEGMENT_RE.test(accountId)) {
+    throw new EnvSyncError({
+      statusCode: 400,
+      errorCode: 'invalid_mise_root',
+      message: 'Valid tenantId and accountId are required to compute ADR-03 user-scoped miseRoot',
+    })
+  }
+  return `/mnt/xworkmate/tenants/${tenantId}/${accountId}/env/mise`
+}
+
+const ALLOWED_DESIRED_TOOL_KEYS = new Set(['id', 'versionPolicy', 'version'])
+const ALLOWED_DESIRED_SKILL_KEYS = new Set(['id', 'version', 'source'])
+const ALLOWED_DESIRED_PLUGIN_KEYS = new Set(['id', 'version', 'enabled'])
+const ALLOWED_DESIRED_SECRET_REF_KEYS = new Set(['key', 'vaultPath'])
+
+function assertOnlyAllowedKeys(obj: unknown, allowed: Set<string>, label: string): void {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new EnvSyncError({
+      statusCode: 400,
+      errorCode: 'invalid_desired_env',
+      message: `${label} must be an object`,
+    })
+  }
+  for (const key of Object.keys(obj as Record<string, unknown>)) {
+    if (!allowed.has(key)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Unknown field "${key}" in ${label}`,
+      })
+    }
+  }
+}
+
+/**
+ * Strict fail-closed validator run before persisting or forwarding a DesiredEnvPayloadV1 payload.
+ * Guarantees zero secrets, zero forbidden/unknown fields, valid version policies, and canonical vault://kv/ paths.
+ */
+export function assertZeroSecretsInDesiredProfile(
+  profile: DesiredEnvPayloadV1,
+  knownSecrets: readonly string[] = [],
+): void {
+  assertNoForbiddenValue(profile, 'desired', knownSecrets)
+
+  const toolIds = new Set<string>()
+  for (const tool of profile.tools ?? []) {
+    assertOnlyAllowedKeys(tool, ALLOWED_DESIRED_TOOL_KEYS, 'desired.tools[]')
+    const id = typeof tool.id === 'string' ? tool.id.trim() : ''
+    if (!id || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Invalid desired tool id "${String(tool.id ?? '')}"`,
+      })
+    }
+    if (!VALID_VERSION_POLICIES.has(tool.versionPolicy)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Invalid versionPolicy "${String(tool.versionPolicy ?? '')}" for tool "${id}"`,
+      })
+    }
+    if (tool.version !== undefined && (typeof tool.version !== 'string' || /[\s\0;&|`$<>]/.test(tool.version))) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Invalid version string for tool "${id}"`,
+      })
+    }
+    if ((tool.versionPolicy === 'exact' || tool.versionPolicy === 'minor') && (!tool.version || !tool.version.trim())) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `versionPolicy "${tool.versionPolicy}" requires an explicit version for tool "${id}"`,
+      })
+    }
+    if (toolIds.has(id)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Duplicate desired tool id "${id}"`,
+      })
+    }
+    toolIds.add(id)
+  }
+
+  for (const skill of profile.skills ?? []) {
+    assertOnlyAllowedKeys(skill, ALLOWED_DESIRED_SKILL_KEYS, 'desired.skills[]')
+    const id = typeof skill.id === 'string' ? skill.id.trim() : ''
+    if (!id || isUnnormalizedAbsolutePath(id)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Invalid desired skill id "${String(skill.id ?? '')}"`,
+      })
+    }
+  }
+
+  for (const plugin of profile.plugins ?? []) {
+    assertOnlyAllowedKeys(plugin, ALLOWED_DESIRED_PLUGIN_KEYS, 'desired.plugins[]')
+    const id = typeof plugin.id === 'string' ? plugin.id.trim() : ''
+    if (!id || isUnnormalizedAbsolutePath(id)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Invalid desired plugin id "${String(plugin.id ?? '')}"`,
+      })
+    }
+  }
+
+  for (const ref of profile.secretRefs ?? []) {
+    assertOnlyAllowedKeys(ref, ALLOWED_DESIRED_SECRET_REF_KEYS, 'desired.secretRefs[]')
+    if (!VALID_SECRET_KEY_RE.test(ref.key)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'invalid_desired_env',
+        message: `Invalid desired secret reference key "${ref.key}"`,
+      })
+    }
+    if (ref.vaultPath && !ref.vaultPath.startsWith(CANONICAL_VAULT_PREFIX)) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'unnormalized_path',
+        message: `Desired secret reference "${ref.key}" vaultPath must start with "${CANONICAL_VAULT_PREFIX}"`,
+      })
+    }
+  }
 }

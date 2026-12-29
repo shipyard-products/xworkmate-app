@@ -1,13 +1,32 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
+  EnvSyncComparisonTable,
+  EnvSyncReconcilePlanCard,
+  StatusBadge,
+} from './client-cards.js'
+import {
   DEFAULT_FEATURE_FLAG_KEY,
+  DEFAULT_RECONCILE_FLAG_KEY,
+  type DesiredEnvGetResponse,
+  type DesiredEnvPayloadV1,
+  type DesiredEnvSkillV1,
+  type DesiredEnvToolV1,
+  type DesiredEnvUpsertRequest,
+  type DesiredEnvUpsertResponse,
   type EnvDiffResponse,
   type EnvDiffResult,
   type EnvInventoryV1,
   type EnvPushResponse,
+  type EnvReconcileApplyRequest,
+  type EnvReconcileApplyResult,
+  type EnvReconcilePlan,
+  type EnvReconcilePlanRequest,
+  type EnvReconcilePlanResponse,
   type EnvSyncStatusPayload,
 } from './types.js'
+
+export { EnvSyncComparisonTable, EnvSyncReconcilePlanCard }
 
 export const ENV_SYNC_TAB_ID = '@ai-workspace-lab/dsh-env-sync'
 export const ENV_SYNC_TAB_KEY = 'env-sync'
@@ -17,6 +36,10 @@ export interface EnvSyncClientTransport {
   scan(): Promise<EnvInventoryV1>
   push(inventory?: EnvInventoryV1): Promise<EnvPushResponse>
   getDiff(): Promise<EnvDiffResponse>
+  getDesired(): Promise<DesiredEnvGetResponse>
+  upsertDesired(input: DesiredEnvUpsertRequest): Promise<DesiredEnvUpsertResponse>
+  planReconcile(input?: EnvReconcilePlanRequest): Promise<EnvReconcilePlanResponse>
+  applyReconcile(input: EnvReconcileApplyRequest): Promise<EnvReconcileApplyResult>
 }
 
 interface LooseSlots {
@@ -78,13 +101,38 @@ export function createHttpEnvSyncTransport(): EnvSyncClientTransport {
     async getDiff() {
       return requestJson<EnvDiffResponse>('/api/env-sync/diff', { method: 'GET' })
     },
+    async getDesired() {
+      return requestJson<DesiredEnvGetResponse>('/api/env-sync/desired', { method: 'GET' })
+    },
+    async upsertDesired(input) {
+      return requestJson<DesiredEnvUpsertResponse>('/api/env-sync/desired', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      })
+    },
+    async planReconcile(input) {
+      return requestJson<EnvReconcilePlanResponse>('/api/env-sync/reconcile/plan', {
+        method: 'POST',
+        body: JSON.stringify(input ?? {}),
+      })
+    },
+    async applyReconcile(input) {
+      return requestJson<EnvReconcileApplyResult>('/api/env-sync/reconcile/apply', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      })
+    },
   }
 }
 
 export const INITIAL_ENV_SYNC_STATUS: EnvSyncStatusPayload = {
   edition: 'desktop',
+  platform: 'darwin',
   enabled: false,
   featureFlagKey: DEFAULT_FEATURE_FLAG_KEY,
+  reconcileEnabled: false,
+  reconcileFlagKey: DEFAULT_RECONCILE_FLAG_KEY,
+  adr03ZeroSudo: false,
   connected: false,
   tenantId: null,
   accountId: null,
@@ -93,6 +141,8 @@ export const INITIAL_ENV_SYNC_STATUS: EnvSyncStatusPayload = {
   lastScanAt: null,
   lastPushAt: null,
   lastSnapshotId: null,
+  lastApplyAt: null,
+  lastLkgSnapshotId: null,
 }
 
 export interface EnvSyncPanelProps {
@@ -100,212 +150,9 @@ export interface EnvSyncPanelProps {
   readonly initialStatus?: EnvSyncStatusPayload
   readonly initialDiff?: EnvDiffResult | null
   readonly initialInventory?: EnvInventoryV1 | null
-}
-
-function StatusBadge({
-  label,
-  tone,
-}: {
-  readonly label: string
-  readonly tone: 'ok' | 'warn' | 'muted' | 'danger'
-}) {
-  const color =
-    tone === 'ok'
-      ? '#16a34a'
-      : tone === 'warn'
-        ? '#d97706'
-        : tone === 'danger'
-          ? '#dc2626'
-          : '#6b7280'
-  return (
-    <span
-      style={{
-        fontSize: 11,
-        fontWeight: 600,
-        color,
-        padding: '2px 6px',
-        borderRadius: 4,
-        border: `1px solid ${color}40`,
-      }}
-    >
-      {label}
-    </span>
-  )
-}
-
-export function EnvSyncComparisonTable({ diff }: { readonly diff: EnvDiffResult }) {
-  const missingOnCloudSecrets = diff.secretRefs.onlyDesktop.filter((s) => s.configured)
-  const missingSecretKeys = [
-    ...missingOnCloudSecrets,
-    ...diff.secretRefs.changed.filter((c) => c.desktop.configured && !c.cloudWeb.configured).map((c) => c.desktop),
-    ...diff.secretRefs.onlyCloudWeb.filter((s) => !s.configured),
-  ]
-
-  return (
-    <div data-testid="env-sync-diff-view" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* OS Comparison */}
-      <div
-        data-testid="env-sync-os-card"
-        style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 13 }}>Operating System</strong>
-          <StatusBadge
-            label={diff.inSync ? 'In Sync' : 'Drift Detected'}
-            tone={diff.inSync ? 'ok' : 'warn'}
-          />
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 6, fontSize: 12 }}>
-          <div>
-            <div style={{ opacity: 0.65 }}>Local Desktop</div>
-            <code>{diff.os.desktop ?? (diff.hasDesktop ? diff.desktop?.platform : 'Not pushed')}</code>
-          </div>
-          <div>
-            <div style={{ opacity: 0.65 }}>Cloud-Web</div>
-            <code>{diff.os.cloudWeb ?? (diff.hasCloudWeb ? diff.cloudWeb?.platform : 'Not pushed')}</code>
-          </div>
-        </div>
-      </div>
-
-      {/* CLI Tools */}
-      <div
-        data-testid="env-sync-tools-card"
-        style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
-      >
-        <strong style={{ fontSize: 13 }}>
-          CLI Versions ({diff.tools.matching.length} matching · {diff.tools.changed.length} changed ·{' '}
-          {diff.tools.onlyDesktop.length} desktop-only · {diff.tools.onlyCloudWeb.length} cloud-only)
-        </strong>
-        <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12 }}>
-          {diff.tools.changed.map((t) => (
-            <li key={`tool-chg-${t.id}`}>
-              <code>{t.id}</code>: Local <code>{t.desktop.version}</code> ⇄ Cloud{' '}
-              <code>{t.cloudWeb.version}</code>
-            </li>
-          ))}
-          {diff.tools.onlyDesktop.map((t) => (
-            <li key={`tool-d-${t.id}`}>
-              <code>{t.id}</code>: Local <code>{t.version}</code> ⇄ Cloud <em>missing</em>
-            </li>
-          ))}
-          {diff.tools.onlyCloudWeb.map((t) => (
-            <li key={`tool-c-${t.id}`}>
-              <code>{t.id}</code>: Local <em>missing</em> ⇄ Cloud <code>{t.version}</code>
-            </li>
-          ))}
-          {diff.tools.matching.map((t) => (
-            <li key={`tool-m-${t.id}`} style={{ opacity: 0.75 }}>
-              <code>{t.id}</code>: <code>{t.version}</code> (matching)
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* Skills */}
-      <div
-        data-testid="env-sync-skills-card"
-        style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
-      >
-        <strong style={{ fontSize: 13 }}>
-          Skills ({diff.skills.matching.length} matching · {diff.skills.changed.length} changed ·{' '}
-          {diff.skills.onlyDesktop.length} desktop-only · {diff.skills.onlyCloudWeb.length} cloud-only)
-        </strong>
-        <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12 }}>
-          {diff.skills.changed.map((s) => (
-            <li key={`skill-chg-${s.id}`}>
-              <code>{s.id}</code>: Local <code>{s.desktop.sha256?.slice(0, 8) ?? s.desktop.version ?? '—'}</code> ⇄
-              Cloud <code>{s.cloudWeb.sha256?.slice(0, 8) ?? s.cloudWeb.version ?? '—'}</code>
-            </li>
-          ))}
-          {diff.skills.onlyDesktop.map((s) => (
-            <li key={`skill-d-${s.id}`}>
-              <code>{s.id}</code> (desktop only · {s.source ?? 'local'})
-            </li>
-          ))}
-          {diff.skills.onlyCloudWeb.map((s) => (
-            <li key={`skill-c-${s.id}`}>
-              <code>{s.id}</code> (cloud only · {s.source ?? 'cloud-web'})
-            </li>
-          ))}
-          {diff.skills.matching.map((s) => (
-            <li key={`skill-m-${s.id}`} style={{ opacity: 0.75 }}>
-              <code>{s.id}</code> (matching)
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* Workspaces */}
-      <div
-        data-testid="env-sync-workspaces-card"
-        style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
-      >
-        <strong style={{ fontSize: 13 }}>
-          Workspaces ({diff.workspaces.matching.length} matching · {diff.workspaces.changed.length} changed ·{' '}
-          {diff.workspaces.onlyDesktop.length} desktop-only · {diff.workspaces.onlyCloudWeb.length} cloud-only)
-        </strong>
-        <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12 }}>
-          {diff.workspaces.changed.map((w) => (
-            <li key={`ws-chg-${w.id}`}>
-              <code>{w.id}</code>: <code>{w.desktop.logicalPath}</code> ⇄ <code>{w.cloudWeb.logicalPath}</code>
-            </li>
-          ))}
-          {diff.workspaces.onlyDesktop.map((w) => (
-            <li key={`ws-d-${w.id}`}>
-              <code>{w.id}</code>: <code>{w.logicalPath}</code> (desktop only)
-            </li>
-          ))}
-          {diff.workspaces.onlyCloudWeb.map((w) => (
-            <li key={`ws-c-${w.id}`}>
-              <code>{w.id}</code>: <code>{w.logicalPath}</code> (cloud only)
-            </li>
-          ))}
-          {diff.workspaces.matching.map((w) => (
-            <li key={`ws-m-${w.id}`} style={{ opacity: 0.75 }}>
-              <code>{w.id}</code>: <code>{w.logicalPath}</code> (matching)
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* Secret Key Presence Refs (boolean only — NEVER raw values) */}
-      <div
-        data-testid="env-sync-secrets-card"
-        style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 13 }}>Secret Key Refs (Presence Only)</strong>
-          <StatusBadge
-            label={missingSecretKeys.length === 0 ? 'All Present' : `${missingSecretKeys.length} Missing`}
-            tone={missingSecretKeys.length === 0 ? 'ok' : 'danger'}
-          />
-        </div>
-        <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12 }}>
-          {diff.secretRefs.changed.map((ref) => (
-            <li key={`sec-chg-${ref.key}`}>
-              <code>{ref.key}</code>: Local {ref.desktop.configured ? 'configured' : 'missing'} ⇄ Cloud{' '}
-              {ref.cloudWeb.configured ? 'configured' : 'missing'}
-            </li>
-          ))}
-          {diff.secretRefs.onlyDesktop.map((ref) => (
-            <li key={`sec-d-${ref.key}`}>
-              <code>{ref.key}</code>: Local {ref.configured ? 'configured' : 'missing'} ⇄ Cloud missing
-            </li>
-          ))}
-          {diff.secretRefs.onlyCloudWeb.map((ref) => (
-            <li key={`sec-c-${ref.key}`}>
-              <code>{ref.key}</code>: Local missing ⇄ Cloud {ref.configured ? 'configured' : 'missing'}
-            </li>
-          ))}
-          {diff.secretRefs.matching.map((ref) => (
-            <li key={`sec-m-${ref.key}`} style={{ opacity: 0.75 }}>
-              <code>{ref.key}</code>: {ref.configured ? 'configured' : 'missing'} (both)
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
-  )
+  readonly initialPlan?: EnvReconcilePlan | null
+  readonly initialApplyResult?: EnvReconcileApplyResult | null
+  readonly initialDesiredRevision?: number
 }
 
 export function EnvSyncPanel(props: EnvSyncPanelProps) {
@@ -321,6 +168,16 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
   const [diff, setDiff] = useState<EnvDiffResult | null>(
     () => props.initialDiff ?? null,
   )
+  const [plan, setPlan] = useState<EnvReconcilePlan | null>(
+    () => props.initialPlan ?? null,
+  )
+  const [applyResult, setApplyResult] = useState<EnvReconcileApplyResult | null>(
+    () => props.initialApplyResult ?? null,
+  )
+  const [desiredRevision, setDesiredRevision] = useState<number>(props.initialDesiredRevision ?? 0)
+  const [selectedTools, setSelectedTools] = useState<Map<string, DesiredEnvToolV1>>(() => new Map())
+  const [selectedSkills, setSelectedSkills] = useState<Map<string, DesiredEnvSkillV1>>(() => new Map())
+  const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -342,6 +199,38 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
       cancelled = true
     }
   }, [props.initialStatus, refreshStatus])
+
+  const handleToggleTool = (id: string, version?: string) => {
+    setSelectedTools((prev) => {
+      const next = new Map(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.set(id, {
+          id,
+          versionPolicy: version ? 'exact' : 'latest-stable',
+          ...(version ? { version } : {}),
+        })
+      }
+      return next
+    })
+  }
+
+  const handleToggleSkill = (id: string, source?: string, version?: string) => {
+    setSelectedSkills((prev) => {
+      const next = new Map(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.set(id, {
+          id,
+          ...(source ? { source } : {}),
+          ...(version ? { version } : {}),
+        })
+      }
+      return next
+    })
+  }
 
   const handleScan = async () => {
     setBusy(true)
@@ -392,6 +281,88 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
     }
   }
 
+  const handleSaveDesired = async () => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const desired: DesiredEnvPayloadV1 = {
+        schemaVersion: 1,
+        tools: [...selectedTools.values()],
+        skills: [...selectedSkills.values()],
+        plugins: [],
+        secretRefs: [],
+      }
+      const saved = await transport.upsertDesired({
+        desired,
+        expectedRevision: desiredRevision,
+      })
+      setDesiredRevision(saved.revision)
+      setNotice(`Saved desired-env profile (rev ${saved.revision})`)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePreviewPlan = async () => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    setConfirmed(false)
+    setApplyResult(null)
+    try {
+      if (selectedTools.size > 0 || selectedSkills.size > 0) {
+        const saved = await transport.upsertDesired({
+          desired: {
+            schemaVersion: 1,
+            tools: [...selectedTools.values()],
+            skills: [...selectedSkills.values()],
+            plugins: [],
+            secretRefs: [],
+          },
+          expectedRevision: desiredRevision,
+        })
+        setDesiredRevision(saved.revision)
+      }
+      const planRes = await transport.planReconcile({
+        targetEdition: status.edition,
+        platform: status.platform,
+      })
+      setPlan(planRes.plan)
+      setNotice('Generated read-only Dry-Run reconcile plan')
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleApplyReconcile = async () => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const result = await transport.applyReconcile({
+        confirmed: true,
+        targetEdition: plan?.targetEdition ?? status.edition,
+        platform: plan?.platform ?? status.platform,
+      })
+      setApplyResult(result)
+      if (result.diff) setDiff(result.diff)
+      setConfirmed(false)
+      await refreshStatus()
+      setNotice(result.converged ? 'Reconciliation converged' : 'Reconciliation finished; review diff')
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const selectedCount = selectedTools.size + selectedSkills.size
+
   return (
     <section
       data-testid="env-sync-panel"
@@ -405,7 +376,10 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
             {status.tenantId ? ` · Tenant: ${status.tenantId}` : ''}
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {status.adr03ZeroSudo ? (
+            <StatusBadge testId="env-sync-adr03-badge" label="ADR-03 Zero-Sudo" tone="info" />
+          ) : null}
           <StatusBadge
             label={status.enabled ? 'Enabled' : 'Disabled'}
             tone={status.enabled ? 'ok' : 'muted'}
@@ -428,8 +402,8 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
             opacity: 0.85,
           }}
         >
-          Read-only environment sync is disabled. Enable feature flag{' '}
-          <code>{status.featureFlagKey}</code> to scan, push, and compare Desktop vs Cloud-Web environments.
+          Environment sync is disabled. Enable feature flag{' '}
+          <code>{status.featureFlagKey}</code> to scan, push, compare, and preview reconcile plans for Desktop vs Cloud-Web environments.
         </div>
       ) : null}
 
@@ -488,6 +462,22 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
         >
           Refresh Diff
         </button>
+        <button
+          type="button"
+          data-testid="env-sync-save-desired-btn"
+          disabled={busy || !status.enabled || !status.connected || selectedCount === 0}
+          onClick={handleSaveDesired}
+        >
+          保存期望清单 ({selectedCount})
+        </button>
+        <button
+          type="button"
+          data-testid="env-sync-plan-btn"
+          disabled={busy || !status.enabled || !status.connected}
+          onClick={handlePreviewPlan}
+        >
+          预览对齐计划 (Dry-Run)
+        </button>
       </div>
 
       {inventory ? (
@@ -502,7 +492,49 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
         </div>
       ) : null}
 
-      {diff ? <EnvSyncComparisonTable diff={diff} /> : null}
+      {plan ? (
+        <EnvSyncReconcilePlanCard
+          plan={plan}
+          status={status}
+          confirmed={confirmed}
+          busy={busy}
+          onConfirmChange={setConfirmed}
+          onApply={handleApplyReconcile}
+        />
+      ) : null}
+
+      {applyResult ? (
+        <div
+          data-testid="env-sync-apply-result"
+          style={{
+            padding: 10,
+            borderRadius: 8,
+            border: `1px solid ${applyResult.ok ? 'rgba(22,163,74,0.4)' : 'rgba(220,38,38,0.4)'}`,
+            fontSize: 12,
+          }}
+        >
+          <strong>
+            对齐结果: {applyResult.ok ? '成功' : `退出码 ${applyResult.exitCode}`} ·{' '}
+            {applyResult.converged ? '已收敛' : '待复核'}
+          </strong>
+          {applyResult.lkgSnapshot ? (
+            <div>LKG Snapshot: <code>{applyResult.lkgSnapshot.snapshotId}</code></div>
+          ) : null}
+          {applyResult.postPushSnapshotId ? (
+            <div>Post-Apply Snapshot: <code>{applyResult.postPushSnapshotId}</code></div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {diff ? (
+        <EnvSyncComparisonTable
+          diff={diff}
+          selectedToolIds={new Set(selectedTools.keys())}
+          selectedSkillIds={new Set(selectedSkills.keys())}
+          onToggleTool={handleToggleTool}
+          onToggleSkill={handleToggleSkill}
+        />
+      ) : null}
     </section>
   )
 }

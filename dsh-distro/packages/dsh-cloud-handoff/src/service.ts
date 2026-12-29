@@ -8,6 +8,7 @@ import {
   collectLocalSessionSnapshot,
   validateSessionId,
 } from './session-collector.js'
+import { runHandoffEnvPreflight, type EnvSyncPreflightLike } from './env-preflight.js'
 import {
   DEFAULT_CLOUD_URL,
   type CloudHandoffConfig,
@@ -29,7 +30,10 @@ import {
   type SyncEventRecord,
 } from './types.js'
 
+export type { EnvSyncPreflightLike }
+
 const STATE_SCHEMA_VERSION = 1
+const DEFAULT_ENV_PREFLIGHT_TIMEOUT_MS = 2_500
 
 interface PersistedStateFile {
   readonly v: number
@@ -58,6 +62,8 @@ export interface CloudHandoffServiceDeps {
   readonly accountService?: SvcPlusAccountLike
   readonly workspaceSync?: WorkspaceSyncAdapter
   readonly memorySync?: MemorySyncAdapter
+  readonly envSync?: EnvSyncPreflightLike
+  readonly envPreflightTimeoutMs?: number
   readonly stateFilePath?: string
   readonly inMemoryOnly?: boolean
   readonly now?: () => number
@@ -252,6 +258,8 @@ export class CloudHandoffService extends Service {
   readonly #explicitAccount: SvcPlusAccountLike | undefined
   readonly #explicitWorkspaceSync: WorkspaceSyncAdapter | undefined
   readonly #explicitMemorySync: MemorySyncAdapter | undefined
+  readonly #explicitEnvSync: EnvSyncPreflightLike | undefined
+  readonly #envPreflightTimeoutMs: number
   readonly #stateFilePath: string
   readonly #inMemoryOnly: boolean
   readonly #now: () => number
@@ -273,6 +281,11 @@ export class CloudHandoffService extends Service {
     this.#explicitAccount = deps.accountService
     this.#explicitWorkspaceSync = deps.workspaceSync
     this.#explicitMemorySync = deps.memorySync
+    this.#explicitEnvSync = deps.envSync
+    this.#envPreflightTimeoutMs =
+      typeof deps.envPreflightTimeoutMs === 'number' && deps.envPreflightTimeoutMs > 0
+        ? deps.envPreflightTimeoutMs
+        : DEFAULT_ENV_PREFLIGHT_TIMEOUT_MS
     this.#stateFilePath = deps.stateFilePath ?? defaultStateFilePath()
     this.#inMemoryOnly = deps.inMemoryOnly === true
     this.#now = deps.now ?? (() => Date.now())
@@ -446,6 +459,17 @@ export class CloudHandoffService extends Service {
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
     const cloudUrl = buildCloudHandoffUrl(cloudBaseUrl, snapshot.sessionId)
 
+    const envPreflight = input.skipEnvPreflight
+      ? undefined
+      : await runHandoffEnvPreflight({
+          ctx: this.ctx,
+          explicitEnvSync: this.#explicitEnvSync,
+          account,
+          userScopeKey: options?.userScopeKey,
+          timeoutMs: this.#envPreflightTimeoutMs,
+          redactMessage: (msg) => this.redactMessage(msg),
+        })
+
     const params: Record<string, unknown> = {
       sessionId: snapshot.sessionId,
       title: snapshot.title,
@@ -571,6 +595,7 @@ export class CloudHandoffService extends Service {
       cloudUrl,
       ...(workspaceSyncSummary ? { workspaceSync: workspaceSyncSummary } : {}),
       ...(memorySyncSummary ? { memorySync: memorySyncSummary } : {}),
+      ...(envPreflight ? { envPreflight } : {}),
     }
   }
 
