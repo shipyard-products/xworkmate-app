@@ -502,7 +502,18 @@ test('per-model overrides win over manual entries and can disable a model', () =
 })
 
 test('pricing resolves exact ids and free models', () => {
-  assert.equal(priceFor('gemini-4-hydrogen').input, 0.3)
+  assert.equal(priceFor('gemini-helium').input, 1.5)
+  assert.equal(priceFor('gemini-helium').output, 7.5)
+  assert.equal(priceFor('gemini-helium').cacheRead, 0.075)
+  assert.equal(priceFor('gemini-4-hydrogen').input, 1.5)
+  assert.equal(priceFor('gemini-4-hydrogen').output, 7.5)
+  assert.equal(priceFor('gemini-4-neon').input, 3.0)
+  assert.equal(priceFor('gemini-4-neon').output, 15.0)
+  assert.equal(priceFor('gemini-4-carbon').input, 4.0)
+  assert.equal(priceFor('gemini-4-carbon').output, 20.0)
+  assert.equal(priceFor('gemini-4-argon').input, 4.0)
+  assert.equal(priceFor('gemini-4-argon').cacheRead, 0.2)
+  assert.equal(priceFor('gemini-3.8-flash').input, 1.5)
   assert.equal(priceFor('gemini-4-neon').priced, true)
   assert.equal(priceFor('unknown-model').priced, false)
   assert.equal(priceFor('gemma-4-31b-it').free, true)
@@ -515,7 +526,7 @@ test('pricing resolves exact ids and free models', () => {
     at: weekend,
   })
   assert.equal(offPeak.offPeak, false)
-  assert.ok(Math.abs(offPeak.usd - 0.3) < 1e-9)
+  assert.ok(Math.abs(offPeak.usd - 1.5) < 1e-9)
   const peak = estimateCost({
     model: 'gemini-4-hydrogen',
     inputTokens: 1_000_000,
@@ -523,7 +534,7 @@ test('pricing resolves exact ids and free models', () => {
     at: Date.UTC(2026, 9, 14, 14, 0, 0),
   })
   assert.equal(peak.offPeak, false)
-  assert.ok(Math.abs(peak.usd - 0.3) < 1e-9)
+  assert.ok(Math.abs(peak.usd - 1.5) < 1e-9)
 })
 
 test('per-field price overrides win in peak and off-peak estimates', () => {
