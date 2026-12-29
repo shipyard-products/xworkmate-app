@@ -29,6 +29,7 @@ import {
   resolveSpaceHome,
   trashRootDir,
 } from './paths.js'
+import { assertPathWithinTenant } from './tenant-workspace.js'
 
 const REGISTRY_VERSION = 1
 const revisions = new WeakMap()
@@ -355,6 +356,9 @@ export function normalizeSpaceRecord(raw) {
       ? { copyFrom: raw.copyFrom.trim() }
       : {}),
     ...(typeof raw.reuseMainAccount === 'boolean' ? { reuseMainAccount: raw.reuseMainAccount } : {}),
+    ...(typeof raw.tenantId === 'string' && raw.tenantId.trim() ? { tenantId: raw.tenantId.trim() } : {}),
+    ...(typeof raw.accountId === 'string' && raw.accountId.trim() ? { accountId: raw.accountId.trim() } : {}),
+    ...(raw.autoProvisioned === true ? { autoProvisioned: true } : {}),
     createdAt: raw.createdAt || now,
     updatedAt: raw.updatedAt || now,
   })
@@ -368,12 +372,36 @@ export class WorkspaceRegistry {
    * @param {object} [opts]
    * @param {string} [opts.mainHome] 主 DSH Home 路径
    * @param {object} [opts.ctx] Cordis Context
+   * @param {object | null} [opts.tenantScope] 可选多租户/账号隔离范围
    */
   constructor(opts = {}) {
-    this.mainHome = resolveMainHome({ explicitHome: opts.mainHome, ctx: opts.ctx })
-    for (const id of ['dsh-workspaces','dsh-isolated-workspaces']) assertLocal(this.mainHome,path.join(this.mainHome,'plugin-data',id,'registry.json'))
-    this.filePath = registryFilePath(this.mainHome)
-    this.trashDir = trashRootDir(this.mainHome)
+    this.tenantScope = opts.tenantScope || null
+    if (this.tenantScope?.workspacesRoot) {
+      const lexicalRoot = path.resolve(this.tenantScope.workspacesRoot)
+      this.filePath = assertPathWithinTenant(lexicalRoot, path.join(lexicalRoot, '.registry', 'registry.json'))
+      this.storageRoot = path.dirname(path.dirname(this.filePath))
+      this.mainHome = path.join(this.storageRoot, '.dsh-home')
+      this.trashDir = assertPathWithinTenant(this.storageRoot, path.join(this.storageRoot, '.registry', '_trash'))
+      assertLocal(this.storageRoot, this.filePath)
+    } else {
+      this.mainHome = resolveMainHome({ explicitHome: opts.mainHome, ctx: opts.ctx })
+      this.storageRoot = this.mainHome
+      for (const id of ['dsh-workspaces','dsh-isolated-workspaces']) assertLocal(this.mainHome,path.join(this.mainHome,'plugin-data',id,'registry.json'))
+      this.filePath = registryFilePath(this.mainHome)
+      this.trashDir = trashRootDir(this.mainHome)
+    }
+  }
+
+  _matchesScope(rec) {
+    if (!this.tenantScope) return true
+    if (rec?.tenantId && rec.tenantId !== this.tenantScope.tenantId) return false
+    if (rec?.accountId && rec.accountId !== this.tenantScope.accountId) return false
+    return true
+  }
+
+  _assertWithinScope(dirPath) {
+    if (!this.tenantScope?.enforceRoot || !this.tenantScope?.workspacesRoot) return dirPath
+    return assertPathWithinTenant(this.tenantScope.workspacesRoot, dirPath)
   }
 
   /**
@@ -381,7 +409,7 @@ export class WorkspaceRegistry {
    * @returns {{ version: number, updatedAt: string | null, spaces: Record<string, object>, order: string[], templates: Record<string, object> }}
    */
   load() {
-    const {raw,revision} = readRegistry(this.mainHome,this.filePath)
+    const {raw,revision} = readRegistry(this.storageRoot,this.filePath)
     const track = doc => { revisions.set(doc, revision); return doc }
     if (!raw) {
       return track({
@@ -456,7 +484,7 @@ export class WorkspaceRegistry {
       dismissedEventIds: Array.isArray(doc.dismissedEventIds) ? doc.dismissedEventIds : [],
       eventHistory: Array.isArray(doc.eventHistory) ? doc.eventHistory.slice(-200) : [],
     }
-    assertLocal(this.mainHome,this.filePath)
+    assertLocal(this.storageRoot,this.filePath)
     ensureDir(path.dirname(this.filePath))
     const lock = this.filePath + '.lock'
     try { fs.mkdirSync(lock) } catch (err) {
@@ -464,7 +492,7 @@ export class WorkspaceRegistry {
       throw err
     }
     try {
-      const {raw,revision} = readRegistry(this.mainHome,this.filePath)
+      const {raw,revision} = readRegistry(this.storageRoot,this.filePath)
       if ((revisions.get(doc) ?? null) !== revision) throw Error('注册表已被修改，请重新读取 / Registry changed; reload before saving')
       // Preserve extension metadata not owned by this release, but never merge back deleted spaces.
       const next = {...raw,...payload}
@@ -576,7 +604,9 @@ export class WorkspaceRegistry {
   list(opts = {}) {
     const { includeArchived = true } = opts
     const doc = this.load()
-    const items = doc.order.map((id) => doc.spaces[id]).filter(Boolean)
+    const items = doc.order
+      .map((id) => doc.spaces[id])
+      .filter((s) => Boolean(s) && this._matchesScope(s))
     return includeArchived ? items : items.filter((s) => !s.archived)
   }
 
@@ -588,7 +618,45 @@ export class WorkspaceRegistry {
   get(spaceId) {
     if (!isValidSpaceId(spaceId)) return null
     const doc = this.load()
-    return Object.hasOwn(doc.spaces,spaceId) ? doc.spaces[spaceId] : null
+    const rec = Object.hasOwn(doc.spaces,spaceId) ? doc.spaces[spaceId] : null
+    if (!rec || !this._matchesScope(rec)) return null
+    return rec
+  }
+
+  /**
+   * 自动且幂等地为当前租户/账号创建默认工作空间（仅在活跃工作空间数量为 0 时触发）。
+   * - Cloud Web (`enforceRoot: true`) 严格限制在 `<workspacesRoot>/default`；
+   * - Desktop 保留任意本地目录能力，默认落到 `<mainHome>/workspaces/default-<tenant>-<account>` 或显式 `defaultDir`；
+   * - 若 `appSettingsSyncTargets` 为空，自动勾选新创建的默认工作空间。
+   */
+  ensureDefaultWorkspace(opts = {}) {
+    const active = this.list({ includeArchived: false })
+    if (active.length > 0) {
+      return { created: false, workspace: active[0], workspaces: active }
+    }
+    const tenantId = opts.tenantId || this.tenantScope?.tenantId || null
+    const accountId = opts.accountId || this.tenantScope?.accountId || tenantId || null
+    const rawTargetDir = opts.defaultDir
+      || this.tenantScope?.defaultWorkspaceDir
+      || (tenantId && accountId
+        ? path.join(this.mainHome, 'workspaces', `default-${tenantId}-${accountId}`)
+        : path.join(this.mainHome, 'workspaces', 'default'))
+    const checkedDir = this._assertWithinScope(rawTargetDir)
+    ensureDir(checkedDir)
+    const space = this.create({
+      id: opts.id || 'default-workspace',
+      name: opts.name || '默认工作空间',
+      primaryDir: checkedDir,
+      creationMode: 'quick',
+      autoProvisioned: true,
+      ...(tenantId ? { tenantId } : {}),
+      ...(accountId ? { accountId } : {}),
+    })
+    const curTargets = this.getAppSettingsSyncTargets()
+    if (curTargets.length === 0) {
+      this.setAppSettingsSyncTargets([space.id])
+    }
+    return { created: true, workspace: space, workspaces: [space] }
   }
 
   /**
@@ -604,17 +672,35 @@ export class WorkspaceRegistry {
     const name = String(input.name || '').trim()
     if (!name) throw new Error('工作空间名称不能为空')
 
+    if (this.tenantScope) {
+      if (
+        (input.tenantId && input.tenantId !== this.tenantScope.tenantId)
+        || (input.accountId && input.accountId !== this.tenantScope.accountId)
+      ) {
+        const err = new Error('cross_tenant_forbidden: workspace scope mismatch')
+        err.statusCode = 403
+        err.code = 'cross_tenant_forbidden'
+        throw err
+      }
+      this._assertWithinScope(input.primaryDir)
+    }
+
     const primaryCheck = canonicalizeDirectory(input.primaryDir)
     if (!primaryCheck.ok) {
       throw new Error(`主工作目录无效：${primaryCheck.reason}`)
     }
+    if (this.tenantScope?.enforceRoot) {
+      this._assertWithinScope(primaryCheck.canonical)
+    }
 
     const extraCanonical = []
     for (const dir of Array.isArray(input.extraDirs) ? input.extraDirs : []) {
+      if (this.tenantScope?.enforceRoot) this._assertWithinScope(dir)
       const check = canonicalizeDirectory(dir)
       if (!check.ok) {
         throw new Error(`附加工作目录无效：${check.reason}`)
       }
+      if (this.tenantScope?.enforceRoot) this._assertWithinScope(check.canonical)
       if (check.canonical !== primaryCheck.canonical && !extraCanonical.includes(check.canonical)) {
         extraCanonical.push(check.canonical)
       }
@@ -646,6 +732,7 @@ export class WorkspaceRegistry {
       primaryDir: primaryCheck.canonical,
       extraDirs: extraCanonical,
       archived: false,
+      ...(this.tenantScope ? { tenantId: this.tenantScope.tenantId, accountId: this.tenantScope.accountId } : {}),
       createdAt: now,
       updatedAt: now,
     })
@@ -655,7 +742,7 @@ export class WorkspaceRegistry {
       record.ledger.customMemoryRoot = `.dsh-workspace-ledger-${id}`
     }
 
-    assertLocal(this.mainHome,path.join(resolveSpaceHome(this.mainHome,id),'workspace.json'))
+    assertLocal(this.storageRoot,path.join(resolveSpaceHome(this.mainHome,id),'workspace.json'))
     doc.spaces[id] = record
     doc.order.unshift(id)
     this.save(doc)
@@ -677,7 +764,7 @@ export class WorkspaceRegistry {
   update(spaceId, patch) {
     const doc = this.load()
     const existing = Object.hasOwn(doc.spaces,spaceId) ? doc.spaces[spaceId] : null
-    if (!existing) {
+    if (!existing || !this._matchesScope(existing)) {
       throw new Error(`未找到工作空间: ${spaceId}`)
     }
 
@@ -715,20 +802,24 @@ export class WorkspaceRegistry {
     }
 
     if (patch.primaryDir !== undefined) {
+      if (this.tenantScope?.enforceRoot) this._assertWithinScope(patch.primaryDir)
       const primaryCheck = canonicalizeDirectory(patch.primaryDir)
       if (!primaryCheck.ok) {
         throw new Error(`主工作目录无效：${primaryCheck.reason}`)
       }
+      if (this.tenantScope?.enforceRoot) this._assertWithinScope(primaryCheck.canonical)
       nextRaw.primaryDir = primaryCheck.canonical
     }
 
     if (patch.extraDirs !== undefined) {
       const extraCanonical = []
       for (const dir of Array.isArray(patch.extraDirs) ? patch.extraDirs : []) {
+        if (this.tenantScope?.enforceRoot) this._assertWithinScope(dir)
         const check = canonicalizeDirectory(dir)
         if (!check.ok) {
           throw new Error(`附加工作目录无效：${check.reason}`)
         }
+        if (this.tenantScope?.enforceRoot) this._assertWithinScope(check.canonical)
         if (check.canonical !== nextRaw.primaryDir && !extraCanonical.includes(check.canonical)) {
           extraCanonical.push(check.canonical)
         }
@@ -740,7 +831,7 @@ export class WorkspaceRegistry {
     if (updated.ledger.mode === 'isolated-subdir' && !updated.ledger.customMemoryRoot) {
       updated.ledger.customMemoryRoot = `.dsh-workspace-ledger-${spaceId}`
     }
-    assertLocal(this.mainHome,path.join(resolveSpaceHome(this.mainHome,spaceId),'workspace.json'))
+    assertLocal(this.storageRoot,path.join(resolveSpaceHome(this.mainHome,spaceId),'workspace.json'))
     doc.spaces[spaceId] = updated
     this.save(doc)
 
@@ -889,11 +980,11 @@ export class WorkspaceRegistry {
   remove(spaceId) {
     const doc = this.load()
     const existing = Object.hasOwn(doc.spaces,spaceId) ? doc.spaces[spaceId] : null
-    if (!existing) {
+    if (!existing || !this._matchesScope(existing)) {
       throw new Error(`未找到工作空间: ${spaceId}`)
     }
-    assertLocal(this.mainHome,resolveSpaceHome(this.mainHome,spaceId))
-    assertLocal(this.mainHome,this.trashDir)
+    assertLocal(this.storageRoot,resolveSpaceHome(this.mainHome,spaceId))
+    assertLocal(this.storageRoot,this.trashDir)
     delete doc.spaces[spaceId]
     doc.order = doc.order.filter((id) => id !== spaceId)
     this.save(doc)

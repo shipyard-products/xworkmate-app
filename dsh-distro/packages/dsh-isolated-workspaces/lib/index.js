@@ -91,6 +91,13 @@ import {
 } from './space-doctor.js'
 import { installToolGateBridge, readExternalToolGateTemplates } from './tool-gate-bridge.js'
 import { TeamBoardStore } from './team-board.js'
+import { ScenarioCatalogStore } from './scenario-catalog.js'
+import {
+  CLOUD_WEB_EDITION_MODE,
+  assertCrossTenantAccess,
+  createTenantScopeFromSession,
+  resolveRequestTenantSession,
+} from './tenant-workspace.js'
 import { buildWorkspaceGuideSkillMarkdown, syncSpaceSkillsDirectory } from './workspace-skill.js'
 import { installWorkspaceManagementTools } from './workspace-tools.js'
 import { createRoles } from './roles.js'
@@ -1600,8 +1607,80 @@ export function apply(ctx, config = {}) {
     const owner = !hall && process.env.DSH_HALL_OWNER === '1' ? connectOwnerSync({mainHome,registry}) : null
     const bridge = owner && mainLink()
     const teamBoard = new TeamBoardStore(mainHome)
+    const scenarioCatalog = new ScenarioCatalogStore({ mainHome })
+    const scopedTenantServices = new Map()
     const roles = createRoles({ mainHome, registry })
     let observedMainOrigin = ''
+
+    function httpError(statusCode, code, message) {
+      const err = new Error(message)
+      err.statusCode = statusCode
+      err.code = code
+      return err
+    }
+
+    function publicTenantScope(tenantScope) {
+      if (!tenantScope) return null
+      return {
+        tenantId: tenantScope.tenantId,
+        accountId: tenantScope.accountId,
+        scopeKey: tenantScope.scopeKey,
+        mode: tenantScope.mode,
+      }
+    }
+
+    async function resolveTenantServices(req, bodyOrQuery = null) {
+      const session = await resolveRequestTenantSession(ctx, req)
+      const reqTenant = bodyOrQuery?.tenantId
+      const reqAccount = bodyOrQuery?.accountId
+      if (session.mode === CLOUD_WEB_EDITION_MODE) {
+        if (!session.authenticated || !session.tenantId) {
+          throw httpError(401, 'authentication_required', 'authentication_required')
+        }
+        assertCrossTenantAccess(session, reqTenant, reqAccount)
+        const tenantScope = createTenantScopeFromSession(session)
+        let scoped = scopedTenantServices.get(tenantScope.scopeKey)
+        if (!scoped) {
+          scoped = {
+            tenantScope,
+            registry: new WorkspaceRegistry({ tenantScope }),
+            teamBoard: new TeamBoardStore(mainHome, { tenantScope }),
+            scenarioCatalog: new ScenarioCatalogStore({ mainHome, tenantScope }),
+          }
+          scopedTenantServices.set(tenantScope.scopeKey, scoped)
+        }
+        return {
+          session,
+          isCloudScoped: true,
+          ...scoped,
+        }
+      }
+      assertCrossTenantAccess(session, reqTenant, reqAccount)
+      const tenantScope = createTenantScopeFromSession(session)
+      return {
+        session,
+        isCloudScoped: false,
+        tenantScope,
+        registry,
+        teamBoard,
+        scenarioCatalog,
+      }
+    }
+
+    function ensureTenantBootstrap(svc) {
+      const ensured = svc.tenantScope
+        ? svc.registry.ensureDefaultWorkspace({
+            tenantId: svc.tenantScope.tenantId,
+            accountId: svc.tenantScope.accountId,
+          })
+        : {
+            created: false,
+            workspace: svc.registry.list({ includeArchived: false })[0] || null,
+            workspaces: svc.registry.list({ includeArchived: false }),
+          }
+      const seeded = svc.scenarioCatalog.ensureSeeded({ defaultWorkspace: ensured.workspace })
+      return { ensured, seeded }
+    }
 
     function resolveMainMcpProxyUrl() {
       const ws = (() => {
@@ -1849,6 +1928,15 @@ export function apply(ctx, config = {}) {
             return sendJson(res, 200, { ...resDel, templates: registry.listTemplates() })
           }
           if (route === '/catalog' && req.method === 'GET') {
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
+            const { ensured } = ensureTenantBootstrap(svc)
+            const activeSpaces = ensured.workspaces || svc.registry.list({ includeArchived: false })
+            const activeIdSet = new Set(activeSpaces.map((s) => s.id))
+            const savedTargets = svc.registry.getAppSettingsSyncTargets().filter((id) => activeIdSet.has(id))
+            const effectiveTargets = savedTargets.length > 0 ? savedTargets : activeSpaces.map((s) => s.id)
             // 返回主界面全量可挑白名单源（官方+社区插件含中文标题与说明、MCP、全部模型、Skills、轻量工具、用户自建模板）
             const plugins = collectAllPluginsCatalog(mainHome, config?.installAnchor)
             const mcpCatalog = hall?.live?.mcp || collectMainMcpCatalog(ctx, mainHome)
@@ -1863,12 +1951,71 @@ export function apply(ctx, config = {}) {
               models,
               skills,
               localTools,
-              mainEnabledLocalTools: registry.getMainEnabledLocalTools(),
+              mainEnabledLocalTools: svc.registry.getMainEnabledLocalTools(),
               mainLoadedLocalTools: mainLocalToolsLoader?.getLoadedNames?.() || [],
-              appSettingsSyncTargets: registry.getAppSettingsSyncTargets(),
+              appSettingsSyncTargets: effectiveTargets,
+              tenantScope: publicTenantScope(svc.tenantScope),
               bridgeManagedPlugins: [...BRIDGE_MANAGED_PLUGINS],
-              templates: registry.listTemplates(),
+              templates: svc.registry.listTemplates(),
               externalToolGateTemplates,
+            })
+          }
+          if (route === '/scenarios' && req.method === 'GET') {
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
+            const { ensured, seeded } = ensureTenantBootstrap(svc)
+            return sendJson(res, 200, {
+              ok: true,
+              scenarios: seeded.scenarios,
+              seededCount: seeded.seededCount,
+              defaultWorkspaceId: ensured.workspace?.id || null,
+              defaultWorkspace: ensured.workspace || null,
+              tenantScope: publicTenantScope(svc.tenantScope),
+            })
+          }
+          if (route === '/scenarios/bind' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            const scenarioId = String(body.scenarioId || body.id || '').trim()
+            if (!scenarioId) return sendJson(res, 400, { ok: false, error: 'missing scenarioId' })
+            let workspace = null
+            let createdDefault = false
+            if (typeof body.workspaceId === 'string' && body.workspaceId.trim()) {
+              workspace = svc.registry.get(body.workspaceId.trim())
+              if (!workspace || workspace.archived) {
+                if (svc.isCloudScoped) {
+                  throw httpError(403, 'cross_tenant_forbidden', 'cross_tenant_forbidden: workspace not accessible in current tenant scope')
+                }
+                return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${body.workspaceId}` })
+              }
+            } else {
+              const ensured = svc.registry.ensureDefaultWorkspace({
+                tenantId: svc.tenantScope?.tenantId || null,
+                accountId: svc.tenantScope?.accountId || null,
+              })
+              workspace = ensured.workspace
+              createdDefault = ensured.created
+            }
+            const scenario = svc.scenarioCatalog.bindToWorkspace(scenarioId, workspace)
+            return sendJson(res, 200, {
+              ok: true,
+              scenario,
+              workspace,
+              createdDefault,
+              tenantScope: publicTenantScope(svc.tenantScope),
+            })
+          }
+          if (route === '/scenarios/custom' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            const scenario = svc.scenarioCatalog.upsertCustom(body.scenario || body)
+            return sendJson(res, 200, {
+              ok: true,
+              scenario,
+              scenarios: svc.scenarioCatalog.list(),
+              tenantScope: publicTenantScope(svc.tenantScope),
             })
           }
           if (route === '/local-tools/main' && req.method === 'POST') {
@@ -1892,28 +2039,51 @@ export function apply(ctx, config = {}) {
           }
           if (route === '/app-settings/sync-targets' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const targets = registry.setAppSettingsSyncTargets(body.spaceIds || [])
-            return sendJson(res, 200, { ok: true, appSettingsSyncTargets: targets })
+            const svc = await resolveTenantServices(req, body)
+            const requestedIds = Array.isArray(body.spaceIds) ? body.spaceIds : []
+            if (svc.isCloudScoped) {
+              for (const sid of requestedIds) {
+                const sp = svc.registry.get(sid)
+                if (!sp || sp.archived) {
+                  throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${sid}" not accessible`)
+                }
+              }
+            }
+            const targets = svc.registry.setAppSettingsSyncTargets(requestedIds)
+            return sendJson(res, 200, {
+              ok: true,
+              appSettingsSyncTargets: targets,
+              tenantScope: publicTenantScope(svc.tenantScope),
+            })
           }
           if (route === '/app-settings/sync' && req.method === 'POST') {
             const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const spaceIds = Array.isArray(body.spaceIds)
               ? body.spaceIds
-              : registry.getAppSettingsSyncTargets()
+              : svc.registry.getAppSettingsSyncTargets()
+            if (svc.isCloudScoped) {
+              for (const sid of spaceIds) {
+                const sp = svc.registry.get(sid)
+                if (!sp || sp.archived) {
+                  throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${sid}" not accessible`)
+                }
+              }
+            }
             if (body.saveTargets !== false && Array.isArray(body.spaceIds)) {
-              registry.setAppSettingsSyncTargets(body.spaceIds)
+              svc.registry.setAppSettingsSyncTargets(body.spaceIds)
             }
             const autoReloadRunning = body.autoReloadRunning === true
             const results = []
             for (const sid of spaceIds) {
-              const sp = registry.get(sid)
+              const sp = svc.registry.get(sid)
                 if (!sp || sp.archived) {results.push({spaceId:sid,ok:false,error:'Unavailable'}); continue}
                 try {
-                assertNoResident(mainHome,sid)
+                assertNoResident(svc.registry.mainHome,sid)
                 const syncRes = syncAppSettingsFromMain({
                   space: sp,
-                  mainHome,
+                  mainHome: svc.registry.mainHome,
                   installAnchor: installInfo.installAnchor,
                 })
                 let reloaded = false
@@ -1933,34 +2103,64 @@ export function apply(ctx, config = {}) {
               ok: true,
               syncedCount: results.filter((r) => r.ok).length,
               results,
-              appSettingsSyncTargets: registry.getAppSettingsSyncTargets(),
+              appSettingsSyncTargets: svc.registry.getAppSettingsSyncTargets(),
+              tenantScope: publicTenantScope(svc.tenantScope),
+            })
+          }
+          if (route === '/spaces/ensure-default' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            const ensured = svc.registry.ensureDefaultWorkspace({
+              tenantId: svc.tenantScope?.tenantId || null,
+              accountId: svc.tenantScope?.accountId || null,
+              ...(typeof body.name === 'string' && body.name.trim() ? { name: body.name.trim() } : {}),
+              ...(typeof body.defaultDir === 'string' && body.defaultDir.trim() ? { defaultDir: body.defaultDir.trim() } : {}),
+            })
+            svc.scenarioCatalog.ensureSeeded({ defaultWorkspace: ensured.workspace })
+            return sendJson(res, 200, {
+              ok: true,
+              created: ensured.created,
+              workspace: ensured.workspace,
+              workspaces: ensured.workspaces,
+              appSettingsSyncTargets: svc.registry.getAppSettingsSyncTargets(),
+              tenantScope: publicTenantScope(svc.tenantScope),
             })
           }
           if (route === '/spaces' && req.method === 'GET') {
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
+            if (url.searchParams.get('noAutoProvision') !== '1') {
+              ensureTenantBootstrap(svc)
+            }
             await hostManager.refreshActivity()
-            const records = registry.list({ includeArchived: true })
+            const records = svc.registry.list({ includeArchived: true })
             if (url.searchParams.get('runtime') === '1') {
               const spaces = records.map(({ id, name, archived }) => ({ id, name, archived, runtime: hostManager.getStatus(id) }))
-              return sendJson(res, 200, { ok: true, spaces })
+              return sendJson(res, 200, { ok: true, spaces, tenantScope: publicTenantScope(svc.tenantScope) })
             }
             const spaces = records.map((s) => ({
               ...s,
               runtime: hostManager.getStatus(s.id),
-              dirHealth: registry.checkDirectories(s.id),
-              disk: registry.measureSpaceDisk(s.id),
+              dirHealth: svc.registry.checkDirectories(s.id),
+              disk: svc.registry.measureSpaceDisk(s.id),
               ledgerSummary: readSpaceLedgerSummary(s),
             }))
-            return sendJson(res, 200, { ok: true, spaces })
+            return sendJson(res, 200, { ok: true, spaces, tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/spaces/create' && req.method === 'POST') {
             const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            const targetRegistry = svc.registry
+            const targetMainHome = targetRegistry.mainHome
             const modern=!!body.creationMode
-            const input=modern?prepareCreation({registry,mainHome,input:body,installAnchor}):body
+            const input=modern?prepareCreation({registry:targetRegistry,mainHome:targetMainHome,input:body,installAnchor}):body
             if(modern){
               Object.assign(input,policyPatch(input,input.instancePolicy))
               input.ledger={...input.ledger,autoInit:false}
             }
-            const space = registry.create(input)
+            const space = targetRegistry.create(input)
             let ledgerInit = null
             if (space.ledger?.autoInit !== false) {
               try {
@@ -1969,73 +2169,79 @@ export function apply(ctx, config = {}) {
             }
             const gen = generateSpaceProfile({
               space,
-              mainHome,
+              mainHome: targetMainHome,
               createSnapshot: false,
-              allSpaces: registry.list({ includeArchived: true }),
+              allSpaces: targetRegistry.list({ includeArchived: true }),
               installAnchor: config?.installAnchor,
             })
             let finalSpace = space
             if (gen.isolatedPortsChanged && gen.isolatedPorts) {
-              finalSpace = registry.update(space.id, { isolatedPorts: gen.isolatedPorts })
+              finalSpace = targetRegistry.update(space.id, { isolatedPorts: gen.isolatedPorts })
             }
             let appSettingsApplied = { appliedYaml: false, presetsRestored: 0 }
             if (modern) {
-              appSettingsApplied=finishCreation({registry,mainHome,space:finalSpace,input:body,installAnchor})
+              appSettingsApplied=finishCreation({registry:targetRegistry,mainHome:targetMainHome,space:finalSpace,input:body,installAnchor})
             } else if (body.includeTemplateAppSettings !== false) {
               const tplAppSettings = body.appSettings
-                || (body.templateRef ? registry.getTemplate(body.templateRef)?.appSettings : null)
+                || (body.templateRef ? targetRegistry.getTemplate(body.templateRef)?.appSettings : null)
               if (tplAppSettings) {
                 appSettingsApplied = applyTemplateAppSettings({
-                  mainHome,
+                  mainHome: targetMainHome,
                   spaceId: finalSpace.id,
                   appSettings: tplAppSettings,
                 })
               }
             }
-            const poolBindingsReplay = await replaySpacePoolBindings({ registry, mainHome, space: finalSpace, input: body, installAnchor }).catch(() => ({ applied: [], skipped: [] }))
+            const poolBindingsReplay = await replaySpacePoolBindings({ registry: targetRegistry, mainHome: targetMainHome, space: finalSpace, input: body, installAnchor }).catch(() => ({ applied: [], skipped: [] }))
             if (poolBindingsReplay.applied.length || poolBindingsReplay.skipped.length) {
               appSettingsApplied = { ...appSettingsApplied, poolBindings: poolBindingsReplay }
             }
             if (!['quick','copy'].includes(body.creationMode) && body.seedAbilities===true && !body.templateRef && !body.appSettings) {
-              try {appSettingsApplied.abilities=seedAbilities({mainHome,space:finalSpace})}
+              try {appSettingsApplied.abilities=seedAbilities({mainHome:targetMainHome,space:finalSpace})}
               catch {appSettingsApplied.abilities={ok:false}}
             }
             return sendJson(res, 200, { ok: true, space: finalSpace, ledgerInit, manifest: gen.manifest, appSettingsApplied })
           }
           if (route === '/spaces/update' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            assertNoResident(mainHome,body.id)
-            const before = registry.get(body.id)
-            let space = registry.update(body.id, body.patch || {})
+            const svc = await resolveTenantServices(req, body)
+            const targetRegistry = svc.registry
+            const targetMainHome = targetRegistry.mainHome
+            const before = targetRegistry.get(body.id)
+            if (svc.isCloudScoped && !before) {
+              throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.id}" not accessible`)
+            }
+            assertNoResident(targetMainHome,body.id)
+            let space = targetRegistry.update(body.id, body.patch || {})
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             let migration = null
             if (before && before.isolationMode !== space.isolationMode) {
               migration = migrateSpaceIsolationMode({
-                mainHome,
+                mainHome: targetMainHome,
                 space,
                 fromMode: before.isolationMode || 'normal',
                 toMode: space.isolationMode || 'normal',
-                allSpaces: registry.list({ includeArchived: true }),
+                allSpaces: targetRegistry.list({ includeArchived: true }),
                 installAnchor: installInfo.installAnchor,
               })
               if (migration.isolatedPortsChanged && migration.isolatedPorts) {
-                space = registry.update(space.id, { isolatedPorts: migration.isolatedPorts })
+                space = targetRegistry.update(space.id, { isolatedPorts: migration.isolatedPorts })
               }
             } else if (body.patch?.isolationOptions !== undefined) {
               const gen = generateSpaceProfile({
                 space,
-                mainHome,
+                mainHome: targetMainHome,
                 createSnapshot: true,
-                allSpaces: registry.list({ includeArchived: true }),
+                allSpaces: targetRegistry.list({ includeArchived: true }),
                 installAnchor: installInfo.installAnchor,
               })
               if (gen.isolatedPortsChanged && gen.isolatedPorts) {
-                space = registry.update(space.id, { isolatedPorts: gen.isolatedPorts })
+                space = targetRegistry.update(space.id, { isolatedPorts: gen.isolatedPorts })
               }
             } else if (body.patch?.allowedGroups !== undefined) {
               try {
                 syncWhitelistedMcpRowsToSpace({
-                  mainHome,
+                  mainHome: targetMainHome,
                   space,
                   installAnchor: installInfo.installAnchor,
                   updateManifest: true,
@@ -2272,54 +2478,80 @@ export function apply(ctx, config = {}) {
             return sendJson(res, resDel.ok ? 200 : 400, { ...resDel, reports })
           }
           if (route === '/team-board' && req.method === 'GET') {
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
+            const { ensured } = ensureTenantBootstrap(svc)
             const includeArchived = url.searchParams.get('includeArchived') === '1'
-            const aliases = teamBoard.listAliases().map((a) => ({
+            const aliases = svc.teamBoard.listAliases().map((a) => ({
               ...a,
               spaceRuntimeState: hostManager.getStatus(a.spaceId).state,
             }))
-            const tasks = teamBoard.listTasks({ includeArchived })
-            const settings = teamBoard.getSettings()
-            const spaces = registry.list({ includeArchived: false })
+            const tasks = svc.teamBoard.listTasks({ includeArchived })
+            const settings = svc.teamBoard.getSettings()
+            const spaces = svc.registry.list({ includeArchived: false })
             const effectiveBySpace = {}
-            for (const sp of spaces) effectiveBySpace[sp.id] = teamBoard.resolveEffectiveSettings(sp.id)
-            return sendJson(res, 200, { ok: true, aliases, tasks, settings, effectiveBySpace })
+            for (const sp of spaces) effectiveBySpace[sp.id] = svc.teamBoard.resolveEffectiveSettings(sp.id)
+            return sendJson(res, 200, {
+              ok: true,
+              aliases,
+              tasks,
+              settings,
+              effectiveBySpace,
+              defaultWorkspaceId: ensured.workspace?.id || null,
+              tenantScope: publicTenantScope(svc.tenantScope),
+            })
           }
           if (route === '/team-board/settings/global' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const settings = teamBoard.updateGlobalSettings(body?.settings || body || {})
-            return sendJson(res, 200, { ok: true, settings })
+            const svc = await resolveTenantServices(req, body)
+            const settings = svc.teamBoard.updateGlobalSettings(body?.settings || body || {})
+            return sendJson(res, 200, { ok: true, settings, tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/team-board/settings/space' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const resUpd = teamBoard.updateSpaceSettings(body?.spaceId, body?.override || {},{replace:true})
-            return sendJson(res, 200, { ok: true, ...resUpd })
+            const svc = await resolveTenantServices(req, body)
+            const resUpd = svc.teamBoard.updateSpaceSettings(body?.spaceId, body?.override || {},{replace:true})
+            return sendJson(res, 200, { ok: true, ...resUpd, tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/team-board/tasks/create' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const ownerSp = body?.ownerSpaceId ? registry.get(body.ownerSpaceId) : null
-            const task = teamBoard.createTask({
+            const svc = await resolveTenantServices(req, body)
+            const ownerSp = body?.ownerSpaceId ? svc.registry.get(body.ownerSpaceId) : null
+            if (svc.isCloudScoped && body?.ownerSpaceId && !ownerSp) {
+              throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.ownerSpaceId}" not accessible`)
+            }
+            const task = svc.teamBoard.createTask({
               ...body,
               ownerSpaceName: ownerSp?.name || body?.ownerSpaceName || null,
             })
-            return sendJson(res, 200, { ok: true, task, tasks: teamBoard.listTasks() })
+            return sendJson(res, 200, { ok: true, task, tasks: svc.teamBoard.listTasks(), tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/team-board/tasks/update' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const ownerSp = body?.patch?.ownerSpaceId ? registry.get(body.patch.ownerSpaceId) : null
-            const task = teamBoard.updateTask(body?.id || body?.taskId, {
+            const svc = await resolveTenantServices(req, body)
+            const ownerSp = body?.patch?.ownerSpaceId ? svc.registry.get(body.patch.ownerSpaceId) : null
+            if (svc.isCloudScoped && body?.patch?.ownerSpaceId && !ownerSp) {
+              throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.patch.ownerSpaceId}" not accessible`)
+            }
+            const task = svc.teamBoard.updateTask(body?.id || body?.taskId, {
               ...(body?.patch || {}),
               ...(ownerSp ? { ownerSpaceName: ownerSp.name } : {}),
             })
-            return sendJson(res, 200, { ok: true, task, tasks: teamBoard.listTasks() })
+            return sendJson(res, 200, { ok: true, task, tasks: svc.teamBoard.listTasks(), tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/team-board/tasks/archive-completed' && req.method === 'POST') {
-            const resArch = teamBoard.archiveCompletedTasks()
-            return sendJson(res, 200, { ...resArch, tasks: teamBoard.listTasks() })
+            const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            const resArch = svc.teamBoard.archiveCompletedTasks()
+            return sendJson(res, 200, { ...resArch, tasks: svc.teamBoard.listTasks(), tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/team-board/aliases/remove' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const resRem = teamBoard.removeAlias(body?.alias)
-            return sendJson(res, 200, { ...resRem, aliases: teamBoard.listAliases() })
+            const svc = await resolveTenantServices(req, body)
+            const resRem = svc.teamBoard.removeAlias(body?.alias)
+            return sendJson(res, 200, { ...resRem, aliases: svc.teamBoard.listAliases(), tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/spaces/keepalive' && req.method === 'POST') {
             const body = await readJsonBody(req)
@@ -2395,20 +2627,31 @@ export function apply(ctx, config = {}) {
           }
           if (route === '/spaces/archive' && req.method === 'POST') {
             const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            if (svc.isCloudScoped && !svc.registry.get(body.id)) {
+              throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.id}" not accessible`)
+            }
             if (body.archived) {
               await hostManager.assertInterruptible(body.id, true)
               await hostManager.stop(body.id)
             }
-            assertNoResident(mainHome,body.id)
-            const space = registry.setArchived(body.id, Boolean(body.archived))
+            assertNoResident(svc.registry.mainHome,body.id)
+            const space = svc.registry.setArchived(body.id, Boolean(body.archived))
             return sendJson(res, 200, { ok: true, space })
           }
           if (route === '/spaces/delete' && req.method === 'POST') {
             const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            if (svc.isCloudScoped) {
+              const target = svc.registry.get(body.id)
+              if (!target) {
+                throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.id}" not accessible`)
+              }
+            }
             await hostManager.assertInterruptible(body.id, true)
             await hostManager.stop(body.id, { force: true })
-            assertNoResident(mainHome,body.id)
-            const removed = registry.remove(body.id)
+            assertNoResident(svc.registry.mainHome,body.id)
+            const removed = svc.registry.remove(body.id)
             return sendJson(res, 200, removed)
           }
           if (route === '/spaces/relocate' && req.method === 'POST') {
@@ -2447,7 +2690,12 @@ export function apply(ctx, config = {}) {
           }
           return sendJson(res, 404, { ok: false, error: 'not found', route })
         } catch (err) {
-          return sendJson(res, 500, { ok: false, error: String(err?.message || err) })
+          const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500
+          return sendJson(res, status, {
+            ok: false,
+            ...(err?.code ? { code: err.code } : {}),
+            error: String(err?.message || err),
+          })
         }
       },
     }))

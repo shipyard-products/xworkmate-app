@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ensureDir, lossless, shortHash, writeJsonAtomic } from './fs-utils.js'
 import { workspacesDataRoot } from './paths.js'
+import { assertPathWithinTenant } from './tenant-workspace.js'
 
 const TEAM_BOARD_VERSION = 1
 
@@ -79,7 +80,11 @@ export function normalizePerSpaceTeamOverride(raw) {
   return out
 }
 
-export function teamBoardFilePath(mainHome) {
+export function teamBoardFilePath(mainHome, tenantScope = null) {
+  if (tenantScope?.teamsRoot) {
+    const teamsRoot = path.resolve(tenantScope.teamsRoot)
+    return assertPathWithinTenant(teamsRoot, path.join(teamsRoot, 'team-board.json'))
+  }
   return path.join(workspacesDataRoot(mainHome), 'team-board.json')
 }
 
@@ -105,7 +110,7 @@ function normalizeAliasKey(alias) {
 const snapshots = new WeakMap()
 const record = value => value && typeof value === 'object' && !Array.isArray(value)
 function boardSource(store) {
-  let dir = store.mainHome
+  let dir = store.storageRoot
   for (const part of ['', ...path.relative(dir,path.dirname(store.filePath)).split(path.sep)]) {
     dir = path.join(dir,part)
     const st = fs.lstatSync(dir,{throwIfNoEntry:false})
@@ -133,10 +138,23 @@ function validatePolicy(value, scoped = false) {
  * 跨空间智能体团队看板持久化管理器。
  */
 export class TeamBoardStore {
-  /** @param {string} mainHome */
-  constructor(mainHome) {
-    this.mainHome = path.resolve(mainHome)
-    this.filePath = teamBoardFilePath(this.mainHome)
+  /**
+   * @param {string} mainHome
+   * @param {object} [opts]
+   * @param {object | null} [opts.tenantScope]
+   */
+  constructor(mainHome, opts = {}) {
+    this.tenantScope = opts?.tenantScope || null
+    this.mainHome = path.resolve(mainHome || this.tenantScope?.teamsRoot || process.cwd())
+    this.filePath = teamBoardFilePath(this.mainHome, this.tenantScope)
+    this.storageRoot = this.tenantScope?.teamsRoot ? path.dirname(this.filePath) : this.mainHome
+  }
+
+  _matchesScope(item) {
+    if (!this.tenantScope) return true
+    if (item?.tenantId && item.tenantId !== this.tenantScope.tenantId) return false
+    if (item?.accountId && item.accountId !== this.tenantScope.accountId) return false
+    return true
   }
 
   load() {
@@ -291,7 +309,7 @@ export class TeamBoardStore {
 
   listAliases(filter = {}) {
     const doc = this.load()
-    let rows = Object.values(doc.aliases)
+    let rows = Object.values(doc.aliases).filter((a) => this._matchesScope(a))
     if (filter.spaceId) rows = rows.filter((a) => a.spaceId === filter.spaceId)
     rows.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
     return rows
@@ -301,7 +319,8 @@ export class TeamBoardStore {
     const key = normalizeAliasKey(alias)
     if (!key) return null
     const doc = this.load()
-    return Object.hasOwn(doc.aliases,key) ? doc.aliases[key] : null
+    const rec = Object.hasOwn(doc.aliases,key) ? doc.aliases[key] : null
+    return rec && this._matchesScope(rec) ? rec : null
   }
 
   upsertAlias(entry) {
@@ -332,6 +351,7 @@ export class TeamBoardStore {
       lastReplySnippet: entry.lastReplySnippet !== undefined
         ? String(entry.lastReplySnippet || '').slice(0, 260)
         : (prev?.lastReplySnippet || ''),
+      ...(this.tenantScope ? { tenantId: this.tenantScope.tenantId, accountId: this.tenantScope.accountId } : {}),
       createdAt: prev?.createdAt || now,
       updatedAt: now,
     }
@@ -387,7 +407,7 @@ export class TeamBoardStore {
 
   listTasks(filter = {}) {
     const doc = this.load()
-    let rows = this._decorateTasks(doc.tasks)
+    let rows = this._decorateTasks(doc.tasks).filter((t) => this._matchesScope(t))
     if (!filter.includeArchived && filter.status !== 'archived') rows = rows.filter((t) => t.status !== 'archived')
     if (filter.status) rows = rows.filter((t) => t.status === filter.status)
     if (filter.spaceId) rows = rows.filter((t) => t.ownerSpaceId === filter.spaceId)
@@ -398,7 +418,7 @@ export class TeamBoardStore {
 
   getTask(taskId) {
     const doc = this.load()
-    const decorated = this._decorateTasks(doc.tasks)
+    const decorated = this._decorateTasks(doc.tasks).filter((t) => this._matchesScope(t))
     return decorated.find((t) => t.id === taskId) || null
   }
 
@@ -420,6 +440,7 @@ export class TeamBoardStore {
       sessionId: input.sessionId ? String(input.sessionId).trim() : null,
       blockedBy: Array.isArray(input.blockedBy) ? [...new Set(input.blockedBy.map((x) => String(x || '').trim()).filter(Boolean))] : [],
       resultSummary: String(input.resultSummary || '').trim(),
+      ...(this.tenantScope ? { tenantId: this.tenantScope.tenantId, accountId: this.tenantScope.accountId } : {}),
       createdAt: now,
       updatedAt: now,
     }
