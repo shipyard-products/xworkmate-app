@@ -299,6 +299,32 @@ window.__ModuleLoader__.load({
       return '这次目录没有带上完整属性。再同步一次就能看到 LiteLLM model_info 里的字段。这里不提供修改。'
     }
 
+    function fetchRoleContext() {
+      return fetch('/api/xworkmate/me', { headers: { accept: 'application/json' } })
+        .then(function (res) {
+          if (!res.ok) return null
+          return res.json().catch(function () { return null })
+        })
+        .catch(function () { return null })
+    }
+
+    function fetchPersonalUsage() {
+      return fetch(ROUTE + '/usage', { headers: { accept: 'application/json' } })
+        .then(function (res) {
+          return res.json().then(function (body) {
+            if (!res.ok || !body || body.ok === false) {
+              throw new Error((body && body.error) || ('HTTP ' + res.status))
+            }
+            return body
+          })
+        })
+    }
+
+    function isAdminRoleDeniedError(err) {
+      var msg = err && err.message ? String(err.message) : String(err || '')
+      return msg.indexOf('admin_or_operator_role_required') >= 0
+    }
+
     function ResourcePage() {
       ensureStyle()
       var tabState = React.useState('litellm')
@@ -306,6 +332,8 @@ window.__ModuleLoader__.load({
       var statusState = React.useState('loading')
       var errorState = React.useState('')
       var revisionState = React.useState(0)
+      var roleInfoState = React.useState(null)
+      var usageState = React.useState(null)
       var tab = tabState[0]
       var setTab = tabState[1]
       var snapshot = snapshotState[0]
@@ -316,60 +344,126 @@ window.__ModuleLoader__.load({
       var setError = errorState[1]
       var revision = revisionState[0]
       var setRevision = revisionState[1]
+      var roleInfo = roleInfoState[0]
+      var setRoleInfo = roleInfoState[1]
+      var usageData = usageState[0]
+      var setUsageData = usageState[1]
+      var isTenantReadOnly = Boolean(roleInfo && roleInfo.authenticated === true && roleInfo.isAdminOrOperator === false)
 
       React.useEffect(function () {
         var cancelled = false
         setStatus('loading')
-        request('state').then(function (body) {
+        setError('')
+        function loadTenantUsage(info) {
+          setRoleInfo(info)
+          setSnapshot(null)
+          setTab('spend')
+          return fetchPersonalUsage().then(function (usageBody) {
+            if (cancelled) return
+            setUsageData(usageBody)
+            setError('')
+            setStatus('readonly')
+          }).catch(function () {
+            if (cancelled) return
+            setUsageData(null)
+            setError('')
+            setStatus('readonly')
+          })
+        }
+        fetchRoleContext().then(function (info) {
           if (cancelled) return
-          setSnapshot(body)
-          setError('')
-          setStatus('ready')
-        }).catch(function (err) {
-          if (cancelled) return
-          setError(err.message)
-          setStatus('error')
+          if (info && info.authenticated === true && info.isAdminOrOperator === false) {
+            return loadTenantUsage(info)
+          }
+          if (info) setRoleInfo(info)
+          return request('state').then(function (body) {
+            if (cancelled) return
+            setSnapshot(body)
+            setError('')
+            setStatus('ready')
+          }).catch(function (err) {
+            if (cancelled) return
+            if (isAdminRoleDeniedError(err)) {
+              return loadTenantUsage(info || { authenticated: true, role: 'tenant', isAdminOrOperator: false })
+            }
+            setError(err.message)
+            setStatus('error')
+          })
         })
         return function () { cancelled = true }
       }, [revision])
 
       function reload() { setRevision(function (value) { return value + 1 }) }
 
-      var tabs = [
-        ['litellm', 'LiteLLM'],
-        ['models', '模型'],
-        ['mcp', 'MCP'],
-        ['skills', 'Skill'],
-        ['spend', '消耗'],
-      ]
+      var tabs = isTenantReadOnly
+        ? [['spend', '个人消耗 / 配额']]
+        : [
+            ['litellm', 'LiteLLM'],
+            ['models', '模型'],
+            ['mcp', 'MCP'],
+            ['skills', 'Skill'],
+            ['spend', '消耗'],
+          ]
+
+      var activeTab = isTenantReadOnly ? 'spend' : tab
 
       return h('div', { className: 'urc-root' },
         h('div', { className: 'urc-page' },
           h('header', { className: 'urc-sticky' },
             h('p', { className: 'urc-kicker' }, 'LiteLLM资源中心'),
-            h('h1', { className: 'urc-title' }, '统一管理网关、MCP 和技能'),
-            h('p', { className: 'urc-sub' }, '先连接网关。之后用开关安装，关掉就移除。'),
+            h('h1', { className: 'urc-title' }, isTenantReadOnly ? '个人消耗与配额' : '统一管理网关、MCP 和技能'),
+            h('p', { className: 'urc-sub' }, isTenantReadOnly
+              ? '当前账号为普通租户视图，仅展示个人只读用量与配额摘要。'
+              : '先连接网关。之后用开关安装，关掉就移除。'),
             h('div', { className: 'urc-tabs', role: 'tablist' }, tabs.map(function (item) {
               return h('button', {
                 key: item[0],
                 type: 'button',
                 className: 'urc-tab',
                 role: 'tab',
-                'aria-selected': tab === item[0] ? 'true' : 'false',
+                'aria-selected': activeTab === item[0] ? 'true' : 'false',
                 onClick: function () { setTab(item[0]) },
               }, item[1])
             }))),
           h(Banner, { text: error }),
-          status === 'loading' && !snapshot ? h('p', { className: 'urc-empty' }, '正在读取本机资源…') : null,
-          snapshot && tab === 'litellm' ? h(LiteLLMTab, { snapshot: snapshot, reload: reload }) : null,
-          snapshot && tabGate(snapshot, tab) ? h(GatewayGate, {
-            mode: tabGate(snapshot, tab),
+          status === 'loading' && !snapshot && !isTenantReadOnly ? h('p', { className: 'urc-empty' }, '正在读取资源状态…') : null,
+          isTenantReadOnly ? h(TenantReadOnlyUsagePanel, { roleInfo: roleInfo, usageData: usageData, reload: reload }) : null,
+          !isTenantReadOnly && snapshot && activeTab === 'litellm' ? h(LiteLLMTab, { snapshot: snapshot, reload: reload }) : null,
+          !isTenantReadOnly && snapshot && tabGate(snapshot, activeTab) ? h(GatewayGate, {
+            mode: tabGate(snapshot, activeTab),
             onOpen: function () { setTab('litellm') },
           }) : null,
-          snapshot && tab === 'models' && !tabGate(snapshot, tab) ? h(ModelsTab, { snapshot: snapshot, reload: reload }) : null,
-          snapshot && tab === 'mcp' && !tabGate(snapshot, tab) ? h(McpTab, { snapshot: snapshot, reload: reload }) : null,
-          snapshot && tab === 'skills' && !tabGate(snapshot, tab) ? h(SkillTab, { snapshot: snapshot, reload: reload }) : null,
-          snapshot && tab === 'spend' && !tabGate(snapshot, tab) ? h(SpendTab, { snapshot: snapshot }) : null))
+          !isTenantReadOnly && snapshot && activeTab === 'models' && !tabGate(snapshot, activeTab) ? h(ModelsTab, { snapshot: snapshot, reload: reload }) : null,
+          !isTenantReadOnly && snapshot && activeTab === 'mcp' && !tabGate(snapshot, activeTab) ? h(McpTab, { snapshot: snapshot, reload: reload }) : null,
+          !isTenantReadOnly && snapshot && activeTab === 'skills' && !tabGate(snapshot, activeTab) ? h(SkillTab, { snapshot: snapshot, reload: reload }) : null,
+          !isTenantReadOnly && snapshot && activeTab === 'spend' && !tabGate(snapshot, activeTab) ? h(SpendTab, { snapshot: snapshot }) : null))
+    }
+
+    function TenantReadOnlyUsagePanel(props) {
+      var usage = (props.usageData && props.usageData.usage) || null
+      var email = (props.roleInfo && props.roleInfo.email) || (usage && usage.userId) || '当前账号'
+      var budgetLabel = usage && typeof usage.maxBudgetUsd === 'number' ? money(usage.maxBudgetUsd) : '由租户配额策略管理'
+      var spendLabel = usage && typeof usage.spendUsd === 'number' ? money(usage.spendUsd) : '$0.00'
+      var dailyLabel = usage && typeof usage.dailySpendUsd === 'number' ? money(usage.dailySpendUsd) : '$0.00'
+      var reachableLabel = usage && usage.gatewayReachable ? '已连接网关' : '网关暂未配置或离线'
+      return h('div', null,
+        h('div', { className: 'urc-banner', role: 'status' },
+          '当前账号为普通租户（只读视图）。修改 LiteLLM 网关、模型目录、MCP 或技能配置需要管理员（admin）或运维（operator）角色。'),
+        h('div', { className: 'urc-kpis' },
+          h(Kpi, { label: '累计消耗', value: spendLabel }),
+          h(Kpi, { label: '今日消耗', value: dailyLabel }),
+          h(Kpi, { label: '预算上限', value: budgetLabel })),
+        h('section', { className: 'urc-card' },
+          h('h2', null, '账号与网关状态'),
+          h('div', { className: 'urc-row' },
+            h('div', null,
+              h('div', { className: 'urc-name' }, email),
+              h('div', { className: 'urc-meta' }, '角色：' + ((props.roleInfo && props.roleInfo.role) || 'tenant') + ' · 状态：' + reachableLabel)),
+            h('div', { className: 'urc-tools' },
+              h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, '刷新'))),
+          usage && (usage.rpmLimit != null || usage.tpmLimit != null) ? h('p', { className: 'urc-meta' },
+            '速率限制：RPM ' + (usage.rpmLimit != null ? usage.rpmLimit : '不限') + ' · TPM ' + (usage.tpmLimit != null ? usage.tpmLimit : '不限')) : null,
+          h('p', { className: 'urc-desc' }, '如需开通网关管理或模型/MCP 配置权限，请联系平台管理员在身份系统授予 admin / operator 角色。')))
     }
 
     function tabGate(snapshot, tab) {
@@ -383,7 +477,7 @@ window.__ModuleLoader__.load({
       var off = props.mode === 'off'
       return h('section', { className: 'urc-card' },
         h('h2', null, off ? '网关已关闭' : '还没连接网关'),
-        h('p', { className: 'urc-desc' }, off ? '打开网关之后，这里才会列出内容。' : '先在 LiteLLM 里填地址和虚拟钥匙，点连接。'),
+        h('p', { className: 'urc-desc' }, off ? '管理员打开网关之后，这里才会列出模型、MCP 和技能内容。' : '当前网关尚未配置。请填写网关地址与虚拟钥匙后点击连接，即可管理模型、MCP 和技能。'),
         h('div', { className: 'urc-tools', style: { marginTop: 12 } },
           h('button', {
             type: 'button',

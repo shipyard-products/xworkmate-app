@@ -6,6 +6,7 @@ import {
   buildLoginRedirectUrl,
   getVerifiedCloudSsoSession,
   isIdentityAllowed,
+  normalizeUserRole,
   parseCookieValue,
   resolveReverseSsoConfig,
   verifyDesktopOrCloudSso,
@@ -19,6 +20,7 @@ const BASE_CONFIG: ReverseSsoConfig = {
   publicUrl: 'https://xworkmate-remote-desktop.svc.plus',
   allowedEmails: [],
   allowedRoles: [],
+  adminEmails: [],
   frameAncestors: ["'self'", 'https://console.svc.plus', 'https://xworkmate.svc.plus'],
   cacheTtlMs: 30_000,
   requestTimeoutMs: 5_000,
@@ -121,6 +123,39 @@ describe('reverse-sso helpers', () => {
     expect(
       resolveReverseSsoConfig({ DSH_FRAME_ANCESTORS: "'self', https://console.svc.plus" }).frameAncestors,
     ).toEqual(["'self'", 'https://console.svc.plus'])
+    expect(resolveReverseSsoConfig({}).adminEmails).toEqual([])
+    expect(
+      resolveReverseSsoConfig({ XWORKMATE_CLOUD_ADMIN_EMAILS: ' Owner@Svc.Plus , ops@svc.plus ' }).adminEmails,
+    ).toEqual(['owner@svc.plus', 'ops@svc.plus'])
+    expect(
+      resolveReverseSsoConfig({ DSH_ACCOUNTS_SSO_ADMIN_EMAILS: 'legacy-env@svc.plus' }).adminEmails,
+    ).toEqual(['legacy-env@svc.plus'])
+  })
+
+  it('normalizes user role strictly from role, roles, groups, and explicit adminEmails allowlist', () => {
+    expect(normalizeUserRole({ role: 'user', groups: ['User', 'segment:quota:plus-20gb'] })).toBe('tenant')
+    expect(normalizeUserRole({ role: 'user', groups: ['admin'] })).toBe('admin')
+    expect(normalizeUserRole({ role: 'user', groups: ['Platform-Admin'] })).toBe('admin')
+    expect(normalizeUserRole({ role: 'user', groups: ['System-Admin'] })).toBe('admin')
+    expect(normalizeUserRole({ role: 'user', groups: ['Administrator'] })).toBe('admin')
+    expect(normalizeUserRole({ role: 'user', groups: ['operator'] })).toBe('operator')
+    expect(normalizeUserRole({ role: 'user', groups: ['platform-operator'] })).toBe('operator')
+    // Allowlist matches case-insensitively and fails closed when unset or non-matching.
+    expect(
+      normalizeUserRole(
+        { email: 'owner@svc.plus', role: 'user', groups: ['User'] },
+        ['owner@svc.plus'],
+      ),
+    ).toBe('admin')
+    expect(
+      normalizeUserRole(
+        { email: 'member@svc.plus', role: 'user', groups: ['User', 'segment:quota:plus-20gb'] },
+        ['owner@svc.plus'],
+      ),
+    ).toBe('tenant')
+    expect(
+      normalizeUserRole({ email: 'owner@svc.plus', role: 'user' }, []),
+    ).toBe('tenant')
   })
 })
 
@@ -277,6 +312,45 @@ describe('applyReverseSsoMiddleware', () => {
     expect(litellmOk.next).toHaveBeenCalledTimes(1)
     const mcpOk = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=admin_tok' } })
     expect(mcpOk.next).toHaveBeenCalledTimes(1)
+  })
+
+  it('recognizes groups and XWORKMATE_CLOUD_ADMIN_EMAILS without elevating regular tenant users', async () => {
+    const { ctx, dispatch } = createFakeCtx()
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      const cookie = String((init?.headers as Record<string, string>)?.cookie ?? '')
+      if (cookie.includes('group_admin')) {
+        return new Response(JSON.stringify({ user: { email: 'ga@svc.plus', role: 'user', groups: ['platform-admin'] } }), { status: 200 })
+      }
+      if (cookie.includes('group_ops')) {
+        return new Response(JSON.stringify({ user: { email: 'ops@svc.plus', role: 'user', groups: ['operator'] } }), { status: 200 })
+      }
+      if (cookie.includes('allowlisted')) {
+        return new Response(JSON.stringify({ user: { email: 'designated@svc.plus', role: 'user', groups: ['User'] } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ user: { email: 'plain@svc.plus', role: 'user', groups: ['User', 'segment:quota:plus-20gb'] } }), { status: 200 })
+    })
+    applyReverseSsoMiddleware(ctx, {
+      config: { ...BASE_CONFIG, adminEmails: ['designated@svc.plus'] },
+      fetchFn: fetchFn as unknown as typeof fetch,
+    })
+
+    // Regular user with segment group MUST remain tenant and get 403 on config routes.
+    const plainMe = await dispatch({ method: 'GET', url: '/api/xworkmate/me', headers: { cookie: 'xc_session=plain_tok' } })
+    expect(JSON.parse(plainMe.body)).toMatchObject({ role: 'tenant', isAdminOrOperator: false })
+    const plainState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=plain_tok' } })
+    expect(plainState.status).toBe(403)
+    const plainMcp = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=plain_tok' } })
+    expect(plainMcp.status).toBe(403)
+
+    // Group-based admin / operator and explicit adminEmails allowlist pass.
+    const gaState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=group_admin_tok' } })
+    expect(gaState.next).toHaveBeenCalledTimes(1)
+    const opsMcp = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=group_ops_tok' } })
+    expect(opsMcp.next).toHaveBeenCalledTimes(1)
+    const allowMe = await dispatch({ method: 'GET', url: '/api/xworkmate/me', headers: { cookie: 'xc_session=allowlisted_tok' } })
+    expect(JSON.parse(allowMe.body)).toMatchObject({ role: 'admin', isAdminOrOperator: true })
+    const allowState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=allowlisted_tok' } })
+    expect(allowState.next).toHaveBeenCalledTimes(1)
   })
 
   it('attaches verified Cloud SSO session onto plugin/sync host routes and verifies via verifyDesktopOrCloudSso', async () => {
