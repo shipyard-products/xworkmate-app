@@ -17,7 +17,7 @@ const session: SessionMetadata = {
 test('analytics prices a session with the shared estimate', () => {
   const report = aggregateSessions([session], 30, at + 1_000)
   assert.equal(report.models.length, 1)
-  assert.ok(Math.abs((report.models[0]?.cost ?? 0) - 0.3) < 1e-9)
+  assert.ok(Math.abs((report.models[0]?.cost ?? 0) - 1.5) < 1e-9)
   assert.equal(report.models[0]?.priced, true)
 })
 

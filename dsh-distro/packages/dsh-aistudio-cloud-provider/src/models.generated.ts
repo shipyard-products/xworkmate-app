@@ -1,5 +1,8 @@
 // Generated for Google AI Studio provider (https://generativelanguage.googleapis.com/v1beta/openai/models)
-// Curated baseline catalog verified against live Google AI Studio OpenAI-compatible API.
+// Curated baseline catalog updated against official ai.google.dev docs/pricing (no live API key available in this environment).
+// Gemini 4 & Helium models reflect 95% implicit context caching discount (cacheRead = 0.05 * input).
+// gemini-3.8-flash reflects Jan 1 2027 standard rate ($1.50/$7.50 per 1M).
+// gemini-4-argon is deprecated upstream and auto-routes to gemini-4-carbon at Carbon rates.
 
 export type AiStudioTransport = 'native' | 'openai-chat'
 export type NvidiaCloudTransport = AiStudioTransport
@@ -77,6 +80,21 @@ export const GENERATED_MODELS: Record<string, AiStudioModelMeta> = {
     defaultReasoning: 'low',
     cost: { input: 0.1, output: 0.4, cacheRead: 0.025 },
   },
+  'gemini-helium': {
+    id: 'gemini-helium',
+    name: 'Gemini Helium',
+    transport: 'openai-chat',
+    contextWindow: 1_048_576,
+    maxTokens: 65_536,
+    input: ['text', 'image'],
+    reasoning: ['off', 'low', 'medium', 'high'],
+    reasoningToggle: true,
+    tools: true,
+    free: false,
+    available: true,
+    defaultReasoning: 'medium',
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.075 },
+  },
   'gemini-4-hydrogen': {
     id: 'gemini-4-hydrogen',
     name: 'Gemini 4 Hydrogen',
@@ -90,7 +108,7 @@ export const GENERATED_MODELS: Record<string, AiStudioModelMeta> = {
     free: false,
     available: true,
     defaultReasoning: 'medium',
-    cost: { input: 0.3, output: 2.5, cacheRead: 0.075 },
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.075 },
   },
   'gemini-4-neon': {
     id: 'gemini-4-neon',
@@ -105,7 +123,7 @@ export const GENERATED_MODELS: Record<string, AiStudioModelMeta> = {
     free: false,
     available: true,
     defaultReasoning: 'medium',
-    cost: { input: 1.25, output: 10.0, cacheRead: 0.3125 },
+    cost: { input: 3.0, output: 15.0, cacheRead: 0.15 },
   },
   'gemini-4-carbon': {
     id: 'gemini-4-carbon',
@@ -120,7 +138,22 @@ export const GENERATED_MODELS: Record<string, AiStudioModelMeta> = {
     free: false,
     available: true,
     defaultReasoning: 'medium',
-    cost: { input: 1.25, output: 10.0, cacheRead: 0.3125 },
+    cost: { input: 4.0, output: 20.0, cacheRead: 0.2 },
+  },
+  'gemini-4-argon': {
+    id: 'gemini-4-argon',
+    name: 'Gemini 4 Argon (Deprecated → Carbon)',
+    transport: 'openai-chat',
+    contextWindow: 1_048_576,
+    maxTokens: 65_536,
+    input: ['text', 'image'],
+    reasoning: ['off', 'low', 'medium', 'high'],
+    reasoningToggle: true,
+    tools: true,
+    free: false,
+    available: true,
+    defaultReasoning: 'medium',
+    cost: { input: 4.0, output: 20.0, cacheRead: 0.2 },
   },
   'gemini-pro-latest': {
     id: 'gemini-pro-latest',
@@ -210,7 +243,7 @@ export const GENERATED_MODELS: Record<string, AiStudioModelMeta> = {
     free: false,
     available: true,
     defaultReasoning: 'low',
-    cost: { input: 0.3, output: 2.5, cacheRead: 0.075 },
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.375 },
   },
   'gemma-4-31b-it': {
     id: 'gemma-4-31b-it',
