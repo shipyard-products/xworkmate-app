@@ -915,6 +915,35 @@
         "panel-ai-workspace-cloud-web",
         "xworkmate-web-canary-cohort"
       ]
+    },
+    {
+      "name": "@ai-workspace-lab/dsh-env-sync",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-env-sync",
+      "distroPackageDir": "packages/dsh-env-sync",
+      "builtIn": false,
+      "enabled": false,
+      "userToggleable": true,
+      "removable": true,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "flagKeys": [
+        "xworkmate-env-sync-enabled"
+      ]
     }
   ]
 }

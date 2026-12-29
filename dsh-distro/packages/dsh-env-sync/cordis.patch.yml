@@ -1,0 +1,7 @@
+- insert:
+    - id: env-sync
+      name: "@ai-workspace-lab/dsh-env-sync"
+      config:
+        enabled: false
+        featureFlagKey: "xworkmate_env_sync_enabled"
+        vaultEnv: "prod"

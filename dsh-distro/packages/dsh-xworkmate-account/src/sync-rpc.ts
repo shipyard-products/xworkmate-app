@@ -3,8 +3,8 @@ import { AccountsSvcPlusError } from './accounts-client.js'
 import type { ManagedBridgeAuth } from './types.js'
 import { redactSecrets, validateServiceUrl } from './url-policy.js'
 
-const SYNC_METHOD_PREFIX = 'xworkmate.sync.'
-const VALID_SYNC_METHOD_RE = /^xworkmate\.sync\.[a-z0-9]+(?:\.[a-z0-9_-]+)*$/
+const SYNC_METHOD_PREFIXES = ['xworkmate.sync.', 'xworkmate.env.'] as const
+const VALID_SYNC_METHOD_RE = /^xworkmate\.(?:sync|env)\.[a-z0-9]+(?:\.[a-z0-9_-]+)*$/
 const FORBIDDEN_BRIDGE_PATH_RE = /\/(?:acp-server|gateway)(?:\/|$)/i
 const DEFAULT_SYNC_TIMEOUT_MS = 15_000
 
@@ -65,11 +65,12 @@ export async function invokeManagedBridgeSync<T>(
   options: InvokeManagedBridgeSyncOptions = {},
 ): Promise<T> {
   const trimmedMethod = method.trim()
-  if (!trimmedMethod.startsWith(SYNC_METHOD_PREFIX) || !VALID_SYNC_METHOD_RE.test(trimmedMethod)) {
+  const hasAllowedPrefix = SYNC_METHOD_PREFIXES.some((prefix) => trimmedMethod.startsWith(prefix))
+  if (!hasAllowedPrefix || !VALID_SYNC_METHOD_RE.test(trimmedMethod)) {
     throw new AccountsSvcPlusError({
       statusCode: 400,
       errorCode: 'invalid_sync_method',
-      message: `Cloud sync method must start with "${SYNC_METHOD_PREFIX}"`,
+      message: 'Cloud sync method must start with "xworkmate.sync." or "xworkmate.env."',
       knownSecrets: [auth.bridgeToken],
     })
   }

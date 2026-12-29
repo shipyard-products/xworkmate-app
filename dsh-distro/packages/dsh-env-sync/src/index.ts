@@ -1,0 +1,82 @@
+import type { Context } from '@deepseek-ai/cordis'
+import Schema from '@deepseek-ai/schemastery'
+import { applyEnvSyncRoutes } from './routes.js'
+import { EnvSyncService } from './service.js'
+import { DEFAULT_FEATURE_FLAG_KEY, DEFAULT_VAULT_ENV, type EnvSyncConfig } from './types.js'
+
+export const name = '@ai-workspace-lab/dsh-env-sync'
+
+export const Config = Schema.object({
+  enabled: Schema.boolean().default(false),
+  featureFlagKey: Schema.string().default(DEFAULT_FEATURE_FLAG_KEY),
+  vaultEnv: Schema.string().default(DEFAULT_VAULT_ENV),
+  deviceId: Schema.string(),
+  secretKeys: Schema.array(Schema.string()),
+})
+
+export function apply(ctx: Context, config: Partial<EnvSyncConfig> = {}): void {
+  const service = new EnvSyncService(ctx, config)
+
+  const tryRegisterRoutes = () => {
+    const dispose = applyEnvSyncRoutes(ctx, { service })
+    ctx.effect(() => dispose, 'dsh-env-sync: routes')
+  }
+
+  let registeredImmediately = false
+  try {
+    const getter = (ctx as unknown as { get?: (key: string) => unknown }).get
+    if (typeof getter === 'function' && getter.call(ctx, 'webServer')) {
+      tryRegisterRoutes()
+      registeredImmediately = true
+    }
+  } catch {
+    // webServer not yet available; wait via ctx.inject.
+  }
+
+  if (!registeredImmediately) {
+    const injectFn = (ctx as unknown as { inject?: (deps: string[], cb: (c: Context) => void) => void }).inject
+    if (typeof injectFn === 'function') {
+      injectFn.call(ctx, ['webServer'], (scopedCtx) => {
+        const dispose = applyEnvSyncRoutes(scopedCtx, { service })
+        scopedCtx.effect(() => dispose, 'dsh-env-sync: routes')
+      })
+    }
+  }
+}
+
+export { EnvSyncService, resolveAccountService, type EnvSyncCallOptions, type EnvSyncServiceDeps } from './service.js'
+export { applyEnvSyncRoutes, type EnvSyncRouteOptions } from './routes.js'
+export {
+  CLOUD_SSO_SESSION_SYMBOL,
+  createCloudWebAccountResolver,
+  getVerifiedCloudSsoSession,
+  parseCookieValue,
+  type CloudWebAccountResolver,
+  type CloudWebAccountResolverOptions,
+  type CloudWebResolvedAccount,
+} from './cloud-web-bridge.js'
+export {
+  EnvSyncError,
+  assertZeroSecretsInInventory,
+  buildVaultSecretPath,
+  isCredentialedGitRemote,
+  isUnnormalizedAbsolutePath,
+  normalizeLogicalPath,
+  redactSecrets,
+  sanitizeGitRemote,
+} from './sanitizer.js'
+export {
+  DEFAULT_CLI_ALLOWLIST,
+  DEFAULT_SECRET_REF_KEYS,
+  extractVersionString,
+  scanAllowlistedClis,
+  scanInstalledSkills,
+  scanLocalEnvInventory,
+  scanRegisteredWorkspaces,
+  scanSecretKeyPresenceRefs,
+  type CliToolSpec,
+  type EnvScanOptions,
+  type ExecCommandFn,
+  type RegisteredWorkspaceInput,
+} from './scanner.js'
+export * from './types.js'
