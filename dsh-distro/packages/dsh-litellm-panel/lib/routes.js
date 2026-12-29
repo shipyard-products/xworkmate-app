@@ -142,7 +142,16 @@ export function createHandler(deps) {
 }
 
 export async function handle(req, res, deps) {
-  if (!isLoopback(req)) {
+  const remoteAddr = req.socket && req.socket.remoteAddress
+  const isLoopbackPeer = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1'
+  const verifiedSso = req[Symbol.for('xworkmate.cloudSsoSession')]
+  const isVerifiedCloudAdmin = Boolean(
+    isLoopbackPeer
+    && verifiedSso
+    && verifiedSso.authenticated === true
+    && (verifiedSso.role === 'admin' || verifiedSso.role === 'operator'),
+  )
+  if (!isLoopback(req) && !isVerifiedCloudAdmin) {
     send(res, 403, { ok: false, error: '只接受本机页面' })
     return
   }
