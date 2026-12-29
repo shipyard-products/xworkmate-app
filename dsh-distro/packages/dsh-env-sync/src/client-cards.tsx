@@ -1,7 +1,10 @@
-import type {
-  EnvDiffResult,
-  EnvReconcilePlan,
-  EnvSyncStatusPayload,
+import {
+  ALLOWED_VAULT_CATEGORIES,
+  type EnvDiffResult,
+  type EnvReconcilePlan,
+  type EnvSyncStatusPayload,
+  type VaultSecretCategory,
+  type VaultSecretMetadata,
 } from './types.js'
 
 export function StatusBadge({
@@ -411,6 +414,143 @@ export function EnvSyncReconcilePlanCard({
             </button>
           </div>
         </div>
+      )}
+    </div>
+  )
+}
+
+export function EnvSyncVaultCard({
+  status,
+  vaultKeys,
+  category,
+  keyName,
+  secretValue,
+  busy,
+  onCategoryChange,
+  onKeyNameChange,
+  onSecretValueChange,
+  onRefreshKeys,
+  onWriteSecret,
+  onDeleteKey,
+}: {
+  readonly status: EnvSyncStatusPayload
+  readonly vaultKeys: readonly VaultSecretMetadata[]
+  readonly category: VaultSecretCategory
+  readonly keyName: string
+  readonly secretValue: string
+  readonly busy: boolean
+  readonly onCategoryChange: (next: VaultSecretCategory) => void
+  readonly onKeyNameChange: (next: string) => void
+  readonly onSecretValueChange: (next: string) => void
+  readonly onRefreshKeys: () => void
+  readonly onWriteSecret: () => void
+  readonly onDeleteKey: (category: VaultSecretCategory, key: string) => void
+}) {
+  return (
+    <div
+      data-testid="env-sync-vault-card"
+      style={{
+        padding: 10,
+        borderRadius: 8,
+        border: '1px solid rgba(128,128,128,0.25)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        fontSize: 12,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <strong>Vault KV (Zero-Disk · Per-Account)</strong>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <StatusBadge label={`env: ${status.vaultEnv}`} tone="info" />
+          <StatusBadge
+            testId="env-sync-vault-flag-badge"
+            label={status.vaultUserKvEnabled ? 'KV Enabled' : 'KV Disabled'}
+            tone={status.vaultUserKvEnabled ? 'ok' : 'muted'}
+          />
+        </div>
+      </div>
+
+      {!status.vaultUserKvEnabled ? (
+        <div data-testid="env-sync-vault-disabled-note" style={{ opacity: 0.8 }}>
+          个人 Vault KV 凭据托管已关闭。启用功能开关 <code>{status.vaultUserKvFlagKey}</code> 后可查看键名状态并写入（严禁回显明文或落盘）。
+        </div>
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              data-testid="env-sync-vault-category-select"
+              value={category}
+              onChange={(event) => onCategoryChange(event.currentTarget.value as VaultSecretCategory)}
+            >
+              {ALLOWED_VAULT_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              data-testid="env-sync-vault-refresh-btn"
+              disabled={busy || !status.connected}
+              onClick={onRefreshKeys}
+            >
+              刷新键列表
+            </button>
+          </div>
+
+          {vaultKeys.length > 0 ? (
+            <ul data-testid="env-sync-vault-key-list" style={{ margin: 0, paddingLeft: 16 }}>
+              {vaultKeys.map((item) => (
+                <li
+                  key={`${item.category}:${item.key}`}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}
+                >
+                  <code>{item.key}</code>
+                  <StatusBadge
+                    label={item.configured ? 'configured' : 'missing'}
+                    tone={item.configured ? 'ok' : 'warn'}
+                  />
+                  <button
+                    type="button"
+                    data-testid={`env-sync-vault-delete-${item.key}`}
+                    disabled={busy || !status.connected}
+                    onClick={() => onDeleteKey(item.category, item.key)}
+                    style={{ fontSize: 11 }}
+                  >
+                    删除
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div style={{ opacity: 0.7 }}>当前分类暂无已托管键名。</div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, alignItems: 'center' }}>
+            <input
+              type="text"
+              data-testid="env-sync-vault-key-input"
+              placeholder="KEY_NAME (如 OPENAI_API_KEY)"
+              value={keyName}
+              onChange={(event) => onKeyNameChange(event.currentTarget.value)}
+            />
+            <input
+              type="password"
+              data-testid="env-sync-vault-value-input"
+              autoComplete="new-password"
+              placeholder="Secret value (写入后立即清空)"
+              value={secretValue}
+              onChange={(event) => onSecretValueChange(event.currentTarget.value)}
+            />
+            <button
+              type="button"
+              data-testid="env-sync-vault-put-btn"
+              disabled={busy || !status.connected || !keyName.trim() || !secretValue.trim()}
+              onClick={onWriteSecret}
+            >
+              写入 Vault KV
+            </button>
+          </div>
+        </>
       )}
     </div>
   )

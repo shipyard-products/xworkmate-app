@@ -25,6 +25,7 @@ import {
   DEFAULT_FEATURE_FLAG_KEY,
   DEFAULT_RECONCILE_FLAG_KEY,
   DEFAULT_VAULT_ENV,
+  DEFAULT_VAULT_USER_KV_FLAG_KEY,
   type DesiredEnvGetResponse,
   type DesiredEnvUpsertRequest,
   type DesiredEnvUpsertResponse,
@@ -41,7 +42,14 @@ import {
   type EnvSyncStatusPayload,
   type RuntimeEdition,
   type SvcPlusAccountLike,
+  type VaultSecretDeleteRequest,
+  type VaultSecretDeleteResponse,
+  type VaultSecretListResponse,
+  type VaultSecretPutRequest,
+  type VaultSecretPutResponse,
+  type VaultTokenExchangeResponse,
 } from './types.js'
+import { EnvSyncVaultClient, assertValidVaultEnv } from './vault-client.js'
 
 const DEFAULT_RECONCILE_TIMEOUT_MS = 180_000
 
@@ -150,7 +158,9 @@ function normalizeBridgeError(error: unknown, knownSecrets: readonly string[]): 
 }
 
 export class EnvSyncService extends Service {
-  readonly #config: Required<Pick<EnvSyncConfig, 'featureFlagKey' | 'reconcileFlagKey' | 'vaultEnv'>> & EnvSyncConfig
+  readonly #config: Required<
+    Pick<EnvSyncConfig, 'featureFlagKey' | 'reconcileFlagKey' | 'vaultUserKvFlagKey' | 'vaultEnv'>
+  > & EnvSyncConfig
   readonly #deps: EnvSyncServiceDeps
   readonly #env: Readonly<Record<string, string | undefined>>
   #lastScanAt: string | null = null
@@ -171,6 +181,7 @@ export class EnvSyncService extends Service {
       ...config,
       featureFlagKey: (config.featureFlagKey ?? '').trim() || DEFAULT_FEATURE_FLAG_KEY,
       reconcileFlagKey: (config.reconcileFlagKey ?? '').trim() || DEFAULT_RECONCILE_FLAG_KEY,
+      vaultUserKvFlagKey: (config.vaultUserKvFlagKey ?? '').trim() || DEFAULT_VAULT_USER_KV_FLAG_KEY,
       vaultEnv: (config.vaultEnv ?? '').trim() || DEFAULT_VAULT_ENV,
     }
     this.#deps = deps
@@ -183,6 +194,14 @@ export class EnvSyncService extends Service {
 
   get reconcileFlagKey(): string {
     return this.#config.reconcileFlagKey
+  }
+
+  get vaultUserKvFlagKey(): string {
+    return this.#config.vaultUserKvFlagKey
+  }
+
+  get vaultEnv(): string {
+    return (this.#env.XWORKMATE_VAULT_ENV ?? this.#config.vaultEnv).trim().toLowerCase()
   }
 
   getKnownSecrets(callOptions: EnvSyncCallOptions = {}): readonly string[] {
@@ -238,6 +257,14 @@ export class EnvSyncService extends Service {
     )
   }
 
+  async isVaultUserKvEnabled(): Promise<boolean> {
+    return this.#evaluateFlag(
+      'XWORKMATE_VAULT_USER_KV_ENABLED',
+      this.#config.vaultUserKvFlagKey,
+      this.#config.vaultUserKvEnabled === true,
+    )
+  }
+
   async assertEnabled(): Promise<void> {
     if (!(await this.isEnabled())) {
       throw new EnvSyncError({
@@ -256,6 +283,33 @@ export class EnvSyncService extends Service {
         message: `Env reconciliation is disabled by feature flag "${this.#config.reconcileFlagKey}"`,
       })
     }
+  }
+
+  async assertVaultUserKvEnabled(): Promise<void> {
+    if (!(await this.isVaultUserKvEnabled())) {
+      throw new EnvSyncError({
+        statusCode: 403,
+        errorCode: 'vault_user_kv_disabled',
+        message: `Per-account Vault KV is disabled by feature flag "${this.#config.vaultUserKvFlagKey}"`,
+      })
+    }
+  }
+
+  #createVaultClient(callOptions: EnvSyncCallOptions = {}): EnvSyncVaultClient {
+    const account = this.#requireConnectedAccount(callOptions)
+    const status = account.getCloudSyncStatus()
+    const tenantCtx = account.getTenantSessionContext()
+    const env = assertValidVaultEnv(this.vaultEnv)
+    const tenantId = (status.tenantId ?? tenantCtx.tenantId ?? '').trim()
+    const accountId = (tenantCtx.userId ?? '').trim()
+    if (!tenantId || !accountId) {
+      throw new EnvSyncError({
+        statusCode: 403,
+        errorCode: 'invalid_vault_scope',
+        message: 'Authenticated tenantId and accountId are required for Vault KV access',
+      })
+    }
+    return new EnvSyncVaultClient(account, { env, tenantId, accountId })
   }
 
   #requireConnectedAccount(callOptions: EnvSyncCallOptions = {}): SvcPlusAccountLike {
@@ -306,6 +360,7 @@ export class EnvSyncService extends Service {
     const platform = normalizePlatform(edition === 'cloud-web' ? 'linux' : process.platform)
     const enabled = await this.isEnabled()
     const reconcileEnabled = await this.isReconcileEnabled()
+    const vaultUserKvEnabled = await this.isVaultUserKvEnabled()
     const account = callOptions.accountOverride ?? this.#deps.accountService ?? resolveAccountService(this.ctx)
     const syncStatus = account?.getCloudSyncStatus()
     const tenantCtx = account?.getTenantSessionContext()
@@ -317,6 +372,9 @@ export class EnvSyncService extends Service {
       featureFlagKey: this.#config.featureFlagKey,
       reconcileEnabled,
       reconcileFlagKey: this.#config.reconcileFlagKey,
+      vaultUserKvEnabled,
+      vaultUserKvFlagKey: this.#config.vaultUserKvFlagKey,
+      vaultEnv: this.vaultEnv,
       adr03ZeroSudo: edition === 'cloud-web' || platform === 'linux',
       connected: Boolean(syncStatus?.enabled),
       tenantId: syncStatus?.tenantId ?? tenantCtx?.tenantId ?? null,
@@ -583,20 +641,39 @@ export class EnvSyncService extends Service {
         ? this.#deps.reconcileTimeoutMs
         : DEFAULT_RECONCILE_TIMEOUT_MS
 
+    // Zero-disk runtime Vault KV injection strictly into child-process env map (never argv, never disk).
+    let injectedEnv: Record<string, string> = {}
+    let injectedSecrets: readonly string[] = []
+    if (plan.missingSecretRefs.length > 0 && (await this.isVaultUserKvEnabled())) {
+      const vaultClient = this.#createVaultClient(callOptions)
+      const resolved = await vaultClient.resolveRefsIntoMemory(plan.missingSecretRefs)
+      injectedEnv = resolved.envMap
+      injectedSecrets = resolved.secretValues
+    }
+    const allRedactionSecrets = [...secrets, ...injectedSecrets]
+
     let execResult: { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
     try {
       execResult = await spawnFn({
         bin: invocation.bin,
         args: invocation.args,
-        env: invocation.env,
+        env: {
+          ...invocation.env,
+          ...injectedEnv,
+        },
         timeoutMs,
       })
     } catch (error) {
-      throw normalizeBridgeError(error, secrets)
+      throw normalizeBridgeError(error, allRedactionSecrets)
+    } finally {
+      // Clear in-memory reference map promptly after child exit.
+      for (const key of Object.keys(injectedEnv)) {
+        delete injectedEnv[key]
+      }
     }
 
-    const stdoutSummary = summarizeReconcileOutput(execResult.stdout, secrets)
-    const stderrSummary = summarizeReconcileOutput(execResult.stderr, secrets)
+    const stdoutSummary = summarizeReconcileOutput(execResult.stdout, allRedactionSecrets)
+    const stderrSummary = summarizeReconcileOutput(execResult.stderr, allRedactionSecrets)
 
     // Re-scan + snapshot.push + diff loop to verify convergence.
     let postPushSnapshotId: string | null = null
@@ -636,6 +713,38 @@ export class EnvSyncService extends Service {
       diff: postDiff,
       appliedAt: nowIso,
     }
+  }
+
+  async exchangeVaultToken(
+    ttlSeconds?: number,
+    callOptions: EnvSyncCallOptions = {},
+  ): Promise<VaultTokenExchangeResponse> {
+    await this.assertVaultUserKvEnabled()
+    return this.#createVaultClient(callOptions).exchangeScopedToken(ttlSeconds)
+  }
+
+  async listVaultKeys(
+    category: string,
+    callOptions: EnvSyncCallOptions = {},
+  ): Promise<VaultSecretListResponse> {
+    await this.assertVaultUserKvEnabled()
+    return this.#createVaultClient(callOptions).listKeys(category)
+  }
+
+  async putVaultSecret(
+    input: VaultSecretPutRequest,
+    callOptions: EnvSyncCallOptions = {},
+  ): Promise<VaultSecretPutResponse> {
+    await this.assertVaultUserKvEnabled()
+    return this.#createVaultClient(callOptions).putSecret(input)
+  }
+
+  async deleteVaultSecret(
+    input: VaultSecretDeleteRequest,
+    callOptions: EnvSyncCallOptions = {},
+  ): Promise<VaultSecretDeleteResponse> {
+    await this.assertVaultUserKvEnabled()
+    return this.#createVaultClient(callOptions).deleteSecret(input)
   }
 
   getLastInventory(): EnvInventoryV1 | null {

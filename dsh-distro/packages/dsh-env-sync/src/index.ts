@@ -7,6 +7,7 @@ import {
   DEFAULT_PLAYBOOKS_REPO_URL,
   DEFAULT_RECONCILE_FLAG_KEY,
   DEFAULT_VAULT_ENV,
+  DEFAULT_VAULT_USER_KV_FLAG_KEY,
   DEFAULT_WINDOWS_RECONCILE_SCRIPT,
   type EnvSyncConfig,
 } from './types.js'
@@ -18,6 +19,8 @@ export const Config = Schema.object({
   featureFlagKey: Schema.string().default(DEFAULT_FEATURE_FLAG_KEY),
   reconcileEnabled: Schema.boolean().default(false),
   reconcileFlagKey: Schema.string().default(DEFAULT_RECONCILE_FLAG_KEY),
+  vaultUserKvEnabled: Schema.boolean().default(false),
+  vaultUserKvFlagKey: Schema.string().default(DEFAULT_VAULT_USER_KV_FLAG_KEY),
   vaultEnv: Schema.string().default(DEFAULT_VAULT_ENV),
   deviceId: Schema.string(),
   secretKeys: Schema.array(Schema.string()),
@@ -105,4 +108,14 @@ export {
   type ExecCommandFn,
   type RegisteredWorkspaceInput,
 } from './scanner.js'
+export {
+  EnvSyncVaultClient,
+  assertValidVaultCategory,
+  assertValidVaultEnv,
+  assertValidVaultSecretKey,
+  buildScopedVaultPath,
+  parseAndValidateVaultRef,
+  type ParsedVaultRef,
+  type VaultBrokerScope,
+} from './vault-client.js'
 export * from './types.js'

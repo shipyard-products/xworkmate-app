@@ -173,6 +173,47 @@ describe('dsh-env-sync client UI & DSH 0.4.0-rc.1 slots', () => {
     expect(flagOnHtml).toMatch(/data-testid="env-sync-apply-btn"[^>]*disabled/)
   })
 
+  it('renders Vault KV card gated by xworkmate_vault_user_kv_enabled with password-masked input and zero plaintext secrets', () => {
+    const offHtml = renderToStaticMarkup(
+      <EnvSyncPanel
+        initialStatus={{
+          ...INITIAL_ENV_SYNC_STATUS,
+          enabled: true,
+          vaultUserKvEnabled: false,
+          vaultEnv: 'prod',
+        }}
+      />,
+    )
+    expect(offHtml).toContain('data-testid="env-sync-vault-card"')
+    expect(offHtml).toContain('data-testid="env-sync-vault-disabled-note"')
+    expect(offHtml).not.toContain('data-testid="env-sync-vault-put-btn"')
+
+    const onHtml = renderToStaticMarkup(
+      <EnvSyncPanel
+        initialStatus={{
+          ...INITIAL_ENV_SYNC_STATUS,
+          enabled: true,
+          connected: true,
+          vaultUserKvEnabled: true,
+          vaultEnv: 'prod',
+        }}
+        initialVaultKeys={[
+          {
+            key: 'OPENAI_API_KEY',
+            category: 'cli',
+            vaultPath: 'vault://kv/prod/users/t/u/cli#OPENAI_API_KEY',
+            configured: true,
+          },
+        ]}
+      />,
+    )
+    expect(onHtml).toContain('data-testid="env-sync-vault-key-list"')
+    expect(onHtml).toContain('OPENAI_API_KEY')
+    expect(onHtml).toContain('configured')
+    expect(onHtml).toMatch(/type="password"[^>]*data-testid="env-sync-vault-value-input"/)
+    expect(onHtml).toContain('写入 Vault KV')
+  })
+
   it('registers sidebarRightTabs and DSH 0.4.0-rc.1 slots cleanly', () => {
     const registeredTabs: Array<{ id: string; kind: string }> = []
     const registeredSlots: string[] = []
