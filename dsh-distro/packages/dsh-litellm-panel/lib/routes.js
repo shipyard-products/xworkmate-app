@@ -417,7 +417,7 @@ export async function handle(req, res, deps) {
         || (typeof req.headers?.['x-xworkmate-user-email'] === 'string' ? req.headers['x-xworkmate-user-email'].trim() : '')
         || 'admin'
       if (op === 'vault.list') {
-        const result = await deps.invokeCloudSync('xworkmate.vault.secret.list', { env, category })
+        const result = await deps.invokeCloudSync('xworkmate.vault.secret.list', { env, category }, req)
         const keys = Array.isArray(result?.keys)
           ? result.keys.filter(k => typeof k === 'string' && k.trim())
           : Array.isArray(result?.items)
@@ -440,7 +440,7 @@ export async function handle(req, res, deps) {
       }
       const keyName = normalizeVaultKeyName(body.key)
       if (op === 'vault.delete') {
-        const result = await deps.invokeCloudSync('xworkmate.vault.secret.delete', { env, category, key: keyName })
+        const result = await deps.invokeCloudSync('xworkmate.vault.secret.delete', { env, category, key: keyName }, req)
         send(res, 200, {
           ok: true,
           env,
@@ -461,7 +461,7 @@ export async function handle(req, res, deps) {
         category,
         key: keyName,
         value: rawValue,
-      })
+      }, req)
       send(res, 200, {
         ok: true,
         env,

@@ -1641,9 +1641,19 @@ export function apply(ctx, config = {}) {
         const tenantScope = createTenantScopeFromSession(session)
         let scoped = scopedTenantServices.get(tenantScope.scopeKey)
         if (!scoped) {
+          const scopedRegistry = new WorkspaceRegistry({ tenantScope })
           scoped = {
             tenantScope,
-            registry: new WorkspaceRegistry({ tenantScope }),
+            registry: scopedRegistry,
+            hostManager: new SpaceHostManager({
+              registry: scopedRegistry,
+              ctx,
+              installAnchor: config?.installAnchor,
+              keepAliveMs: config?.keepAliveMs,
+              bootTimeoutMs: config?.bootTimeoutMs,
+              getMcpProxyUrl: resolveMainMcpProxyUrl,
+              logger: ctx.logger,
+            }),
             teamBoard: new TeamBoardStore(mainHome, { tenantScope }),
             scenarioCatalog: new ScenarioCatalogStore({ mainHome, tenantScope }),
           }
@@ -1662,6 +1672,7 @@ export function apply(ctx, config = {}) {
         isCloudScoped: false,
         tenantScope,
         registry,
+        hostManager,
         teamBoard,
         scenarioCatalog,
       }
@@ -1892,27 +1903,34 @@ export function apply(ctx, config = {}) {
             return sendJson(res, 200, picked)
           }
           if (route === '/templates' && req.method === 'GET') {
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
             return sendJson(res, 200, {
               ok: true,
-              templates: registry.listTemplates(),
-              externalToolGateTemplates: readExternalToolGateTemplates(mainHome),
+              templates: svc.registry.listTemplates(),
+              externalToolGateTemplates: readExternalToolGateTemplates(svc.registry.mainHome),
             })
           }
           if (route === '/templates/save' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const saved = registry.saveTemplate(body.name, body.template || body)
-            return sendJson(res, 200, { ok: true, template: saved, templates: registry.listTemplates() })
+            const svc = await resolveTenantServices(req, body)
+            const saved = svc.registry.saveTemplate(body.name, body.template || body)
+            return sendJson(res, 200, { ok: true, template: saved, templates: svc.registry.listTemplates() })
           }
           if (route === '/templates/save-from-space' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const space = registry.get(body.spaceId)
+            const svc = await resolveTenantServices(req, body)
+            const targetMainHome = svc.registry.mainHome
+            const space = svc.registry.get(body.spaceId)
             if (!space) return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${body.spaceId}` })
             const tplName = String(body.name || `${space.name}模板`).trim()
             const appSettings = body.includeAppSettings !== false
-              ? captureSpaceAppSettings({ mainHome, spaceId: space.id })
+              ? captureSpaceAppSettings({ mainHome: targetMainHome, spaceId: space.id })
               : null
-            const poolBindings = captureSpacePoolBindings(mainHome, space.id)
-            const saved = registry.saveTemplate(tplName, {
+            const poolBindings = captureSpacePoolBindings(targetMainHome, space.id)
+            const saved = svc.registry.saveTemplate(tplName, {
               ...space,
               description: typeof body.description === 'string' ? body.description : '',
               sourceSpaceId: space.id,
@@ -1920,12 +1938,13 @@ export function apply(ctx, config = {}) {
               appSettings,
               ...(poolBindings.length ? { poolBindings } : {}),
             })
-            return sendJson(res, 200, { ok: true, template: saved, templates: registry.listTemplates() })
+            return sendJson(res, 200, { ok: true, template: saved, templates: svc.registry.listTemplates() })
           }
           if (route === '/templates/delete' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const resDel = registry.deleteTemplate(body.name)
-            return sendJson(res, 200, { ...resDel, templates: registry.listTemplates() })
+            const svc = await resolveTenantServices(req, body)
+            const resDel = svc.registry.deleteTemplate(body.name)
+            return sendJson(res, 200, { ...resDel, templates: svc.registry.listTemplates() })
           }
           if (route === '/catalog' && req.method === 'GET') {
             const svc = await resolveTenantServices(req, {
@@ -2087,10 +2106,10 @@ export function apply(ctx, config = {}) {
                   installAnchor: installInfo.installAnchor,
                 })
                 let reloaded = false
-                let runtime = hostManager.getStatus(sid)
+                let runtime = svc.hostManager.getStatus(sid)
                 if (autoReloadRunning && (runtime.state === 'running' || runtime.state === 'keepalive')) {
                   try {
-                    runtime = await hostManager.reload(sid, { safeMode: Boolean(runtime.safeMode) })
+                    runtime = await svc.hostManager.reload(sid, { safeMode: Boolean(runtime.safeMode) })
                     reloaded = true
                   } catch {results.push({spaceId:sid,name:sp.name,...syncRes,ok:true,reloaded:false,reloadFailed:true});continue}
                 }
@@ -2134,15 +2153,15 @@ export function apply(ctx, config = {}) {
             if (url.searchParams.get('noAutoProvision') !== '1') {
               ensureTenantBootstrap(svc)
             }
-            await hostManager.refreshActivity()
+            await svc.hostManager.refreshActivity()
             const records = svc.registry.list({ includeArchived: true })
             if (url.searchParams.get('runtime') === '1') {
-              const spaces = records.map(({ id, name, archived }) => ({ id, name, archived, runtime: hostManager.getStatus(id) }))
+              const spaces = records.map(({ id, name, archived }) => ({ id, name, archived, runtime: svc.hostManager.getStatus(id) }))
               return sendJson(res, 200, { ok: true, spaces, tenantScope: publicTenantScope(svc.tenantScope) })
             }
             const spaces = records.map((s) => ({
               ...s,
-              runtime: hostManager.getStatus(s.id),
+              runtime: svc.hostManager.getStatus(s.id),
               dirHealth: svc.registry.checkDirectories(s.id),
               disk: svc.registry.measureSpaceDisk(s.id),
               ledgerSummary: readSpaceLedgerSummary(s),
@@ -2248,47 +2267,54 @@ export function apply(ctx, config = {}) {
                 })
               } catch {return sendJson(res,409,{ok:false,error:'白名单已保存，连接器更新未完成 / Allowlist saved, connector update failed'})}
             }
-            const live = ['running', 'keepalive', 'starting'].includes(hostManager.getStatus(body.id).state)
+            const live = ['running', 'keepalive', 'starting'].includes(svc.hostManager.getStatus(body.id).state)
             return sendJson(res, 200, { ok: true, space, migration, ...reloadStatus(live ? before : null, space) })
           }
           if (route === '/spaces/switch-isolation-mode' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            assertNoResident(mainHome,body.id)
-            const before = registry.get(body.id)
+            const svc = await resolveTenantServices(req, body)
+            const targetRegistry = svc.registry
+            const targetMainHome = targetRegistry.mainHome
+            assertNoResident(targetMainHome,body.id)
+            const before = targetRegistry.get(body.id)
             if (!before) return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${body.id}` })
             const targetMode = body.isolationMode === 'isolated' ? 'isolated' : 'normal'
             const patch = { isolationMode: targetMode }
             if (body.isolationOptions && typeof body.isolationOptions === 'object') {
               patch.isolationOptions = body.isolationOptions
             }
-            let space = registry.update(body.id, patch)
+            let space = targetRegistry.update(body.id, patch)
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const migration = migrateSpaceIsolationMode({
-              mainHome,
+              mainHome: targetMainHome,
               space,
               fromMode: before.isolationMode || 'normal',
               toMode: targetMode,
-              allSpaces: registry.list({ includeArchived: true }),
+              allSpaces: targetRegistry.list({ includeArchived: true }),
               installAnchor: installInfo.installAnchor,
             })
             if (migration.isolatedPortsChanged && migration.isolatedPorts) {
-              space = registry.update(space.id, { isolatedPorts: migration.isolatedPorts })
+              space = targetRegistry.update(space.id, { isolatedPorts: migration.isolatedPorts })
             }
             let reloaded = false
-            let runtime = hostManager.getStatus(space.id)
+            let runtime = svc.hostManager.getStatus(space.id)
             if (body.autoReload && (runtime.state === 'running' || runtime.state === 'keepalive')) {
-              runtime = await hostManager.reload(space.id, { safeMode: Boolean(runtime.safeMode) })
+              runtime = await svc.hostManager.reload(space.id, { safeMode: Boolean(runtime.safeMode) })
               reloaded = true
             }
             return sendJson(res, 200, { ok: true, space, migration, reloaded, needsReload: !reloaded && ['running', 'keepalive'].includes(runtime.state), runtime })
           }
           if (route === '/spaces/syncable-plugin-configs' && req.method === 'GET') {
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
             const spaceId = url.searchParams.get('id') || ''
-            const space = registry.get(spaceId)
+            const space = svc.registry.get(spaceId)
             if (!space) return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${spaceId}` })
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const items = listSyncableMainPluginConfigs({
-              mainHome,
+              mainHome: svc.registry.mainHome,
               space,
               installAnchor: installInfo.installAnchor,
             })
@@ -2297,29 +2323,33 @@ export function apply(ctx, config = {}) {
           if (route === '/spaces/sync-plugin-configs' && req.method === 'POST') {
             const body = await readJsonBody(req)
             if(!Array.isArray(body.pluginIds)||!body.pluginIds.length) return sendJson(res,400,{ok:false,error:'请选择要同步的插件 / Select plugins to sync'})
-            assertNoResident(mainHome,body.id)
-            const space = registry.get(body.id)
+            const svc = await resolveTenantServices(req, body)
+            const targetMainHome = svc.registry.mainHome
+            assertNoResident(targetMainHome,body.id)
+            const space = svc.registry.get(body.id)
             if (!space) return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${body.id}` })
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const syncRes = syncPluginConfigsFromMain({
-              mainHome,
+              mainHome: targetMainHome,
               space,
               pluginIds: Array.isArray(body.pluginIds) ? body.pluginIds : [],
               syncCordisConfig: body.syncCordisConfig !== false,
               syncPluginData: body.syncPluginData !== false,
               installAnchor: installInfo.installAnchor,
             })
-            return sendJson(res, 200, { ...syncRes, needsReload: syncRes.changed && ['running', 'keepalive'].includes(hostManager.getStatus(space.id).state) })
+            return sendJson(res, 200, { ...syncRes, needsReload: syncRes.changed && ['running', 'keepalive'].includes(svc.hostManager.getStatus(space.id).state) })
           }
           if (route === '/spaces/sync-credentials-snapshot' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            assertNoResident(mainHome,body.id)
-            const space = registry.get(body.id)
+            const svc = await resolveTenantServices(req, body)
+            const targetMainHome = svc.registry.mainHome
+            assertNoResident(targetMainHome,body.id)
+            const space = svc.registry.get(body.id)
             if (!space) return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${body.id}` })
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
-            const spaceHome = path.join(path.resolve(mainHome), 'workspaces', space.id)
+            const spaceHome = path.join(path.resolve(targetMainHome), 'workspaces', space.id)
             const snapRes = snapshotCredentialsFromMain({
-              mainPath: path.join(path.resolve(mainHome), '.credentials.yaml'),
+              mainPath: path.join(path.resolve(targetMainHome), '.credentials.yaml'),
               localPath: path.join(spaceHome, '.credentials.local.yaml'),
               mode: body.mode === 'overwrite' ? 'overwrite' : 'merge',
               installAnchor: installInfo.installAnchor,
@@ -2328,33 +2358,42 @@ export function apply(ctx, config = {}) {
           }
           if (route === '/spaces/refresh-isolated-assets' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            assertNoResident(mainHome,body.id)
-            const space = registry.get(body.id)
+            const svc = await resolveTenantServices(req, body)
+            const targetMainHome = svc.registry.mainHome
+            assertNoResident(targetMainHome,body.id)
+            const space = svc.registry.get(body.id)
             if (!space) return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${body.id}` })
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const refRes = refreshIsolatedAssetsFromMain({
-              mainHome,
+              mainHome: targetMainHome,
               space,
-              allSpaces: registry.list({ includeArchived: true }),
+              allSpaces: svc.registry.list({ includeArchived: true }),
               installAnchor: installInfo.installAnchor,
             })
-            return sendJson(res, 200, { ...refRes, needsReload: ['running', 'keepalive'].includes(hostManager.getStatus(space.id).state) })
+            return sendJson(res, 200, { ...refRes, needsReload: ['running', 'keepalive'].includes(svc.hostManager.getStatus(space.id).state) })
           }
           if (route === '/spaces/start' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const result = await hostManager.start(body.id, { safeMode: Boolean(body.safeMode) })
+            const svc = await resolveTenantServices(req, body)
+            ensureTenantBootstrap(svc)
+            const result = await svc.hostManager.start(body.id, { safeMode: Boolean(body.safeMode) })
             return sendJson(res, 200, { ok: true, runtime: result })
           }
           if (route === '/spaces/close-tab' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const result = await hostManager.closeTab(body.id, {
+            const svc = await resolveTenantServices(req, body)
+            const result = await svc.hostManager.closeTab(body.id, {
               force: Boolean(body.force),
               immediate: Boolean(body.immediate),
             })
             return sendJson(res, 200, result)
           }
           if (route === '/spaces/metrics' && req.method === 'GET') {
-            const metrics = await hostManager.sampleSpacesMetrics()
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
+            const metrics = await svc.hostManager.sampleSpacesMetrics()
             return sendJson(res, 200, { ok: true, metrics, sampledAt: new Date().toISOString() })
           }
           if (route === '/events' && req.method === 'GET') {
@@ -2561,51 +2600,55 @@ export function apply(ctx, config = {}) {
           }
           if (route === '/spaces/stop' && req.method === 'POST') {
             const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
             if (!body.force) {
-              const activity = await hostManager.inspectSpaceActivity(body.id)
+              const activity = await svc.hostManager.inspectSpaceActivity(body.id)
               if (activity.hasBlockingWork) {
                 return sendJson(res, 200, {
                   ok: false,
                   blocked: true,
                   reason: activity.scheduledTasks.length > 0 && !activity.busy && activity.activeJobs.length === 0 ? 'scheduled-tasks' : 'busy',
                   activity,
-                  status: hostManager.getStatus(body.id),
+                  status: svc.hostManager.getStatus(body.id),
                 })
               }
             }
-            const result = !body.force && hostManager.closeTab ? await hostManager.closeTab(body.id,{immediate:true}) : await hostManager.stop(body.id, { force: Boolean(body.force) })
+            const result = !body.force && svc.hostManager.closeTab ? await svc.hostManager.closeTab(body.id,{immediate:true}) : await svc.hostManager.stop(body.id, { force: Boolean(body.force) })
             return sendJson(res, 200, result)
           }
           if (route === '/spaces/reload' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const result = await hostManager.reload(body.id, { safeMode: body.safeMode })
+            const svc = await resolveTenantServices(req, body)
+            const result = await svc.hostManager.reload(body.id, { safeMode: body.safeMode })
             return sendJson(res, 200, { ok: true, runtime: result })
           }
           if (route === '/spaces/apply-template' && req.method === 'POST') {
             const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            const targetMainHome = svc.registry.mainHome
             const spaceId = String(body.id || body.spaceId || '').trim()
             const templateName = String(body.templateName || body.name || '').trim()
             if (!spaceId || !templateName) {
               return sendJson(res, 400, { ok: false, error: '缺少空间 ID 或模板名称' })
             }
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
-            const inst = hostManager.instances.get(spaceId)
-            assertNoResident(mainHome,spaceId)
+            const inst = svc.hostManager.instances.get(spaceId)
+            assertNoResident(targetMainHome,spaceId)
             const resApply = applyTemplateConfigurationToSpace({
-              mainHome,
-              registry,
+              mainHome: targetMainHome,
+              registry: svc.registry,
               spaceId,
               templateName,
               applyAppSettings: body.applyAppSettings !== false,
               installAnchor: installInfo.installAnchor,
-              mcpProxyUrl: owner || hall ? hostManager.getMcpProxyUrl() : resolveMainMcpProxyUrl(),
+              mcpProxyUrl: owner || hall ? svc.hostManager.getMcpProxyUrl() : resolveMainMcpProxyUrl(),
               mcpProxyToken: inst?.mcpProxyToken || '',
             })
-            const rtBefore = hostManager.getStatus(spaceId)
+            const rtBefore = svc.hostManager.getStatus(spaceId)
             const isLive = ['running', 'keepalive'].includes(rtBefore.state)
             let reloadedRuntime = null
             if (isLive && body.autoReload === true) {
-              reloadedRuntime = await hostManager.reload(spaceId)
+              reloadedRuntime = await svc.hostManager.reload(spaceId)
             }
             return sendJson(res, 200, {
               ...resApply,
@@ -2616,12 +2659,14 @@ export function apply(ctx, config = {}) {
           }
           if (route === '/spaces/clone' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const space = registry.clone(body.sourceId, body.overrides || {})
+            const svc = await resolveTenantServices(req, body)
+            const targetMainHome = svc.registry.mainHome
+            const space = svc.registry.clone(body.sourceId, body.overrides || {})
             // Q12：克隆时完整复刻原空间的独占插件、独立直连 MCP 与独立 App 设置
             try {
-              const captured = captureSpaceAppSettings({ mainHome, spaceId: body.sourceId })
-              generateSpaceProfile({ space, mainHome, createSnapshot: false })
-              applyTemplateAppSettings({ mainHome, spaceId: space.id, appSettings: captured })
+              const captured = captureSpaceAppSettings({ mainHome: targetMainHome, spaceId: body.sourceId })
+              generateSpaceProfile({ space, mainHome: targetMainHome, createSnapshot: false })
+              applyTemplateAppSettings({ mainHome: targetMainHome, spaceId: space.id, appSettings: captured })
             } catch {}
             return sendJson(res, 200, { ok: true, space })
           }
@@ -2632,8 +2677,8 @@ export function apply(ctx, config = {}) {
               throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.id}" not accessible`)
             }
             if (body.archived) {
-              await hostManager.assertInterruptible(body.id, true)
-              await hostManager.stop(body.id)
+              await svc.hostManager.assertInterruptible(body.id, true)
+              await svc.hostManager.stop(body.id)
             }
             assertNoResident(svc.registry.mainHome,body.id)
             const space = svc.registry.setArchived(body.id, Boolean(body.archived))
@@ -2648,39 +2693,44 @@ export function apply(ctx, config = {}) {
                 throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.id}" not accessible`)
               }
             }
-            await hostManager.assertInterruptible(body.id, true)
-            await hostManager.stop(body.id, { force: true })
+            await svc.hostManager.assertInterruptible(body.id, true)
+            await svc.hostManager.stop(body.id, { force: true })
             assertNoResident(svc.registry.mainHome,body.id)
             const removed = svc.registry.remove(body.id)
             return sendJson(res, 200, removed)
           }
           if (route === '/spaces/relocate' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const before = registry.get(body.id)
-            assertNoResident(mainHome,body.id)
-            const space = registry.relocateDirectories(body.id, body.relocation || {})
-            const live = ['running', 'keepalive', 'starting'].includes(hostManager.getStatus(body.id).state)
+            const svc = await resolveTenantServices(req, body)
+            const before = svc.registry.get(body.id)
+            assertNoResident(svc.registry.mainHome,body.id)
+            const space = svc.registry.relocateDirectories(body.id, body.relocation || {})
+            const live = ['running', 'keepalive', 'starting'].includes(svc.hostManager.getStatus(body.id).state)
             return sendJson(res, 200, { ok: true, space, ...reloadStatus(live ? before : null, space) })
           }
           if (route === '/spaces/rollback' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            assertNoResident(mainHome,body.id)
-            const restored = rollbackLastProfileSnapshot(mainHome, body.id)
+            const svc = await resolveTenantServices(req, body)
+            assertNoResident(svc.registry.mainHome,body.id)
+            const restored = rollbackLastProfileSnapshot(svc.registry.mainHome, body.id)
             return sendJson(res, restored.ok ? 200 : 400, restored)
           }
           if (route === '/spaces/export-template' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const template = registry.exportTemplate(body.id)
+            const svc = await resolveTenantServices(req, body)
+            const template = svc.registry.exportTemplate(body.id)
             return sendJson(res, 200, { ok: true, template })
           }
           if (route === '/spaces/import-template' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            const result = registry.importTemplate(body.template, body.createOpts || null)
+            const svc = await resolveTenantServices(req, body)
+            const targetMainHome = svc.registry.mainHome
+            const result = svc.registry.importTemplate(body.template, body.createOpts || null)
             if (result.createdSpace) {
-              generateSpaceProfile({ space: result.createdSpace, mainHome, createSnapshot: false })
+              generateSpaceProfile({ space: result.createdSpace, mainHome: targetMainHome, createSnapshot: false })
               if (result.template?.appSettings) {
                 applyTemplateAppSettings({
-                  mainHome,
+                  mainHome: targetMainHome,
                   spaceId: result.createdSpace.id,
                   appSettings: result.template.appSettings,
                 })
