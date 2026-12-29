@@ -450,6 +450,27 @@ export function applyEnvSyncRoutes(ctx: Context, options: EnvSyncRouteOptions): 
         }
       },
     },
+    {
+      kind: 'exact',
+      path: '/api/env-sync/quota',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'Method Not Allowed' })
+          return
+        }
+        if (!(await verifyHost(req))) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' })
+          return
+        }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
+        try {
+          const result = await service.getQuota(callOptions)
+          sendJson(res, 200, result)
+        } catch (error) {
+          sendError(res, service, error, extraSecrets)
+        }
+      },
+    },
   ]
 
   const disposers = routes.map((route) => webServer.register!(route))

@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   EnvSyncComparisonTable,
+  EnvSyncQuotaCard,
   EnvSyncReconcilePlanCard,
   EnvSyncVaultCard,
   StatusBadge,
 } from './client-cards.js'
 import {
   DEFAULT_FEATURE_FLAG_KEY,
+  DEFAULT_PQC_ARCHIVE_V2_FLAG_KEY,
   DEFAULT_RECONCILE_FLAG_KEY,
+  DEFAULT_STORAGE_QUOTA_ENFORCE_FLAG_KEY,
   DEFAULT_VAULT_ENV,
   DEFAULT_VAULT_USER_KV_FLAG_KEY,
   type DesiredEnvGetResponse,
@@ -21,12 +24,14 @@ import {
   type EnvDiffResult,
   type EnvInventoryV1,
   type EnvPushResponse,
+  type EnvQuotaGetResponse,
   type EnvReconcileApplyRequest,
   type EnvReconcileApplyResult,
   type EnvReconcilePlan,
   type EnvReconcilePlanRequest,
   type EnvReconcilePlanResponse,
   type EnvSyncStatusPayload,
+  type StorageQuotaSnapshot,
   type VaultSecretCategory,
   type VaultSecretDeleteRequest,
   type VaultSecretDeleteResponse,
@@ -36,7 +41,7 @@ import {
   type VaultSecretPutResponse,
 } from './types.js'
 
-export { EnvSyncComparisonTable, EnvSyncReconcilePlanCard, EnvSyncVaultCard }
+export { EnvSyncComparisonTable, EnvSyncQuotaCard, EnvSyncReconcilePlanCard, EnvSyncVaultCard }
 
 export const ENV_SYNC_TAB_ID = '@ai-workspace-lab/dsh-env-sync'
 export const ENV_SYNC_TAB_KEY = 'env-sync'
@@ -53,6 +58,7 @@ export interface EnvSyncClientTransport {
   listVaultKeys(category: VaultSecretCategory): Promise<VaultSecretListResponse>
   putVaultSecret(input: VaultSecretPutRequest): Promise<VaultSecretPutResponse>
   deleteVaultSecret(input: VaultSecretDeleteRequest): Promise<VaultSecretDeleteResponse>
+  getQuota(): Promise<EnvQuotaGetResponse>
 }
 
 interface LooseSlots {
@@ -153,6 +159,9 @@ export function createHttpEnvSyncTransport(): EnvSyncClientTransport {
         body: JSON.stringify(input),
       })
     },
+    async getQuota() {
+      return requestJson<EnvQuotaGetResponse>('/api/env-sync/quota', { method: 'GET' })
+    },
   }
 }
 
@@ -165,6 +174,10 @@ export const INITIAL_ENV_SYNC_STATUS: EnvSyncStatusPayload = {
   reconcileFlagKey: DEFAULT_RECONCILE_FLAG_KEY,
   vaultUserKvEnabled: false,
   vaultUserKvFlagKey: DEFAULT_VAULT_USER_KV_FLAG_KEY,
+  pqcArchiveV2Enabled: false,
+  pqcArchiveV2FlagKey: DEFAULT_PQC_ARCHIVE_V2_FLAG_KEY,
+  storageQuotaEnforceEnabled: false,
+  storageQuotaEnforceFlagKey: DEFAULT_STORAGE_QUOTA_ENFORCE_FLAG_KEY,
   vaultEnv: DEFAULT_VAULT_ENV,
   adr03ZeroSudo: false,
   connected: false,
@@ -188,6 +201,7 @@ export interface EnvSyncPanelProps {
   readonly initialApplyResult?: EnvReconcileApplyResult | null
   readonly initialDesiredRevision?: number
   readonly initialVaultKeys?: readonly VaultSecretMetadata[]
+  readonly initialQuota?: StorageQuotaSnapshot | null
 }
 
 export function EnvSyncPanel(props: EnvSyncPanelProps) {
@@ -214,6 +228,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
   const [vaultKeys, setVaultKeys] = useState<readonly VaultSecretMetadata[]>(() => props.initialVaultKeys ?? [])
   const [vaultKeyName, setVaultKeyName] = useState('')
   const [vaultSecretValue, setVaultSecretValue] = useState('')
+  const [quota, setQuota] = useState<StorageQuotaSnapshot | null>(() => props.initialQuota ?? null)
   const [selectedTools, setSelectedTools] = useState<Map<string, DesiredEnvToolV1>>(() => new Map())
   const [selectedSkills, setSelectedSkills] = useState<Map<string, DesiredEnvSkillV1>>(() => new Map())
   const [confirmed, setConfirmed] = useState(false)
@@ -393,6 +408,21 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
       setConfirmed(false)
       await refreshStatus()
       setNotice(result.converged ? 'Reconciliation converged' : 'Reconciliation finished; review diff')
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRefreshQuota = async () => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const res = await transport.getQuota()
+      setQuota(res.quota)
+      setNotice(`Loaded storage quota (tier: ${res.quota.tier})`)
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -630,6 +660,13 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           onToggleSkill={handleToggleSkill}
         />
       ) : null}
+
+      <EnvSyncQuotaCard
+        status={status}
+        quota={quota}
+        busy={busy}
+        onRefresh={() => void handleRefreshQuota()}
+      />
 
       <EnvSyncVaultCard
         status={status}

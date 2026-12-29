@@ -214,6 +214,38 @@ describe('dsh-env-sync client UI & DSH 0.4.0-rc.1 slots', () => {
     expect(onHtml).toContain('写入 Vault KV')
   })
 
+  it('renders Storage Quota card with tier, usage bars, retention days, and PQC/quota badges', () => {
+    const html = renderToStaticMarkup(
+      <EnvSyncPanel
+        initialStatus={{
+          ...INITIAL_ENV_SYNC_STATUS,
+          enabled: true,
+          connected: true,
+          pqcArchiveV2Enabled: true,
+          storageQuotaEnforceEnabled: true,
+        }}
+        initialQuota={{
+          tier: 'pro',
+          hotUsedBytes: 2 * 1024 ** 3,
+          hotLimitBytes: 10 * 1024 ** 3,
+          archiveUsedBytes: 25 * 1024 ** 3,
+          archiveLimitBytes: 100 * 1024 ** 3,
+          retentionDays: 90,
+          enforce: true,
+          prunableItems: ['old-snap-1'],
+        }}
+      />,
+    )
+    expect(html).toContain('data-testid="env-sync-quota-card"')
+    expect(html).toContain('tier: pro')
+    expect(html).toContain('Quota Enforced')
+    expect(html).toContain('XWMBE2 PQC On')
+    expect(html).toContain('2.0 GiB / 10 GiB (20%)')
+    expect(html).toContain('25 GiB / 100 GiB (25%)')
+    expect(html).toContain('90d')
+    expect(html).toContain('1 prunable item(s)')
+  })
+
   it('registers sidebarRightTabs and DSH 0.4.0-rc.1 slots cleanly', () => {
     const registeredTabs: Array<{ id: string; kind: string }> = []
     const registeredSlots: string[] = []

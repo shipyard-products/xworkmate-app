@@ -917,7 +917,9 @@
       "flagKeys": [
         "xworkmate-env-sync-enabled",
         "xworkmate-env-reconcile-enabled",
-        "xworkmate-vault-user-kv-enabled"
+        "xworkmate-vault-user-kv-enabled",
+        "xworkmate-pqc-archive-v2",
+        "xworkmate-storage-quota-enforce"
       ]
     }
   ]
