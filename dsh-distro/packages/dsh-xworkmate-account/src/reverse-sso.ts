@@ -748,6 +748,13 @@ export function applyReverseSsoMiddleware(
         res.end(JSON.stringify({ error: 'admin_or_operator_role_required', role }))
         return
       }
+      // Attach verified admin/operator identity onto the request so downstream loopback-guarded
+      // plugins (e.g. dsh-litellm-panel) can trust reverse-SSO requests on cloud-web.
+      req.headers['x-xworkmate-role'] = role
+      if (verified.user?.email) {
+        req.headers['x-xworkmate-user-email'] = verified.user.email
+      }
+      attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(verified.user, config.adminEmails))
       await next()
       return
     }

@@ -142,7 +142,16 @@ export function createHandler(deps) {
 }
 
 export async function handle(req, res, deps) {
-  if (!isLoopback(req)) {
+  const remoteAddr = req.socket && req.socket.remoteAddress
+  const isLoopbackPeer = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1'
+  const verifiedSso = req[Symbol.for('xworkmate.cloudSsoSession')]
+  const isVerifiedCloudAdmin = Boolean(
+    isLoopbackPeer
+    && verifiedSso
+    && verifiedSso.authenticated === true
+    && (verifiedSso.role === 'admin' || verifiedSso.role === 'operator'),
+  )
+  if (!isLoopback(req) && !isVerifiedCloudAdmin) {
     send(res, 403, { ok: false, error: '只接受本机页面' })
     return
   }
@@ -397,10 +406,127 @@ export async function handle(req, res, deps) {
       send(res, 200, { ok: true, observeModelCalls: state.observeModelCalls })
       return
     }
+    if (op === 'vault.list' || op === 'vault.put' || op === 'vault.delete') {
+      if (typeof deps.invokeCloudSync !== 'function') {
+        send(res, 503, { ok: false, error: '当前环境未挂载 Vault KV 账号同步服务' })
+        return
+      }
+      const env = normalizeVaultEnv(body.env)
+      const category = 'cli'
+      const actorEmail = verifiedSso?.email
+        || (typeof req.headers?.['x-xworkmate-user-email'] === 'string' ? req.headers['x-xworkmate-user-email'].trim() : '')
+        || 'admin'
+      if (op === 'vault.list') {
+        const result = await deps.invokeCloudSync('xworkmate.vault.secret.list', { env, category }, req)
+        const keys = Array.isArray(result?.keys)
+          ? result.keys.filter(k => typeof k === 'string' && k.trim())
+          : Array.isArray(result?.items)
+            ? result.items.map(it => it?.key).filter(k => typeof k === 'string' && k.trim())
+            : []
+        send(res, 200, {
+          ok: true,
+          env,
+          category,
+          actorEmail,
+          vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
+          keys,
+          items: Array.isArray(result?.items) ? result.items.map(it => ({
+            key: String(it?.key || ''),
+            configured: Boolean(it?.configured !== false),
+            updatedAt: typeof it?.updatedAt === 'string' ? it.updatedAt : null,
+          })).filter(it => it.key) : keys.map(k => ({ key: k, configured: true, updatedAt: null })),
+        })
+        return
+      }
+      const keyName = normalizeVaultKeyName(body.key)
+      if (op === 'vault.delete') {
+        const result = await deps.invokeCloudSync('xworkmate.vault.secret.delete', { env, category, key: keyName }, req)
+        if (typeof deps.onVaultSecretDelete === 'function') {
+          await deps.onVaultSecretDelete(keyName)
+        }
+        send(res, 200, {
+          ok: true,
+          env,
+          category,
+          key: keyName,
+          actorEmail,
+          vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
+        })
+        return
+      }
+      const rawValue = typeof body.value === 'string' ? body.value.trim() : ''
+      if (!rawValue) {
+        send(res, 400, { ok: false, error: '请输入要写入 Vault KV 的 API Key 值' })
+        return
+      }
+      const result = await deps.invokeCloudSync('xworkmate.vault.secret.put', {
+        env,
+        category,
+        key: keyName,
+        value: rawValue,
+      }, req)
+      let runtimeSynced = false
+      if (typeof deps.onVaultSecretSync === 'function') {
+        await deps.onVaultSecretSync(keyName, rawValue)
+        runtimeSynced = true
+      }
+      const keyMeta = classifyGoogleKeyFormat(keyName, rawValue)
+      send(res, 200, {
+        ok: true,
+        env,
+        category,
+        key: keyName,
+        actorEmail,
+        configured: true,
+        runtimeSynced,
+        vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
+        ...(keyMeta || {}),
+      })
+      return
+    }
     send(res, 404, { ok: false, error: '没有这个操作' })
   } catch (err) {
     if (!res.headersSent) send(res, statusOf(err), { ok: false, error: messageOf(err) })
   }
+}
+
+const VAULT_ALLOWED_ENVS = new Set(['prod', 'uat'])
+const VAULT_KEY_RE = /^[A-Z][A-Z0-9_]{1,63}$/
+
+function classifyGoogleKeyFormat(keyName, rawValue) {
+  if (keyName !== 'GEMINI_API_KEY' && keyName !== 'GOOGLE_AI_STUDIO_API_KEY') return null
+  if (rawValue.startsWith('AIza')) {
+    return {
+      keyFormat: 'ai-studio',
+      notice: '已识别为 Google AI Studio Key（AIza...），已同步写入 Vault KV 并立即生效。',
+    }
+  }
+  if (rawValue.startsWith('AQ.')) {
+    return {
+      keyFormat: 'vertex-express',
+      notice: '已识别为 Vertex AI Express Key（AQ.A...）：已自动路由至 LiteLLM 网关或 Vertex AI Express Mode，不再直连 Google AI Studio。',
+    }
+  }
+  return {
+    keyFormat: 'unknown',
+    warning: '未识别为标准 Google AI Studio Key（通常以 AIza 开头），已写入 Vault KV 与运行态；若调用报 401，请确认密钥来源。',
+  }
+}
+
+function normalizeVaultEnv(raw) {
+  const value = String(raw || 'prod').trim().toLowerCase()
+  if (!VAULT_ALLOWED_ENVS.has(value)) {
+    throw Object.assign(new Error('Vault 环境仅支持 prod 或 uat'), { status: 400 })
+  }
+  return value
+}
+
+function normalizeVaultKeyName(raw) {
+  const value = String(raw || '').trim().toUpperCase()
+  if (!VAULT_KEY_RE.test(value)) {
+    throw Object.assign(new Error('键名格式无效，请使用大写字母/数字/下划线（例如 OPENAI_API_KEY）'), { status: 400 })
+  }
+  return value
 }
 
 function releaseOptions(deps) {

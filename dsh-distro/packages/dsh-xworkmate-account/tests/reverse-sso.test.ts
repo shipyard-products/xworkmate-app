@@ -307,9 +307,19 @@ describe('applyReverseSsoMiddleware', () => {
     expect(usageReq.headers?.['x-xworkmate-role']).toBe('tenant')
     expect(usageReq.headers?.['x-xworkmate-user-email']).toBe('member@svc.plus')
 
-    // Admin calling admin-only plugin routes -> allowed through
-    const litellmOk = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=admin_tok' } })
+    // Admin calling admin-only plugin routes -> allowed through with verified headers & Cloud SSO symbol
+    const adminLitellmReq: Partial<IncomingMessage> = {
+      method: 'GET',
+      url: '/litellm-panel/state',
+      headers: { cookie: 'xc_session=admin_tok' },
+    }
+    const litellmOk = await dispatch(adminLitellmReq)
     expect(litellmOk.next).toHaveBeenCalledTimes(1)
+    expect(adminLitellmReq.headers?.['x-xworkmate-role']).toBe('admin')
+    expect(adminLitellmReq.headers?.['x-xworkmate-user-email']).toBe('admin@svc.plus')
+    const adminSso = (adminLitellmReq as Record<symbol, { authenticated?: boolean; role?: string }>)[Symbol.for('xworkmate.cloudSsoSession')]
+    expect(adminSso?.authenticated).toBe(true)
+    expect(adminSso?.role).toBe('admin')
     const mcpOk = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=admin_tok' } })
     expect(mcpOk.next).toHaveBeenCalledTimes(1)
   })

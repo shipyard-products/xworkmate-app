@@ -2,6 +2,7 @@
  * Host half. Loopback routes serve the sidebar page.
  * Enabled MCP rows mount @deepseek-ai/dsh-mcp-client as child plugins.
  */
+import { createHash, randomUUID } from 'node:crypto'
 import { createSupervisor, denyReason, loadMcpPlugin } from './mcp.js'
 import { createHandler, createUsageHandler, ROUTE_PATH, USAGE_ROUTE_PATH } from './routes.js'
 import { setHubSkillsActive } from './skills.js'
@@ -36,6 +37,133 @@ export function apply(ctx, config = {}) {
     }
     return null
   }
+  const cloudBridgeCache = new Map()
+  const CLOUD_BRIDGE_CACHE_TTL_MS = 30_000
+  const CLOUD_BRIDGE_TIMEOUT_MS = 15_000
+  const parseCookieValue = (cookieHeader, targetName) => {
+    if (typeof cookieHeader !== 'string' || !cookieHeader) return ''
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=')
+      if (idx === -1) continue
+      const key = part.slice(0, idx).trim()
+      if (key === targetName) return part.slice(idx + 1).trim()
+    }
+    return ''
+  }
+  const redactText = (text, secrets) => {
+    let out = String(text || '')
+    for (const s of secrets) {
+      if (typeof s === 'string' && s.length >= 4) out = out.split(s).join('[REDACTED]')
+    }
+    return out
+  }
+  const resolveCloudBridgeCredentials = async (xcSession, fetchImpl) => {
+    const cacheKey = createHash('sha256').update(xcSession).digest('hex')
+    const now = Date.now()
+    const cached = cloudBridgeCache.get(cacheKey)
+    if (cached && cached.expiresAt > now) return cached.value
+    const accountsBaseUrl = (process.env.DSH_ACCOUNTS_SSO_BASE_URL || 'https://accounts.svc.plus').trim().replace(/\/+$/, '')
+    const defaultBridgeBaseUrl = (process.env.XWORKMATE_BRIDGE_URL || 'https://xworkmate-cloud.svc.plus').trim().replace(/\/+$/, '')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), CLOUD_BRIDGE_TIMEOUT_MS)
+    let resp
+    try {
+      resp = await fetchImpl(`${accountsBaseUrl}/api/auth/xworkmate/profile/sync`, {
+        method: 'GET',
+        headers: {
+          accept: 'application/json',
+          cookie: `xc_session=${xcSession}`,
+        },
+        signal: controller.signal,
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+    if (!resp.ok) {
+      throw Object.assign(new Error(`无法从 accounts.svc.plus 同步 Cloud Bridge 凭证（HTTP ${resp.status}）`), { status: resp.status === 401 ? 401 : 502 })
+    }
+    const payload = await resp.json().catch(() => null)
+    const obj = payload && typeof payload === 'object' ? payload : {}
+    const creds = obj.credentials && typeof obj.credentials === 'object' ? obj.credentials : {}
+    const bridgeCred = creds.bridge && typeof creds.bridge === 'object' ? creds.bridge : {}
+    const services = obj.services && typeof obj.services === 'object' ? obj.services : {}
+    const endpoints = obj.endpoints && typeof obj.endpoints === 'object' ? obj.endpoints : {}
+    const profile = obj.profile && typeof obj.profile === 'object' ? obj.profile : {}
+    const bridgeToken = [bridgeCred.token, obj.bridgeToken, obj.BRIDGE_AUTH_TOKEN, creds.bridgeToken]
+      .find((v) => typeof v === 'string' && v.trim().length > 0)?.trim() || ''
+    if (!bridgeToken) {
+      throw Object.assign(new Error('accounts.svc.plus profile/sync 未返回 BRIDGE_AUTH_TOKEN'), { status: 401 })
+    }
+    const rawBase = [obj.bridgeServerUrl, obj.BRIDGE_SERVER_URL, services.bridge, endpoints.bridge, profile.bridgeServerUrl, defaultBridgeBaseUrl]
+      .find((v) => typeof v === 'string' && v.trim().length > 0)?.trim() || defaultBridgeBaseUrl
+    const bridgeRpcUrl = `${rawBase.replace(/\/+$/, '').replace(/\/acp\/rpc$/, '')}/acp/rpc`
+    const value = { bridgeRpcUrl, bridgeToken }
+    if (cloudBridgeCache.size > 128) {
+      for (const [k, entry] of cloudBridgeCache.entries()) {
+        if (entry.expiresAt <= now) cloudBridgeCache.delete(k)
+      }
+    }
+    cloudBridgeCache.set(cacheKey, { value, expiresAt: now + CLOUD_BRIDGE_CACHE_TTL_MS })
+    return value
+  }
+  const rpcErrorStatus = (code) => {
+    if (code === -32003) return 403
+    if (code === -32001 || code === -32002) return 401
+    if (code === -32602) return 400
+    return 502
+  }
+  const invokeCloudSync = async (method, params, req) => {
+    const sso = req?.[Symbol.for('xworkmate.cloudSsoSession')]
+    const xcSession = parseCookieValue(req?.headers?.cookie, 'xc_session')
+    if (sso?.authenticated === true && xcSession) {
+      const fetchImpl = typeof deps.fetch === 'function' ? deps.fetch : globalThis.fetch
+      const { bridgeRpcUrl, bridgeToken } = await resolveCloudBridgeCredentials(xcSession, fetchImpl)
+      const secrets = [bridgeToken, xcSession, typeof params?.value === 'string' ? params.value : '']
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), CLOUD_BRIDGE_TIMEOUT_MS)
+      let resp
+      try {
+        resp = await fetchImpl(bridgeRpcUrl, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json',
+            authorization: `Bearer ${bridgeToken}`,
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: randomUUID(),
+            method,
+            params: params || {},
+          }),
+          signal: controller.signal,
+        })
+      } catch (err) {
+        const msg = err && err.name === 'AbortError'
+          ? '调用 Cloud Bridge /acp/rpc 超时'
+          : redactText(err?.message || err, secrets)
+        throw Object.assign(new Error(msg), { status: 502 })
+      } finally {
+        clearTimeout(timer)
+      }
+      const data = await resp.json().catch(() => null)
+      if (!resp.ok) {
+        const errMsg = data?.error?.message || data?.error || `Cloud Bridge 返回 HTTP ${resp.status}`
+        throw Object.assign(new Error(redactText(errMsg, secrets)), { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 })
+      }
+      if (data && data.error) {
+        const code = typeof data.error.code === 'number' ? data.error.code : -32000
+        const msg = data.error.message || `RPC error ${code}`
+        throw Object.assign(new Error(redactText(msg, secrets)), { status: rpcErrorStatus(code), code })
+      }
+      return data?.result
+    }
+    const svc = typeof ctx?.get === 'function' ? ctx.get('svcplusAccount') : ctx?.svcplusAccount
+    if (!svc || typeof svc.invokeCloudSync !== 'function') {
+      throw Object.assign(new Error('当前环境未挂载 XWorkmate 账号同步服务（svcplusAccount）'), { status: 503 })
+    }
+    return svc.invokeCloudSync(method, params)
+  }
   const deps = {
     store,
     supervisor,
@@ -46,6 +174,7 @@ export function apply(ctx, config = {}) {
     guard: null,
     fetch: globalThis.fetch,
     getTenantSessionContext,
+    invokeCloudSync,
     async onKey(key) {
       publishKey(key, process.env, { force: true })
       try {
@@ -54,6 +183,43 @@ export function apply(ctx, config = {}) {
         }
       } catch (err) {
         warn(ctx, err)
+      }
+    },
+    async onVaultSecretSync(keyName, value) {
+      if (!keyName || !value) return
+      const targets = (keyName === 'GEMINI_API_KEY' || keyName === 'GOOGLE_AI_STUDIO_API_KEY')
+        ? ['GEMINI_API_KEY', 'GOOGLE_AI_STUDIO_API_KEY']
+        : [keyName]
+      for (const targetKey of targets) {
+        process.env[targetKey] = value
+      }
+      if (keyName === 'LITELLM_API_KEY' || keyName === KEY_ENV) {
+        publishKey(value, process.env, { force: true })
+      }
+      for (const targetKey of targets) {
+        try {
+          if (ctx && ctx.credentials && typeof ctx.credentials.set === 'function') {
+            await ctx.credentials.set(targetKey, value)
+          }
+        } catch (err) {
+          warn(ctx, new Error(`credentials.set failed for ${targetKey}: ${redactText(err?.message || err, [value])}`))
+        }
+      }
+    },
+    async onVaultSecretDelete(keyName) {
+      if (!keyName) return
+      const targets = (keyName === 'GEMINI_API_KEY' || keyName === 'GOOGLE_AI_STUDIO_API_KEY')
+        ? ['GEMINI_API_KEY', 'GOOGLE_AI_STUDIO_API_KEY']
+        : [keyName]
+      for (const targetKey of targets) {
+        delete process.env[targetKey]
+        try {
+          if (ctx && ctx.credentials && typeof ctx.credentials.unset === 'function') {
+            await ctx.credentials.unset(targetKey)
+          }
+        } catch (err) {
+          warn(ctx, new Error(`credentials.unset failed for ${targetKey}: ${err?.message || err}`))
+        }
       }
     },
     touch(state) {

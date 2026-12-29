@@ -312,9 +312,19 @@
         }
       }
 
-      // ── HTTP 请求封装（永远 .text() 再 parse、永远不 reject） ──────────────
+      // ── HTTP 请求封装（永远 .text() 再 parse、永远不 reject、带 30s 超时） ──────
       function requestJson(route, init) {
-        return fetch(API + route, Object.assign({ credentials: 'same-origin' }, init || {})).then(function (res) {
+        var opts = Object.assign({ credentials: 'same-origin' }, init || {})
+        var controller = typeof AbortController === 'function' ? new AbortController() : null
+        var timer = null
+        if (controller && !opts.signal) {
+          opts.signal = controller.signal
+          timer = setTimeout(function () {
+            try { controller.abort() } catch (_e) {}
+          }, 30000)
+        }
+        return fetch(API + route, opts).then(function (res) {
+          if (timer) clearTimeout(timer)
           return res.text().then(function (raw) {
             var data = null
             try { data = raw ? JSON.parse(raw) : null } catch (_e) { data = null }
@@ -330,7 +340,16 @@
             return { ok: true, status: res.status, data: data }
           })
         }).catch(function (err) {
-          return { ok: false, status: 0, data: null, error: String(err && err.message ? err.message : err) }
+          if (timer) clearTimeout(timer)
+          var isAbort = err && err.name === 'AbortError'
+          return {
+            ok: false,
+            status: 0,
+            data: null,
+            error: isAbort
+              ? roleText('请求超时（30s），请检查工作空间状态后重试', 'Request timed out (30s). Check workspace status and retry.')
+              : String(err && err.message ? err.message : err),
+          }
         })
       }
 
@@ -12421,14 +12440,14 @@ function MigrationPanel(props) {
             saveTargets: true,
             autoReloadRunning: autoReload,
           }).then(function (r) {
-            setSyncing(false)
-            if (!r.ok) { store.toast(roleText('同步失败: ', 'Sync failed: ') + r.error, 'error'); return }
-            var results = (r.data && r.data.results) || []
-            var reloaded = results.filter(function (x) { return x.reloaded }).length
+            if (!r || !r.ok) { store.toast(roleText('同步失败: ', 'Sync failed: ') + ((r && r.error) || 'unknown'), 'error'); return }
+            var results = (r.data && Array.isArray(r.data.results)) ? r.data.results : []
+            var reloaded = results.filter(function (x) { return x && x.reloaded }).length
             // 立刻把已打开的运行中空间 WebContentsView 导航到重启后的新端口，不依赖后台轮询
-            if (store.state.openTabs.length) {
-              var nextTabs = store.state.openTabs.map(function (tab) {
-                var matched = results.find(function (x) { return x.spaceId === tab.id && x.reloaded && x.runtime && x.runtime.launchUrl })
+            var openTabs = Array.isArray(store.state.openTabs) ? store.state.openTabs : []
+            if (openTabs.length) {
+              var nextTabs = openTabs.map(function (tab) {
+                var matched = results.find(function (x) { return x && x.spaceId === tab.id && x.reloaded && x.runtime && x.runtime.launchUrl })
                 if (!matched) return tab
                 var rt = matched.runtime
                 var updated = Object.assign({}, tab, {
@@ -12442,11 +12461,15 @@ function MigrationPanel(props) {
               })
               store.set({ openTabs: nextTabs })
             }
-            const failed=results.filter(x=>!x.ok||x.reloadFailed)
-            if(failed.length){store.toast(roleText('以下空间同步或重载未完成：','Sync or reload incomplete: ')+failed.map(x=>x.name||x.spaceId).join(', '),'error');void refreshMainData();return}
-            store.toast(roleText('已将主界面设置同步到 ', 'Workspaces synced with main app settings: ') + (r.data.syncedCount || 0) + roleText(' 个工作空间', '') + (reloaded > 0 ? (roleText('（已自动重载 ', ' (running workspaces reloaded: ') + reloaded + roleText(' 个运行中空间）', ')')) : ''))
+            var failed = results.filter(function (x) { return !x || !x.ok || x.reloadFailed })
+            if (failed.length) { store.toast(roleText('以下空间同步或重载未完成：', 'Sync or reload incomplete: ') + failed.map(function (x) { return (x && (x.name || x.spaceId)) || 'unknown' }).join(', '), 'error'); void refreshMainData(); return }
+            store.toast(roleText('已将主界面设置同步到 ', 'Workspaces synced with main app settings: ') + ((r.data && r.data.syncedCount) || 0) + roleText(' 个工作空间', '') + (reloaded > 0 ? (roleText('（已自动重载 ', ' (running workspaces reloaded: ') + reloaded + roleText(' 个运行中空间）', ')')) : ''))
             setOpen(false)
             void refreshMainData()
+          }).catch(function (err) {
+            store.toast(roleText('同步失败: ', 'Sync failed: ') + String(err && err.message ? err.message : err), 'error')
+          }).then(function () {
+            setSyncing(false)
           })
         }
 

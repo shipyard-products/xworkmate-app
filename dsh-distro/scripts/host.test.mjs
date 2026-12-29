@@ -509,15 +509,18 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-subagent-antigravity'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-browser-use-bundle'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-xconnect-one'))
+  assert.ok(cloudCfg.excludedBundles.has('@goodandready/dsh-ollama-cloud-provider'))
+  assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-nvidia-cloud-provider'))
+  assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-aistudio-cloud-provider'))
 
   // Real profile bundles split: desktop mounts all 28 (23 core + 5 unified cloud-sync plugins;
-  // ds-harness-remote retired), cloud-web mounts 23 (18 core + 5 cloud plugins, excluding the 5 desktop/Claude bundles).
+  // ds-harness-remote retired), cloud-web mounts 20 (excluding the 5 desktop/Claude bundles + 3 local cloud-provider bundles).
   const profilePkg = JSON.parse(readFileSync(join(realRuntimeDir, 'profile', 'package.json'), 'utf8'))
   const desktopBundles = profilePkg.dsh.profile.bundles.filter((b) => !desktopCfg.excludedBundles.has(b))
   const cloudBundles = profilePkg.dsh.profile.bundles.filter((b) => !cloudCfg.excludedBundles.has(b))
 
   assert.equal(desktopBundles.length, 28)
-  assert.equal(cloudBundles.length, 23)
+  assert.equal(cloudBundles.length, 20)
   assert.ok(!desktopBundles.includes('ds-harness-remote'), 'ds-harness-remote must be removed from desktop')
   assert.notDeepEqual(desktopBundles, cloudBundles)
 
@@ -541,7 +544,6 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
     '@nanmicoder/dsh-agent-teams',
     '@ai-workspace-lab/dsh-xworkmate-account',
     '@ai-workspace-lab/dsh-connectors',
-    '@ai-workspace-lab/dsh-aistudio-cloud-provider',
     'dsh-mobile-plugin',
     'dsh-litellm-panel',
     '@wingsky-1/dsh-mcp-manager',
@@ -558,6 +560,9 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
     '@ai-workspace-lab/dsh-subagent-antigravity',
     '@ai-workspace-lab/dsh-browser-use-bundle',
     '@ai-workspace-lab/dsh-xconnect-one',
+    '@goodandready/dsh-ollama-cloud-provider',
+    '@ai-workspace-lab/dsh-nvidia-cloud-provider',
+    '@ai-workspace-lab/dsh-aistudio-cloud-provider',
   ]) {
     assert.ok(!cloudBundles.includes(forbidden), `cloud-web must exclude ${forbidden}`)
   }

@@ -111,6 +111,19 @@ function projectCloudSsoAccountState(
   }
 }
 
+function sendHostVerificationFailed(res: ServerResponse): void {
+  if (isCloudWebEdition()) {
+    sendError(
+      res,
+      401,
+      'Cloud SSO session expired or missing. Please refresh or sign in at accounts.svc.plus.',
+      [],
+    )
+    return
+  }
+  sendError(res, 403, 'Forbidden', [])
+}
+
 export function applyAccountRoutes(ctx: Context, options: AccountRouteOptions): () => void {
   const webServer = ((ctx as unknown as { webServer?: WebServerLike }).webServer
     ?? (ctx as unknown as { get?: (key: string) => unknown }).get?.('webServer')) as
@@ -134,7 +147,7 @@ export function applyAccountRoutes(ctx: Context, options: AccountRouteOptions): 
           return
         }
         if (!(await verifyHost(req))) {
-          sendError(res, 403, 'Forbidden', [])
+          sendHostVerificationFailed(res)
           return
         }
         const current = service.getState()
@@ -157,7 +170,7 @@ export function applyAccountRoutes(ctx: Context, options: AccountRouteOptions): 
           return
         }
         if (!(await verifyHost(req))) {
-          sendError(res, 403, 'Forbidden', [])
+          sendHostVerificationFailed(res)
           return
         }
         try {
