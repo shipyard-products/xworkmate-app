@@ -5,6 +5,8 @@ export const DESIRED_ENV_SCHEMA_VERSION = 1 as const
 export const DEFAULT_FEATURE_FLAG_KEY = 'xworkmate_env_sync_enabled'
 export const DEFAULT_RECONCILE_FLAG_KEY = 'xworkmate_env_reconcile_enabled'
 export const DEFAULT_VAULT_USER_KV_FLAG_KEY = 'xworkmate_vault_user_kv_enabled'
+export const DEFAULT_PQC_ARCHIVE_V2_FLAG_KEY = 'xworkmate_pqc_archive_v2'
+export const DEFAULT_STORAGE_QUOTA_ENFORCE_FLAG_KEY = 'xworkmate_storage_quota_enforce'
 export const DEFAULT_CLOUD_WEB_PUBLIC_URL = 'https://xworkmate-cloud.svc.plus'
 export const DEFAULT_VAULT_ENV = 'prod'
 export const ALLOWED_VAULT_ENVS = ['sit', 'uat', 'prod'] as const
@@ -202,6 +204,10 @@ export interface EnvSyncConfig {
   readonly reconcileFlagKey?: string
   readonly vaultUserKvEnabled?: boolean
   readonly vaultUserKvFlagKey?: string
+  readonly pqcArchiveV2Enabled?: boolean
+  readonly pqcArchiveV2FlagKey?: string
+  readonly storageQuotaEnforceEnabled?: boolean
+  readonly storageQuotaEnforceFlagKey?: string
   readonly vaultEnv?: string
   readonly deviceId?: string
   readonly secretKeys?: readonly string[]
@@ -446,6 +452,27 @@ export interface SvcPlusAccountLike {
   getKnownSecretsForRedaction?(): readonly string[]
 }
 
+export type StorageQuotaTier = 'free' | 'pro' | 'team'
+
+export interface StorageQuotaSnapshot {
+  readonly tier: StorageQuotaTier | string
+  readonly hotUsedBytes: number
+  readonly hotLimitBytes: number
+  readonly archiveUsedBytes: number
+  readonly archiveLimitBytes: number
+  readonly retentionDays: number
+  readonly enforce: boolean
+  readonly byosEnabled?: boolean
+  readonly prunableItems?: readonly string[]
+}
+
+export interface EnvQuotaGetResponse {
+  readonly ok: boolean
+  readonly tenantId: string
+  readonly accountId: string
+  readonly quota: StorageQuotaSnapshot
+}
+
 export interface EnvSyncStatusPayload {
   readonly edition: RuntimeEdition
   readonly platform: EnvPlatform
@@ -455,6 +482,10 @@ export interface EnvSyncStatusPayload {
   readonly reconcileFlagKey: string
   readonly vaultUserKvEnabled: boolean
   readonly vaultUserKvFlagKey: string
+  readonly pqcArchiveV2Enabled: boolean
+  readonly pqcArchiveV2FlagKey: string
+  readonly storageQuotaEnforceEnabled: boolean
+  readonly storageQuotaEnforceFlagKey: string
   readonly vaultEnv: string
   readonly adr03ZeroSudo: boolean
   readonly connected: boolean

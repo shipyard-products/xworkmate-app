@@ -23,7 +23,9 @@ import {
 } from './scanner.js'
 import {
   DEFAULT_FEATURE_FLAG_KEY,
+  DEFAULT_PQC_ARCHIVE_V2_FLAG_KEY,
   DEFAULT_RECONCILE_FLAG_KEY,
+  DEFAULT_STORAGE_QUOTA_ENFORCE_FLAG_KEY,
   DEFAULT_VAULT_ENV,
   DEFAULT_VAULT_USER_KV_FLAG_KEY,
   type DesiredEnvGetResponse,
@@ -33,6 +35,7 @@ import {
   type EnvInventoryV1,
   type EnvListResponse,
   type EnvPushResponse,
+  type EnvQuotaGetResponse,
   type EnvReconcileApplyRequest,
   type EnvReconcileApplyResult,
   type EnvReconcileLkgSnapshot,
@@ -159,7 +162,15 @@ function normalizeBridgeError(error: unknown, knownSecrets: readonly string[]): 
 
 export class EnvSyncService extends Service {
   readonly #config: Required<
-    Pick<EnvSyncConfig, 'featureFlagKey' | 'reconcileFlagKey' | 'vaultUserKvFlagKey' | 'vaultEnv'>
+    Pick<
+      EnvSyncConfig,
+      | 'featureFlagKey'
+      | 'reconcileFlagKey'
+      | 'vaultUserKvFlagKey'
+      | 'pqcArchiveV2FlagKey'
+      | 'storageQuotaEnforceFlagKey'
+      | 'vaultEnv'
+    >
   > & EnvSyncConfig
   readonly #deps: EnvSyncServiceDeps
   readonly #env: Readonly<Record<string, string | undefined>>
@@ -182,6 +193,9 @@ export class EnvSyncService extends Service {
       featureFlagKey: (config.featureFlagKey ?? '').trim() || DEFAULT_FEATURE_FLAG_KEY,
       reconcileFlagKey: (config.reconcileFlagKey ?? '').trim() || DEFAULT_RECONCILE_FLAG_KEY,
       vaultUserKvFlagKey: (config.vaultUserKvFlagKey ?? '').trim() || DEFAULT_VAULT_USER_KV_FLAG_KEY,
+      pqcArchiveV2FlagKey: (config.pqcArchiveV2FlagKey ?? '').trim() || DEFAULT_PQC_ARCHIVE_V2_FLAG_KEY,
+      storageQuotaEnforceFlagKey:
+        (config.storageQuotaEnforceFlagKey ?? '').trim() || DEFAULT_STORAGE_QUOTA_ENFORCE_FLAG_KEY,
       vaultEnv: (config.vaultEnv ?? '').trim() || DEFAULT_VAULT_ENV,
     }
     this.#deps = deps
@@ -262,6 +276,22 @@ export class EnvSyncService extends Service {
       'XWORKMATE_VAULT_USER_KV_ENABLED',
       this.#config.vaultUserKvFlagKey,
       this.#config.vaultUserKvEnabled === true,
+    )
+  }
+
+  async isPqcArchiveV2Enabled(): Promise<boolean> {
+    return this.#evaluateFlag(
+      'XWORKMATE_PQC_ARCHIVE_V2',
+      this.#config.pqcArchiveV2FlagKey,
+      this.#config.pqcArchiveV2Enabled === true,
+    )
+  }
+
+  async isStorageQuotaEnforceEnabled(): Promise<boolean> {
+    return this.#evaluateFlag(
+      'XWORKMATE_STORAGE_QUOTA_ENFORCE',
+      this.#config.storageQuotaEnforceFlagKey,
+      this.#config.storageQuotaEnforceEnabled === true,
     )
   }
 
@@ -361,6 +391,8 @@ export class EnvSyncService extends Service {
     const enabled = await this.isEnabled()
     const reconcileEnabled = await this.isReconcileEnabled()
     const vaultUserKvEnabled = await this.isVaultUserKvEnabled()
+    const pqcArchiveV2Enabled = await this.isPqcArchiveV2Enabled()
+    const storageQuotaEnforceEnabled = await this.isStorageQuotaEnforceEnabled()
     const account = callOptions.accountOverride ?? this.#deps.accountService ?? resolveAccountService(this.ctx)
     const syncStatus = account?.getCloudSyncStatus()
     const tenantCtx = account?.getTenantSessionContext()
@@ -374,6 +406,10 @@ export class EnvSyncService extends Service {
       reconcileFlagKey: this.#config.reconcileFlagKey,
       vaultUserKvEnabled,
       vaultUserKvFlagKey: this.#config.vaultUserKvFlagKey,
+      pqcArchiveV2Enabled,
+      pqcArchiveV2FlagKey: this.#config.pqcArchiveV2FlagKey,
+      storageQuotaEnforceEnabled,
+      storageQuotaEnforceFlagKey: this.#config.storageQuotaEnforceFlagKey,
       vaultEnv: this.vaultEnv,
       adr03ZeroSudo: edition === 'cloud-web' || platform === 'linux',
       connected: Boolean(syncStatus?.enabled),
@@ -745,6 +781,58 @@ export class EnvSyncService extends Service {
   ): Promise<VaultSecretDeleteResponse> {
     await this.assertVaultUserKvEnabled()
     return this.#createVaultClient(callOptions).deleteSecret(input)
+  }
+
+  async getQuota(callOptions: EnvSyncCallOptions = {}): Promise<EnvQuotaGetResponse> {
+    const account = this.#requireConnectedAccount(callOptions)
+    const secrets = this.getKnownSecrets(callOptions)
+    try {
+      const raw = await account.invokeCloudSync<Record<string, unknown>>('xworkmate.env.quota.get', {})
+      const nested = raw.quota && typeof raw.quota === 'object' && !Array.isArray(raw.quota)
+        ? (raw.quota as Record<string, unknown>)
+        : raw
+      const hotObj = nested.hot && typeof nested.hot === 'object' && !Array.isArray(nested.hot)
+        ? (nested.hot as Record<string, unknown>)
+        : {}
+      const archiveObj = nested.archive && typeof nested.archive === 'object' && !Array.isArray(nested.archive)
+        ? (nested.archive as Record<string, unknown>)
+        : {}
+      const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
+      const hotUsedBytes = num(hotObj.usedBytes ?? nested.hotUsedBytes ?? nested.usedBytes)
+      const hotLimitBytes = num(hotObj.limitBytes ?? nested.hotLimitBytes ?? nested.limitBytes)
+      const archiveUsedBytes = num(archiveObj.usedBytes ?? nested.archiveUsedBytes)
+      const archiveLimitBytes = num(archiveObj.limitBytes ?? nested.archiveLimitBytes)
+      const retentionDays = num(nested.retentionDays, 7)
+      const prunableItems = Array.isArray(nested.prunableItems)
+        ? nested.prunableItems
+            .map((x) => {
+              if (typeof x === 'string') return x
+              if (x && typeof x === 'object' && typeof (x as { path?: unknown }).path === 'string') {
+                return (x as { path: string }).path
+              }
+              return ''
+            })
+            .filter(Boolean)
+        : undefined
+      return {
+        ok: raw.ok !== false,
+        tenantId: typeof raw.tenantId === 'string' ? raw.tenantId : (account.getCloudSyncStatus().tenantId ?? ''),
+        accountId: typeof raw.accountId === 'string' ? raw.accountId : (account.getTenantSessionContext().userId ?? ''),
+        quota: {
+          tier: typeof nested.tier === 'string' && nested.tier.trim() ? nested.tier.trim() : 'free',
+          hotUsedBytes,
+          hotLimitBytes,
+          archiveUsedBytes,
+          archiveLimitBytes,
+          retentionDays,
+          enforce: nested.enforce === true,
+          ...(typeof nested.byosEnabled === 'boolean' ? { byosEnabled: nested.byosEnabled } : {}),
+          ...(prunableItems ? { prunableItems } : {}),
+        },
+      }
+    } catch (error) {
+      throw normalizeBridgeError(error, secrets)
+    }
   }
 
   getLastInventory(): EnvInventoryV1 | null {

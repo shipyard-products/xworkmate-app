@@ -30,6 +30,7 @@
     "./tenant-s3-target": "./lib/tenant-s3-target.js",
     "./cloud-backup-sync": "./lib/cloud-backup-sync.js",
     "./backup-crypto": "./lib/backup-crypto.js",
+    "./backup-crypto-v2": "./lib/backup-crypto-v2.js",
     "./s3-compat-client": "./lib/s3-compat-client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",

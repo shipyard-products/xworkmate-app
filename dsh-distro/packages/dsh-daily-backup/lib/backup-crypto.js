@@ -181,3 +181,28 @@ export function decryptBackupPayload(encryptedBuffer, keyMaterial) {
     },
   }
 }
+
+/**
+ * Migration window compatibility (owner: xworkmate-platform, scope: read-only XWMBE1 decryption
+ * for archives created before Phase 4 PQC rollout; planned removal: 2027-Q2 after full XWMBE2 re-archival).
+ * New writes should prefer XWMBE2 via `backup-crypto-v2.js` when `xworkmate_pqc_archive_v2` is enabled.
+ */
+export {
+  XWMBE2_AEAD,
+  XWMBE2_DEFAULT_CHUNK_SIZE,
+  XWMBE2_KDF,
+  XWMBE2_KEM,
+  XWMBE2_MAGIC,
+  XWMBE2_RECOVERY_DEFAULT_ITERATIONS,
+  XWMBE2_RECOVERY_KDF,
+  XWMBE2_RECOVERY_MIN_ITERATIONS,
+  XWMBE2_SIG,
+  XWMBE2_VERSION,
+  buildCanonicalManifestJson,
+  computeChunkMerkleRootSha512,
+  decryptBackupPayloadV2,
+  encryptBackupPayloadV2,
+  generateHybridRecipientKeypair,
+  generateHybridSignerKeypair,
+  isXwmbe2Envelope,
+} from './backup-crypto-v2.js'

@@ -4,8 +4,11 @@ import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promi
 import path from 'node:path'
 import {
   decryptBackupPayload,
+  decryptBackupPayloadV2,
   encryptBackupPayload,
+  encryptBackupPayloadV2,
   isEncryptedBackupEnvelope,
+  isXwmbe2Envelope,
 } from './backup-crypto.js'
 import { createS3CompatClient } from './s3-compat-client.js'
 import {
@@ -141,6 +144,8 @@ export async function pushDailyBackup(
     storageMode,
     encryptionKey,
     requireEncryption,
+    pqcArchiveV2,
+    pqcOptions,
     s3Client,
     s3Options,
     env = process.env,
@@ -155,15 +160,36 @@ export async function pushDailyBackup(
     throw new Error('bridge_disconnected: no active tenant session for backup push')
   }
 
-  const enc = resolveEncryptionSettings({ encryptionKey, requireEncryption }, env)
+  const usePqcV2 = pqcArchiveV2 === true
+    || String(env.XWORKMATE_PQC_ARCHIVE_V2 || '').trim().toLowerCase() === 'true'
+  const enc = usePqcV2
+    ? { encryptionKey: null, encrypted: true }
+    : resolveEncryptionSettings({ encryptionKey, requireEncryption }, env)
   const storedFilename = ensureEncryptedFilename(safeFilename, enc.encrypted)
-  const payloadBuf = enc.encrypted
-    ? encryptBackupPayload(plaintextBuf, enc.encryptionKey, {
+  const vaultEnv = String(env.XWORKMATE_VAULT_ENV || 'prod').trim().toLowerCase() || 'prod'
+  const accountId = pqcOptions?.accountId || target.accountId || 'default'
+  const vaultPqcKekRef = usePqcV2
+    ? (pqcOptions?.vaultPqcKekRef || `vault://kv/${vaultEnv}/users/${target.tenantId}/${accountId}/pqc-kek`)
+    : undefined
+  const payloadBuf = usePqcV2
+    ? encryptBackupPayloadV2(plaintextBuf, {
         tenantId: target.tenantId,
-        date: safeDate,
-        filename: safeFilename,
+        accountId,
+        archiveId: pqcOptions?.archiveId || `${safeDate}-${safeFilename}`,
+        keyVersion: pqcOptions?.keyVersion || 'v1',
+        recipientPublic: pqcOptions?.recipientPublic,
+        signerPrivate: pqcOptions?.signerPrivate,
+        recoveryPassphrase: pqcOptions?.recoveryPassphrase,
+        chunkSizeBytes: pqcOptions?.chunkSizeBytes,
+        vaultPqcKekRef,
       })
-    : plaintextBuf
+    : enc.encrypted
+      ? encryptBackupPayload(plaintextBuf, enc.encryptionKey, {
+          tenantId: target.tenantId,
+          date: safeDate,
+          filename: safeFilename,
+        })
+      : plaintextBuf
 
   const quota = assertBackupWithinQuota(payloadBuf.byteLength, maxBackupMb)
   if (!quota.allowed) {
@@ -203,6 +229,8 @@ export async function pushDailyBackup(
       filename: storedFilename,
       originalFilename: safeFilename,
       encrypted: enc.encrypted,
+      envelopeVersion: usePqcV2 ? 2 : (enc.encrypted ? 1 : 0),
+      ...(vaultPqcKekRef ? { vaultPqcKekRef } : {}),
       size: payloadBuf.byteLength,
       sha256: storedSha256,
       plaintextSha256,
@@ -229,6 +257,8 @@ export async function pushDailyBackup(
     filename: storedFilename,
     originalFilename: safeFilename,
     encrypted: enc.encrypted,
+    envelopeVersion: usePqcV2 ? 2 : (enc.encrypted ? 1 : 0),
+    ...(vaultPqcKekRef ? { vaultPqcKekRef } : {}),
     size: payloadBuf.byteLength,
     sha256: res?.sha256 || storedSha256,
     plaintextSha256,
@@ -350,6 +380,7 @@ export async function pullDailyBackup(
     storageMode,
     encryptionKey,
     requireEncryption,
+    pqcOptions,
     s3Client,
     s3Options,
     env = process.env,
@@ -371,6 +402,29 @@ export async function pullDailyBackup(
     const rawSha = sha256Hex(rawBuf)
     if (remoteSha && rawSha !== remoteSha) {
       throw new Error(`backup SHA-256 mismatch for ${safeDate}/${resolvedFilename}`)
+    }
+    if (isXwmbe2Envelope(rawBuf)) {
+      const decryptedV2 = decryptBackupPayloadV2(rawBuf, {
+        recipientPrivate: pqcOptions?.recipientPrivate,
+        signerPublic: pqcOptions?.signerPublic,
+        recoveryPassphrase: pqcOptions?.recoveryPassphrase,
+        expectedContext: pqcOptions?.expectedContext,
+      })
+      return {
+        transport,
+        storageMode: resolvedStorageMode,
+        found: true,
+        encrypted: true,
+        envelopeVersion: 2,
+        date: safeDate,
+        filename: resolvedFilename,
+        size: decryptedV2.plaintext.byteLength,
+        sha256: decryptedV2.metadata.plaintextSha512,
+        plaintextSha512: decryptedV2.metadata.plaintextSha512,
+        manifestSha512: decryptedV2.metadata.manifestSha512,
+        ...(decryptedV2.metadata.vaultPqcKekRef ? { vaultPqcKekRef: decryptedV2.metadata.vaultPqcKekRef } : {}),
+        content: decryptedV2.plaintext,
+      }
     }
     const isEncrypted = resolvedFilename.endsWith(ENCRYPTED_BACKUP_SUFFIX) || isEncryptedBackupEnvelope(rawBuf)
     if (isEncrypted) {

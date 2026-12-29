@@ -3,6 +3,7 @@ import {
   type EnvDiffResult,
   type EnvReconcilePlan,
   type EnvSyncStatusPayload,
+  type StorageQuotaSnapshot,
   type VaultSecretCategory,
   type VaultSecretMetadata,
 } from './types.js'
@@ -552,6 +553,116 @@ export function EnvSyncVaultCard({
           </div>
         </>
       )}
+    </div>
+  )
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  const exp = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
+  const val = bytes / 1024 ** exp
+  return `${val >= 10 || exp === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[exp]}`
+}
+
+function usagePercent(used: number, limit: number): number {
+  if (!Number.isFinite(limit) || limit <= 0) return 0
+  return Math.max(0, Math.min(100, Math.round((used / limit) * 100)))
+}
+
+export function EnvSyncQuotaCard({
+  status,
+  quota,
+  busy,
+  onRefresh,
+}: {
+  readonly status: EnvSyncStatusPayload
+  readonly quota: StorageQuotaSnapshot | null
+  readonly busy: boolean
+  readonly onRefresh: () => void
+}) {
+  const hotPct = quota ? usagePercent(quota.hotUsedBytes, quota.hotLimitBytes) : 0
+  const archivePct = quota ? usagePercent(quota.archiveUsedBytes, quota.archiveLimitBytes) : 0
+  const barColor = (pct: number) => (pct >= 90 ? '#dc2626' : pct >= 75 ? '#d97706' : '#16a34a')
+
+  return (
+    <div
+      data-testid="env-sync-quota-card"
+      style={{
+        padding: 10,
+        borderRadius: 8,
+        border: '1px solid rgba(128,128,128,0.25)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        fontSize: 12,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <strong>Storage Quota &amp; PQC Archive</strong>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {quota ? <StatusBadge testId="env-sync-quota-tier-badge" label={`tier: ${quota.tier}`} tone="info" /> : null}
+          <StatusBadge
+            testId="env-sync-quota-enforce-badge"
+            label={status.storageQuotaEnforceEnabled ? 'Quota Enforced' : 'Quota Monitor'}
+            tone={status.storageQuotaEnforceEnabled ? 'warn' : 'muted'}
+          />
+          <StatusBadge
+            testId="env-sync-pqc-badge"
+            label={status.pqcArchiveV2Enabled ? 'XWMBE2 PQC On' : 'XWMBE2 PQC Off'}
+            tone={status.pqcArchiveV2Enabled ? 'ok' : 'muted'}
+          />
+        </div>
+      </div>
+
+      {quota ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Hot Storage</span>
+              <span data-testid="env-sync-quota-hot-label">
+                {formatBytes(quota.hotUsedBytes)} / {formatBytes(quota.hotLimitBytes)} ({hotPct}%)
+              </span>
+            </div>
+            <div style={{ height: 6, borderRadius: 3, background: 'rgba(128,128,128,0.2)', overflow: 'hidden', marginTop: 2 }}>
+              <div style={{ width: `${hotPct}%`, height: '100%', background: barColor(hotPct) }} />
+            </div>
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Archive Storage</span>
+              <span data-testid="env-sync-quota-archive-label">
+                {formatBytes(quota.archiveUsedBytes)} / {formatBytes(quota.archiveLimitBytes)} ({archivePct}%)
+              </span>
+            </div>
+            <div style={{ height: 6, borderRadius: 3, background: 'rgba(128,128,128,0.2)', overflow: 'hidden', marginTop: 2 }}>
+              <div style={{ width: `${archivePct}%`, height: '100%', background: barColor(archivePct) }} />
+            </div>
+          </div>
+
+          <div style={{ opacity: 0.78 }}>
+            Retention: <strong>{quota.retentionDays}d</strong>
+            {quota.byosEnabled ? ' · BYOS enabled' : ''}
+            {quota.prunableItems && quota.prunableItems.length > 0
+              ? ` · ${quota.prunableItems.length} prunable item(s)`
+              : ''}
+          </div>
+        </div>
+      ) : (
+        <div style={{ opacity: 0.7 }}>点击刷新以获取当前账号存储配额与保留周期。</div>
+      )}
+
+      <div>
+        <button
+          type="button"
+          data-testid="env-sync-quota-refresh-btn"
+          disabled={busy || !status.connected}
+          onClick={onRefresh}
+        >
+          刷新配额
+        </button>
+      </div>
     </div>
   )
 }
