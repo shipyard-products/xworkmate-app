@@ -84,7 +84,7 @@ describe('../src/home/index.js', () => {
       'dsh-chat-import',
       'dsh-deja',
       '@nanmicoder/dsh-agent-teams',
-      'ds-harness-remote',
+      '@ai-workspace-lab/dsh-cloud-handoff',
     ])
   })
 

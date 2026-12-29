@@ -307,7 +307,7 @@ describe('../src/layout/index.js', () => {
     expect(clampSidebarWidth(900)).toBe(420)
   })
 
-  it('groups and filters sessions across Local DSH, bridge.svc.plus, and ds-harness-remote', () => {
+  it('groups and filters sessions across Local DSH, bridge.svc.plus, and XWorkmate Cloud', () => {
     expect(XWORKMATE_SESSION_GROUPS.map((g) => g.id)).toEqual(['local', 'gateway', 'remote'])
     const grouped = filterAndGroupSessions(
       [

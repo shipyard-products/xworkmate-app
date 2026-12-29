@@ -43,7 +43,6 @@
       "excludedBundles": [
         "@deepseek-ai/dsh-subagent-claude-code",
         "dsh-chat-import",
-        "ds-harness-remote",
         "@ai-workspace-lab/dsh-subagent-antigravity",
         "@ai-workspace-lab/dsh-browser-use-bundle",
         "@ai-workspace-lab/dsh-xconnect-one"
@@ -492,32 +491,6 @@
       "editions": [
         "desktop",
         "cloud-web"
-      ],
-      "platforms": [
-        "darwin",
-        "linux",
-        "win32"
-      ],
-      "visibility": "tenant",
-      "visibleToRoles": [
-        "tenant",
-        "admin",
-        "operator"
-      ]
-    },
-    {
-      "name": "ds-harness-remote",
-      "version": "0.6.12",
-      "source": "npm",
-      "distroPackageDir": "packages/ds-harness-remote",
-      "orgRepository": "https://github.com/ai-workspace-lab/ds-harness-remote",
-      "builtIn": true,
-      "enabled": true,
-      "userToggleable": true,
-      "removable": false,
-      "bundleLayer": true,
-      "editions": [
-        "desktop"
       ],
       "platforms": [
         "darwin",

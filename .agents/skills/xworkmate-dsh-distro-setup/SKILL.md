@@ -17,9 +17,9 @@ description: >-
 
 ## 一、安装全部插件（共 23 个 Bundle 层 + 2 个被组合子包）
 
-### 1. 官方与社区 npm 公共插件（12 个，直接从 npm 安装）
+### 1. 官方与社区 npm 公共插件（11 个，直接从 npm 安装）
 
-> 注：自 DSH `0.4.0-rc.1` 起，原独立的 `@deepseek-ai/dsh-cua-bundle` 已并入 `@deepseek-ai/dsh-web-app` 内置 `./cua.patch.yml`，无需单独安装。
+> 注：自 DSH `0.4.0-rc.1` 起，原独立的 `@deepseek-ai/dsh-cua-bundle` 已并入 `@deepseek-ai/dsh-web-app` 内置 `./cua.patch.yml`，无需单独安装；原内置社区插件 `ds-harness-remote` 已移除，由 `@ai-workspace-lab/dsh-cloud-handoff` + `xworkmate-cloud.svc.plus` 替代。
 
 请按精确版本安装并启用：
 
@@ -28,13 +28,12 @@ description: >-
 3. `@deepseek-ai/dsh-subagent-claude-code@0.4.0-rc.1`（Claude Code 子智能体）
 4. `dsh-chat-import@0.27.3`（从 25+ 工具导入历史会话）
 5. `@nanmicoder/dsh-agent-teams@0.1.34`（多智能体 AgentTeams 协同树）
-6. `ds-harness-remote@0.6.12`（远程桌面 / 节点加密隧道）
-7. `dsh-deja@0.26.3`（`/deja` 本地跨会话记忆召回）
-8. `dsh-slack@0.7.2`（Slack Socket Mode 双向收件箱与通知）
-9. `@linxin666/dsh-client-ui-task-board@0.4.41`（会话任务看板）
-10. `dshmarket@1.89.1`（插件市场）
-11. `@deepseek-ai/dsh-browser-use@0.4.0-rc.1`（Browser-Use 核心，由 `dsh-browser-use-bundle` 挂载）
-12. `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-rc.1`（Playwright MCP，由 `dsh-browser-use-bundle` 挂载）
+6. `dsh-deja@0.26.3`（`/deja` 本地跨会话记忆召回）
+7. `dsh-slack@0.7.2`（Slack Socket Mode 双向收件箱与通知）
+8. `@linxin666/dsh-client-ui-task-board@0.4.41`（会话任务看板）
+9. `dshmarket@1.89.1`（插件市场）
+10. `@deepseek-ai/dsh-browser-use@0.4.0-rc.1`（Browser-Use 核心，由 `dsh-browser-use-bundle` 挂载）
+11. `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-rc.1`（Playwright MCP，由 `dsh-browser-use-bundle` 挂载）
 
 ### 2. XWorkmate 定制扩展插件（按依赖顺序安装）
 
@@ -86,16 +85,6 @@ description: >-
 # 3. 停用依赖原生 DeepSeek 账号服务的通知卡片（因 dsh-xworkmate-account 已替换原生账号层）
 - id: ui-account-notifications
   disabled: true
-
-# 4. 配置 ds-harness-remote 默认指向 ai-desktop.svc.plus，并启用 codex
-- id: ds-harness-remote
-  config:
-    enabled: true
-    role: host
-    serverUrl: https://ai-desktop.svc.plus
-    codex:
-      enabled: true
-      binary: codex
 ```
 
 ### 3. 各定制插件的关键行为约定（已内置于各包 `cordis.patch.yml` 中，请确认生效）

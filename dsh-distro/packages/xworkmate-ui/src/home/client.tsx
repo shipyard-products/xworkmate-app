@@ -3,7 +3,7 @@
  * Mounts AttachedScenarioBar above the composer (`conversation.input.dock`) and
  * the collapsible, rotating Inspiration Mode ("灵感参考") panel below the
  * composer card (`conversation.hero.frame`), wired to dsh-chat-import, dsh-deja,
- * dsh-agent-teams, and ds-harness-remote.
+ * dsh-agent-teams, and @ai-workspace-lab/dsh-cloud-handoff.
  */
 import {
   createElement,

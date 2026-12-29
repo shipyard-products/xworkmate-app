@@ -233,12 +233,14 @@ test('syncProfilePackageJson strips retired bundled plugins from existing user p
           dependencies: {
             '@deepseek-ai/dsh': '0.3.0-rc.1',
             '@deepseek-ai/dsh-cua-bundle': '0.3.0-rc.1',
+            'ds-harness-remote': '0.6.12',
             'user-custom-plugin': '1.0.0',
           },
           dsh: {
             profile: {
               bundles: [
                 '@deepseek-ai/dsh-cua-bundle',
+                'ds-harness-remote',
                 'user-custom-plugin',
               ],
             },
@@ -258,6 +260,8 @@ test('syncProfilePackageJson strips retired bundled plugins from existing user p
     const written = JSON.parse(readFileSync(targetPkgPath, 'utf8'))
     assert.equal(written.dependencies['@deepseek-ai/dsh-cua-bundle'], undefined)
     assert.ok(!written.dsh.profile.bundles.includes('@deepseek-ai/dsh-cua-bundle'))
+    assert.equal(written.dependencies['ds-harness-remote'], undefined)
+    assert.ok(!written.dsh.profile.bundles.includes('ds-harness-remote'))
     assert.equal(written.dependencies['user-custom-plugin'], '1.0.0')
     assert.ok(written.dsh.profile.bundles.includes('user-custom-plugin'))
   } finally {
@@ -501,19 +505,20 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   assert.equal(manifest.editions['cloud-web'].allowHostDotfileImporters, false)
   assert.ok(cloudCfg.excludedBundles.has('@deepseek-ai/dsh-subagent-claude-code'))
   assert.ok(cloudCfg.excludedBundles.has('dsh-chat-import'))
-  assert.ok(cloudCfg.excludedBundles.has('ds-harness-remote'))
+  assert.ok(!cloudCfg.excludedBundles.has('ds-harness-remote'), 'ds-harness-remote is retired from all editions')
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-subagent-antigravity'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-browser-use-bundle'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-xconnect-one'))
 
-  // Real profile bundles split: desktop mounts all 29 (24 core + 5 unified cloud-sync plugins),
-  // cloud-web mounts 23 (18 core + 5 cloud plugins, strictly excluding the 6 desktop/Claude bundles).
+  // Real profile bundles split: desktop mounts all 28 (23 core + 5 unified cloud-sync plugins;
+  // ds-harness-remote retired), cloud-web mounts 23 (18 core + 5 cloud plugins, excluding the 5 desktop/Claude bundles).
   const profilePkg = JSON.parse(readFileSync(join(realRuntimeDir, 'profile', 'package.json'), 'utf8'))
   const desktopBundles = profilePkg.dsh.profile.bundles.filter((b) => !desktopCfg.excludedBundles.has(b))
   const cloudBundles = profilePkg.dsh.profile.bundles.filter((b) => !cloudCfg.excludedBundles.has(b))
 
-  assert.equal(desktopBundles.length, 29)
+  assert.equal(desktopBundles.length, 28)
   assert.equal(cloudBundles.length, 23)
+  assert.ok(!desktopBundles.includes('ds-harness-remote'), 'ds-harness-remote must be removed from desktop')
   assert.notDeepEqual(desktopBundles, cloudBundles)
 
   for (const unifiedFive of [
@@ -550,7 +555,6 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   for (const forbidden of [
     '@deepseek-ai/dsh-subagent-claude-code',
     'dsh-chat-import',
-    'ds-harness-remote',
     '@ai-workspace-lab/dsh-subagent-antigravity',
     '@ai-workspace-lab/dsh-browser-use-bundle',
     '@ai-workspace-lab/dsh-xconnect-one',
