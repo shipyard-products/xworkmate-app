@@ -60,7 +60,7 @@ async function 找本体文件(会话目录) {
 export const name = 'session-backup'
 
 /** 只需要 timer；拿不到就什么都不做（不会让插件加载失败）。 */
-export const inject = ['timer']
+export const inject = ['std:timer']
 
 const 默认配置 = {
   enabled: true,
