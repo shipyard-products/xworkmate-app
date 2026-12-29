@@ -65,6 +65,13 @@ export interface HandoffMemorySyncSummary {
   readonly tombstoneCount: number
 }
 
+export interface HandoffEnvPreflightResult {
+  readonly checked: boolean
+  readonly missingTools: readonly string[]
+  readonly missingSecretRefs: readonly string[]
+  readonly warning?: string
+}
+
 export interface HandoffPushInput {
   readonly sessionId: string
   readonly title?: string
@@ -78,6 +85,7 @@ export interface HandoffPushInput {
   readonly workspaceFiles?: readonly Record<string, unknown>[]
   readonly includeMemory?: boolean
   readonly memoryEntries?: readonly Record<string, unknown>[]
+  readonly skipEnvPreflight?: boolean
 }
 
 export interface HandoffPushResult {
@@ -87,6 +95,7 @@ export interface HandoffPushResult {
   readonly cloudUrl: string
   readonly workspaceSync?: HandoffWorkspaceSyncSummary
   readonly memorySync?: HandoffMemorySyncSummary
+  readonly envPreflight?: HandoffEnvPreflightResult
 }
 
 export interface HandoffPullInput {

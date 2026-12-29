@@ -1,5 +1,18 @@
 import { type Context, Service } from '@deepseek-ai/cordis'
-import { EnvSyncError, assertZeroSecretsInInventory, redactSecrets } from './sanitizer.js'
+import {
+  EnvSyncError,
+  assertZeroSecretsInDesiredProfile,
+  assertZeroSecretsInInventory,
+  redactSecrets,
+  resolveUserScopedMiseRoot,
+} from './sanitizer.js'
+import {
+  buildAllowlistedReconcileInvocation,
+  defaultReconcileSpawnFn,
+  normalizePlatform,
+  summarizeReconcileOutput,
+  type ReconcileSpawnFn,
+} from './reconciler.js'
 import {
   DEFAULT_CLI_ALLOWLIST,
   DEFAULT_SECRET_REF_KEYS,
@@ -10,20 +23,39 @@ import {
 } from './scanner.js'
 import {
   DEFAULT_FEATURE_FLAG_KEY,
+  DEFAULT_RECONCILE_FLAG_KEY,
   DEFAULT_VAULT_ENV,
+  type DesiredEnvGetResponse,
+  type DesiredEnvUpsertRequest,
+  type DesiredEnvUpsertResponse,
   type EnvDiffResponse,
   type EnvInventoryV1,
   type EnvListResponse,
   type EnvPushResponse,
+  type EnvReconcileApplyRequest,
+  type EnvReconcileApplyResult,
+  type EnvReconcileLkgSnapshot,
+  type EnvReconcilePlanRequest,
+  type EnvReconcilePlanResponse,
   type EnvSyncConfig,
   type EnvSyncStatusPayload,
   type RuntimeEdition,
   type SvcPlusAccountLike,
 } from './types.js'
 
+const DEFAULT_RECONCILE_TIMEOUT_MS = 180_000
+
 export interface EnvSyncServiceDeps {
   readonly accountService?: SvcPlusAccountLike
   readonly execFn?: ExecCommandFn
+  readonly spawnReconcileFn?: ReconcileSpawnFn
+  readonly reconcileTimeoutMs?: number
+  readonly takeLkgSnapshot?: (params: {
+    readonly reason: string
+    readonly edition: RuntimeEdition
+    readonly tenantId: string | null
+    readonly accountId: string | null
+  }) => Promise<EnvReconcileLkgSnapshot | null>
   readonly cliAllowlist?: readonly CliToolSpec[]
   readonly secretKeys?: readonly string[]
   readonly homeDir?: string
@@ -118,7 +150,7 @@ function normalizeBridgeError(error: unknown, knownSecrets: readonly string[]): 
 }
 
 export class EnvSyncService extends Service {
-  readonly #config: Required<Pick<EnvSyncConfig, 'featureFlagKey' | 'vaultEnv'>> & EnvSyncConfig
+  readonly #config: Required<Pick<EnvSyncConfig, 'featureFlagKey' | 'reconcileFlagKey' | 'vaultEnv'>> & EnvSyncConfig
   readonly #deps: EnvSyncServiceDeps
   readonly #env: Readonly<Record<string, string | undefined>>
   #lastScanAt: string | null = null
@@ -126,6 +158,8 @@ export class EnvSyncService extends Service {
   #lastSnapshotId: string | null = null
   #lastMiseDir: string | null = null
   #lastInventory: EnvInventoryV1 | null = null
+  #lastApplyAt: string | null = null
+  #lastLkgSnapshotId: string | null = null
 
   constructor(
     ctx: Context,
@@ -136,6 +170,7 @@ export class EnvSyncService extends Service {
     this.#config = {
       ...config,
       featureFlagKey: (config.featureFlagKey ?? '').trim() || DEFAULT_FEATURE_FLAG_KEY,
+      reconcileFlagKey: (config.reconcileFlagKey ?? '').trim() || DEFAULT_RECONCILE_FLAG_KEY,
       vaultEnv: (config.vaultEnv ?? '').trim() || DEFAULT_VAULT_ENV,
     }
     this.#deps = deps
@@ -144,6 +179,10 @@ export class EnvSyncService extends Service {
 
   get featureFlagKey(): string {
     return this.#config.featureFlagKey
+  }
+
+  get reconcileFlagKey(): string {
+    return this.#config.reconcileFlagKey
   }
 
   getKnownSecrets(callOptions: EnvSyncCallOptions = {}): readonly string[] {
@@ -155,20 +194,23 @@ export class EnvSyncService extends Service {
     return redactSecrets(message, [...this.getKnownSecrets(), ...extraSecrets])
   }
 
-  async isEnabled(): Promise<boolean> {
-    const envRaw = (this.#env.XWORKMATE_ENV_SYNC_ENABLED ?? '').trim().toLowerCase()
+  async #evaluateFlag(
+    envVarName: string,
+    flagKey: string,
+    defaultVal: boolean,
+  ): Promise<boolean> {
+    const envRaw = (this.#env[envVarName] ?? '').trim().toLowerCase()
     if (envRaw === 'true' || envRaw === '1') return true
     if (envRaw === 'false' || envRaw === '0') return false
 
     const flagsSvc = resolveFeatureFlagsService(this.ctx)
     if (flagsSvc && typeof flagsSvc.evaluateBoolean === 'function') {
-      const defaultVal = this.#config.enabled === true
       try {
         // Check configured key (underscore) and hyphenated Guance key fallback.
-        const val = await flagsSvc.evaluateBoolean(this.#config.featureFlagKey, defaultVal)
+        const val = await flagsSvc.evaluateBoolean(flagKey, defaultVal)
         if (val) return true
-        const hyphenKey = this.#config.featureFlagKey.replace(/_/g, '-')
-        if (hyphenKey !== this.#config.featureFlagKey) {
+        const hyphenKey = flagKey.replace(/_/g, '-')
+        if (hyphenKey !== flagKey) {
           return await flagsSvc.evaluateBoolean(hyphenKey, defaultVal)
         }
         return val
@@ -177,7 +219,23 @@ export class EnvSyncService extends Service {
       }
     }
 
-    return this.#config.enabled === true
+    return defaultVal
+  }
+
+  async isEnabled(): Promise<boolean> {
+    return this.#evaluateFlag(
+      'XWORKMATE_ENV_SYNC_ENABLED',
+      this.#config.featureFlagKey,
+      this.#config.enabled === true,
+    )
+  }
+
+  async isReconcileEnabled(): Promise<boolean> {
+    return this.#evaluateFlag(
+      'XWORKMATE_ENV_RECONCILE_ENABLED',
+      this.#config.reconcileFlagKey,
+      this.#config.reconcileEnabled === true,
+    )
   }
 
   async assertEnabled(): Promise<void> {
@@ -186,6 +244,16 @@ export class EnvSyncService extends Service {
         statusCode: 403,
         errorCode: 'feature_disabled',
         message: `Env sync is disabled by feature flag "${this.#config.featureFlagKey}"`,
+      })
+    }
+  }
+
+  async assertReconcileEnabled(): Promise<void> {
+    if (!(await this.isReconcileEnabled())) {
+      throw new EnvSyncError({
+        statusCode: 403,
+        errorCode: 'reconcile_disabled',
+        message: `Env reconciliation is disabled by feature flag "${this.#config.reconcileFlagKey}"`,
       })
     }
   }
@@ -235,15 +303,21 @@ export class EnvSyncService extends Service {
 
   async getStatus(callOptions: EnvSyncCallOptions = {}): Promise<EnvSyncStatusPayload> {
     const edition = resolveRuntimeEdition(this.#env)
+    const platform = normalizePlatform(edition === 'cloud-web' ? 'linux' : process.platform)
     const enabled = await this.isEnabled()
+    const reconcileEnabled = await this.isReconcileEnabled()
     const account = callOptions.accountOverride ?? this.#deps.accountService ?? resolveAccountService(this.ctx)
     const syncStatus = account?.getCloudSyncStatus()
     const tenantCtx = account?.getTenantSessionContext()
 
     return {
       edition,
+      platform,
       enabled,
       featureFlagKey: this.#config.featureFlagKey,
+      reconcileEnabled,
+      reconcileFlagKey: this.#config.reconcileFlagKey,
+      adr03ZeroSudo: edition === 'cloud-web' || platform === 'linux',
       connected: Boolean(syncStatus?.enabled),
       tenantId: syncStatus?.tenantId ?? tenantCtx?.tenantId ?? null,
       accountId: tenantCtx?.userId ?? null,
@@ -252,6 +326,8 @@ export class EnvSyncService extends Service {
       lastScanAt: this.#lastScanAt,
       lastPushAt: this.#lastPushAt,
       lastSnapshotId: this.#lastSnapshotId,
+      lastApplyAt: this.#lastApplyAt,
+      lastLkgSnapshotId: this.#lastLkgSnapshotId,
     }
   }
 
@@ -352,6 +428,213 @@ export class EnvSyncService extends Service {
       return response
     } catch (error) {
       throw normalizeBridgeError(error, secrets)
+    }
+  }
+
+  async getDesiredProfile(callOptions: EnvSyncCallOptions = {}): Promise<DesiredEnvGetResponse> {
+    await this.assertEnabled()
+    const account = this.#requireConnectedAccount(callOptions)
+    const secrets = this.getKnownSecrets(callOptions)
+    try {
+      return await account.invokeCloudSync<DesiredEnvGetResponse>('xworkmate.env.desired.get', {})
+    } catch (error) {
+      throw normalizeBridgeError(error, secrets)
+    }
+  }
+
+  async upsertDesiredProfile(
+    input: DesiredEnvUpsertRequest,
+    callOptions: EnvSyncCallOptions = {},
+  ): Promise<DesiredEnvUpsertResponse> {
+    await this.assertEnabled()
+    const account = this.#requireConnectedAccount(callOptions)
+    const secrets = this.getKnownSecrets(callOptions)
+    assertZeroSecretsInDesiredProfile(input.desired, secrets)
+
+    const params: Record<string, unknown> = {
+      desired: {
+        schemaVersion: 1,
+        tools: input.desired.tools ?? [],
+        skills: input.desired.skills ?? [],
+        plugins: input.desired.plugins ?? [],
+        secretRefs: input.desired.secretRefs ?? [],
+      },
+      ...(typeof input.expectedRevision === 'number' ? { expectedRevision: input.expectedRevision } : {}),
+      ...(input.deviceId?.trim() || this.#config.deviceId?.trim()
+        ? { deviceId: (input.deviceId ?? this.#config.deviceId)!.trim() }
+        : {}),
+    }
+
+    try {
+      return await account.invokeCloudSync<DesiredEnvUpsertResponse>('xworkmate.env.desired.upsert', params)
+    } catch (error) {
+      throw normalizeBridgeError(error, secrets)
+    }
+  }
+
+  async getReconcilePlan(
+    input: EnvReconcilePlanRequest = {},
+    callOptions: EnvSyncCallOptions = {},
+  ): Promise<EnvReconcilePlanResponse> {
+    await this.assertEnabled()
+    const account = this.#requireConnectedAccount(callOptions)
+    const secrets = this.getKnownSecrets(callOptions)
+    const edition = resolveRuntimeEdition(this.#env)
+    const targetEdition: RuntimeEdition = input.targetEdition ?? edition
+    const platform = input.platform ?? normalizePlatform(targetEdition === 'cloud-web' ? 'linux' : process.platform)
+
+    try {
+      const response = await account.invokeCloudSync<EnvReconcilePlanResponse>('xworkmate.env.reconcile.plan', {
+        targetEdition,
+        platform,
+      })
+      if (response.plan?.miseRoot) {
+        this.#lastMiseDir = response.plan.miseRoot
+      }
+      return response
+    } catch (error) {
+      throw normalizeBridgeError(error, secrets)
+    }
+  }
+
+  async applyReconcile(
+    input: EnvReconcileApplyRequest,
+    callOptions: EnvSyncCallOptions = {},
+  ): Promise<EnvReconcileApplyResult> {
+    await this.assertEnabled()
+    await this.assertReconcileEnabled()
+    if (input.confirmed !== true) {
+      throw new EnvSyncError({
+        statusCode: 400,
+        errorCode: 'confirmation_required',
+        message: 'Explicit confirmation (confirmed: true) is required before applying environment reconciliation',
+      })
+    }
+
+    const account = this.#requireConnectedAccount(callOptions)
+    const secrets = this.getKnownSecrets(callOptions)
+    const tenantCtx = account.getTenantSessionContext()
+    const syncStatus = account.getCloudSyncStatus()
+    const edition = resolveRuntimeEdition(this.#env)
+    const targetEdition: RuntimeEdition = input.targetEdition ?? edition
+    const platform = input.platform ?? normalizePlatform(targetEdition === 'cloud-web' ? 'linux' : process.platform)
+    const nowIso = (this.#deps.now ?? (() => new Date()))().toISOString()
+
+    // Fetch authoritative dry-run plan before taking snapshot or executing reconciler.
+    const planRes = await this.getReconcilePlan({ targetEdition, platform }, callOptions)
+    const plan = planRes.plan
+
+    // Enforce ADR-03 zero-sudo user-scoped miseRoot on Linux / Cloud-Web before execution.
+    const miseRootOverride = plan.miseRoot ?? this.#config.miseRoot ?? null
+    if (platform === 'linux' || targetEdition === 'cloud-web') {
+      resolveUserScopedMiseRoot({
+        tenantId: syncStatus.tenantId ?? tenantCtx.tenantId,
+        accountId: tenantCtx.userId,
+        override: miseRootOverride,
+      })
+    }
+
+    // Take pre-apply LKG snapshot metadata record (zero secrets).
+    let lkgSnapshot: EnvReconcileLkgSnapshot | null = null
+    if (typeof this.#deps.takeLkgSnapshot === 'function') {
+      lkgSnapshot = await this.#deps.takeLkgSnapshot({
+        reason: 'pre-env-reconcile',
+        edition: targetEdition,
+        tenantId: syncStatus.tenantId ?? tenantCtx.tenantId ?? null,
+        accountId: tenantCtx.userId ?? null,
+      })
+    } else {
+      const preScan = await this.scanLocal({ callOptions })
+      lkgSnapshot = {
+        snapshotId: `lkg-env-${nowIso.replace(/[^0-9]/g, '').slice(0, 14)}`,
+        createdAt: preScan.reportedAt,
+        reason: 'pre-env-reconcile',
+        source: 'inventory-metadata',
+      }
+    }
+    if (lkgSnapshot) {
+      this.#lastLkgSnapshotId = lkgSnapshot.snapshotId
+    }
+
+    const toolIds = [
+      ...plan.missingTools.map((t) => t.id),
+      ...plan.versionMismatches.map((m) => m.id),
+    ]
+    const skillIds = plan.missingSkills.map((s) => s.id)
+    const pluginIds = plan.missingPlugins.map((p) => p.id)
+
+    const invocation = buildAllowlistedReconcileInvocation({
+      platform,
+      edition: targetEdition,
+      dryRun: false,
+      tenantId: syncStatus.tenantId ?? tenantCtx.tenantId,
+      accountId: tenantCtx.userId,
+      miseRootOverride,
+      playbooksRepoUrl: this.#config.playbooksRepoUrl,
+      windowsScriptPath: this.#config.windowsReconcileScriptPath,
+      toolIds,
+      skillIds,
+      pluginIds,
+    })
+
+    const spawnFn = this.#deps.spawnReconcileFn ?? defaultReconcileSpawnFn
+    const timeoutMs =
+      typeof this.#deps.reconcileTimeoutMs === 'number' && this.#deps.reconcileTimeoutMs > 0
+        ? this.#deps.reconcileTimeoutMs
+        : DEFAULT_RECONCILE_TIMEOUT_MS
+
+    let execResult: { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
+    try {
+      execResult = await spawnFn({
+        bin: invocation.bin,
+        args: invocation.args,
+        env: invocation.env,
+        timeoutMs,
+      })
+    } catch (error) {
+      throw normalizeBridgeError(error, secrets)
+    }
+
+    const stdoutSummary = summarizeReconcileOutput(execResult.stdout, secrets)
+    const stderrSummary = summarizeReconcileOutput(execResult.stderr, secrets)
+
+    // Re-scan + snapshot.push + diff loop to verify convergence.
+    let postPushSnapshotId: string | null = null
+    let postDiff: EnvDiffResponse['diff'] | null = null
+    let converged = false
+
+    if (execResult.exitCode === 0) {
+      try {
+        const pushed = await this.pushSnapshot({}, callOptions)
+        postPushSnapshotId = pushed.snapshotId
+        const diffRes = await this.getDiff(callOptions)
+        postDiff = diffRes.diff
+        converged = Boolean(diffRes.diff.inSync)
+      } catch (error) {
+        throw normalizeBridgeError(error, secrets)
+      }
+    }
+
+    this.#lastApplyAt = nowIso
+    if (invocation.miseRoot) {
+      this.#lastMiseDir = invocation.miseRoot
+    }
+
+    return {
+      ok: execResult.exitCode === 0,
+      platform: invocation.platform,
+      edition: invocation.edition,
+      sudoRequired: false,
+      ...(invocation.miseRoot ? { miseRoot: invocation.miseRoot } : {}),
+      command: invocation.displayCommand,
+      exitCode: execResult.exitCode,
+      stdoutSummary,
+      stderrSummary,
+      lkgSnapshot,
+      postPushSnapshotId,
+      converged,
+      diff: postDiff,
+      appliedAt: nowIso,
     }
   }
 

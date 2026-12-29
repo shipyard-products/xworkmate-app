@@ -162,7 +162,17 @@ describe('dsh-xworkmate-account cloud sync RPC & host routes', () => {
     await expect(
       invokeManagedBridgeSync(auth, 'xworkmate.env.diff.get', {}, { fetchFn }),
     ).resolves.toEqual({ ok: true })
-    expect(fetchFn).toHaveBeenCalledTimes(1)
+    for (const method of [
+      'xworkmate.env.desired.get',
+      'xworkmate.env.desired.upsert',
+      'xworkmate.env.reconcile.plan',
+    ]) {
+      fetchFn.mockResolvedValueOnce(jsonResponse({ jsonrpc: '2.0', id: method, result: { ok: true } }))
+      await expect(
+        invokeManagedBridgeSync(auth, method, {}, { fetchFn }),
+      ).resolves.toEqual({ ok: true })
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(4)
 
     expect(resolveRpcEndpoint('https://bridge.svc.plus')).toBe('https://bridge.svc.plus/acp/rpc')
     expect(resolveRpcEndpoint('https://bridge.svc.plus/acp/rpc')).toBe('https://bridge.svc.plus/acp/rpc')

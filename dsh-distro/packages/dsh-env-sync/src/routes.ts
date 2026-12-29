@@ -7,7 +7,12 @@ import {
 } from './cloud-web-bridge.js'
 import { EnvSyncError } from './sanitizer.js'
 import type { EnvSyncCallOptions, EnvSyncService } from './service.js'
-import type { EnvInventoryV1 } from './types.js'
+import type {
+  DesiredEnvPayloadV1,
+  EnvInventoryV1,
+  EnvPlatform,
+  RuntimeEdition,
+} from './types.js'
 
 const MAX_BODY_BYTES = 1024 * 1024 // 1 MiB matching xworkmate-bridge DefaultEnvSnapshotMaxBytes
 
@@ -252,6 +257,123 @@ export function applyEnvSyncRoutes(ctx: Context, options: EnvSyncRouteOptions): 
         const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
           const result = await service.getDiff(callOptions)
+          sendJson(res, 200, result)
+        } catch (error) {
+          sendError(res, service, error, extraSecrets)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/env-sync/desired',
+      handler: async (req, res) => {
+        if (req.method !== 'GET' && req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'Method Not Allowed' })
+          return
+        }
+        if (!(await verifyHost(req))) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' })
+          return
+        }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
+        try {
+          if (req.method === 'GET') {
+            const result = await service.getDesiredProfile(callOptions)
+            sendJson(res, 200, result)
+            return
+          }
+          const body = await readJsonBody(req)
+          const rawDesired = body.desired && typeof body.desired === 'object' && !Array.isArray(body.desired)
+            ? (body.desired as Record<string, unknown>)
+            : null
+          if (!rawDesired) {
+            throw new EnvSyncError({
+              statusCode: 400,
+              errorCode: 'invalid_desired_env',
+              message: 'Request body must include a "desired" object',
+            })
+          }
+          const result = await service.upsertDesiredProfile(
+            {
+              desired: rawDesired as unknown as DesiredEnvPayloadV1,
+              ...(typeof body.expectedRevision === 'number' ? { expectedRevision: body.expectedRevision } : {}),
+              ...(typeof body.deviceId === 'string' ? { deviceId: body.deviceId } : {}),
+            },
+            callOptions,
+          )
+          sendJson(res, 200, result)
+        } catch (error) {
+          sendError(res, service, error, extraSecrets)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/env-sync/reconcile/plan',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'Method Not Allowed' })
+          return
+        }
+        if (!(await verifyHost(req))) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' })
+          return
+        }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
+        try {
+          const body = await readJsonBody(req)
+          const targetEdition =
+            body.targetEdition === 'desktop' || body.targetEdition === 'cloud-web'
+              ? (body.targetEdition as RuntimeEdition)
+              : undefined
+          const platform =
+            body.platform === 'darwin' || body.platform === 'linux' || body.platform === 'windows'
+              ? (body.platform as EnvPlatform)
+              : undefined
+          const result = await service.getReconcilePlan(
+            {
+              ...(targetEdition ? { targetEdition } : {}),
+              ...(platform ? { platform } : {}),
+            },
+            callOptions,
+          )
+          sendJson(res, 200, result)
+        } catch (error) {
+          sendError(res, service, error, extraSecrets)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/env-sync/reconcile/apply',
+      handler: async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'Method Not Allowed' })
+          return
+        }
+        if (!(await verifyHost(req))) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' })
+          return
+        }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
+        try {
+          const body = await readJsonBody(req)
+          const targetEdition =
+            body.targetEdition === 'desktop' || body.targetEdition === 'cloud-web'
+              ? (body.targetEdition as RuntimeEdition)
+              : undefined
+          const platform =
+            body.platform === 'darwin' || body.platform === 'linux' || body.platform === 'windows'
+              ? (body.platform as EnvPlatform)
+              : undefined
+          const result = await service.applyReconcile(
+            {
+              confirmed: body.confirmed === true,
+              ...(targetEdition ? { targetEdition } : {}),
+              ...(platform ? { platform } : {}),
+            },
+            callOptions,
+          )
           sendJson(res, 200, result)
         } catch (error) {
           sendError(res, service, error, extraSecrets)

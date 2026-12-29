@@ -942,7 +942,8 @@
         "win32"
       ],
       "flagKeys": [
-        "xworkmate-env-sync-enabled"
+        "xworkmate-env-sync-enabled",
+        "xworkmate-env-reconcile-enabled"
       ]
     }
   ]

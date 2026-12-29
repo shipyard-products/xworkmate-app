@@ -239,6 +239,7 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
             ...(Array.isArray(body.workspaceFiles) ? { workspaceFiles: body.workspaceFiles as Record<string, unknown>[] } : {}),
             ...(typeof body.includeMemory === 'boolean' ? { includeMemory: body.includeMemory } : {}),
             ...(Array.isArray(body.memoryEntries) ? { memoryEntries: body.memoryEntries as Record<string, unknown>[] } : {}),
+            ...(typeof body.skipEnvPreflight === 'boolean' ? { skipEnvPreflight: body.skipEnvPreflight } : {}),
           }
           const result = await service.handoffToCloud(input, callOptions)
           sendJson(res, 200, result)
