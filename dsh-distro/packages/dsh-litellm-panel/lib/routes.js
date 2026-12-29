@@ -470,6 +470,7 @@ export async function handle(req, res, deps) {
         await deps.onVaultSecretSync(keyName, rawValue)
         runtimeSynced = true
       }
+      const keyMeta = classifyGoogleKeyFormat(keyName, rawValue)
       send(res, 200, {
         ok: true,
         env,
@@ -479,6 +480,7 @@ export async function handle(req, res, deps) {
         configured: true,
         runtimeSynced,
         vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
+        ...(keyMeta || {}),
       })
       return
     }
@@ -490,6 +492,26 @@ export async function handle(req, res, deps) {
 
 const VAULT_ALLOWED_ENVS = new Set(['prod', 'uat'])
 const VAULT_KEY_RE = /^[A-Z][A-Z0-9_]{1,63}$/
+
+function classifyGoogleKeyFormat(keyName, rawValue) {
+  if (keyName !== 'GEMINI_API_KEY' && keyName !== 'GOOGLE_AI_STUDIO_API_KEY') return null
+  if (rawValue.startsWith('AIza')) {
+    return {
+      keyFormat: 'ai-studio',
+      notice: '已识别为 Google AI Studio Key（AIza...），已同步写入 Vault KV 并立即生效。',
+    }
+  }
+  if (rawValue.startsWith('AQ.')) {
+    return {
+      keyFormat: 'vertex-express',
+      notice: '已识别为 Vertex AI Express Key（AQ.A...）：已自动路由至 LiteLLM 网关或 Vertex AI Express Mode，不再直连 Google AI Studio。',
+    }
+  }
+  return {
+    keyFormat: 'unknown',
+    warning: '未识别为标准 Google AI Studio Key（通常以 AIza 开头），已写入 Vault KV 与运行态；若调用报 401，请确认密钥来源。',
+  }
+}
 
 function normalizeVaultEnv(raw) {
   const value = String(raw || 'prod').trim().toLowerCase()

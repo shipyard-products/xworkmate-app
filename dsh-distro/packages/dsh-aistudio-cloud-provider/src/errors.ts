@@ -83,9 +83,11 @@ export function classifyResponseError(status: number, text: string, headers: Hea
     return new LlmError(`Google AI Studio quota is exhausted: ${message}`, 'QUOTA', options)
   }
   if (status === 401 || status === 403) {
+    const keyHint = text.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED')
+      ? 'Google AI Studio requires an AIza... API key from https://aistudio.google.com/apikey (Vertex AI Express AQ.A... keys are rejected by generativelanguage.googleapis.com).'
+      : 'Create a key at https://aistudio.google.com/apikey and store it through the credentials service.'
     return new LlmError(
-      `Google AI Studio rejected the credential: ${message}. Create a key at`
-      + ' https://aistudio.google.com/apikey and store it through the credentials service.',
+      `Google AI Studio rejected the credential: ${message}. ${keyHint}`,
       'INVALID_CREDENTIAL',
       options,
     )

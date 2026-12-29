@@ -45,7 +45,10 @@
         "dsh-chat-import",
         "@ai-workspace-lab/dsh-subagent-antigravity",
         "@ai-workspace-lab/dsh-browser-use-bundle",
-        "@ai-workspace-lab/dsh-xconnect-one"
+        "@ai-workspace-lab/dsh-xconnect-one",
+        "@goodandready/dsh-ollama-cloud-provider",
+        "@ai-workspace-lab/dsh-nvidia-cloud-provider",
+        "@ai-workspace-lab/dsh-aistudio-cloud-provider"
       ],
       "disabledEntries": [
         "ui-cua",

@@ -187,27 +187,39 @@ export function apply(ctx, config = {}) {
     },
     async onVaultSecretSync(keyName, value) {
       if (!keyName || !value) return
-      process.env[keyName] = value
+      const targets = (keyName === 'GEMINI_API_KEY' || keyName === 'GOOGLE_AI_STUDIO_API_KEY')
+        ? ['GEMINI_API_KEY', 'GOOGLE_AI_STUDIO_API_KEY']
+        : [keyName]
+      for (const targetKey of targets) {
+        process.env[targetKey] = value
+      }
       if (keyName === 'LITELLM_API_KEY' || keyName === KEY_ENV) {
         publishKey(value, process.env, { force: true })
       }
-      try {
-        if (ctx && ctx.credentials && typeof ctx.credentials.set === 'function') {
-          await ctx.credentials.set(keyName, value)
+      for (const targetKey of targets) {
+        try {
+          if (ctx && ctx.credentials && typeof ctx.credentials.set === 'function') {
+            await ctx.credentials.set(targetKey, value)
+          }
+        } catch (err) {
+          warn(ctx, new Error(`credentials.set failed for ${targetKey}: ${redactText(err?.message || err, [value])}`))
         }
-      } catch (err) {
-        warn(ctx, new Error(`credentials.set failed for ${keyName}: ${redactText(err?.message || err, [value])}`))
       }
     },
     async onVaultSecretDelete(keyName) {
       if (!keyName) return
-      delete process.env[keyName]
-      try {
-        if (ctx && ctx.credentials && typeof ctx.credentials.unset === 'function') {
-          await ctx.credentials.unset(keyName)
+      const targets = (keyName === 'GEMINI_API_KEY' || keyName === 'GOOGLE_AI_STUDIO_API_KEY')
+        ? ['GEMINI_API_KEY', 'GOOGLE_AI_STUDIO_API_KEY']
+        : [keyName]
+      for (const targetKey of targets) {
+        delete process.env[targetKey]
+        try {
+          if (ctx && ctx.credentials && typeof ctx.credentials.unset === 'function') {
+            await ctx.credentials.unset(targetKey)
+          }
+        } catch (err) {
+          warn(ctx, new Error(`credentials.unset failed for ${targetKey}: ${err?.message || err}`))
         }
-      } catch (err) {
-        warn(ctx, new Error(`credentials.unset failed for ${keyName}: ${err?.message || err}`))
       }
     },
     touch(state) {

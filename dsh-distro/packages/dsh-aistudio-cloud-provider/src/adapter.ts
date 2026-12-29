@@ -108,6 +108,179 @@ async function atomicWriteFile(filePath: string, data: string): Promise<void> {
   }
 }
 
+export function isVertexExpressKey(key: string): boolean {
+  return key.trim().startsWith('AQ.')
+}
+
+interface OpenAiMessageLike {
+  readonly role?: string
+  readonly content?: unknown
+}
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const item of content) {
+    if (typeof item === 'string') {
+      parts.push(item)
+    } else if (item && typeof item === 'object' && 'text' in item && typeof (item as { text?: unknown }).text === 'string') {
+      parts.push((item as { text: string }).text)
+    }
+  }
+  return parts.join('')
+}
+
+function buildVertexExpressBody(body: Record<string, unknown>): Record<string, unknown> {
+  const messages = Array.isArray(body.messages) ? body.messages as readonly OpenAiMessageLike[] : []
+  const systemParts: Array<{ text: string }> = []
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = []
+
+  for (const msg of messages) {
+    const role = typeof msg?.role === 'string' ? msg.role : 'user'
+    const text = extractMessageText(msg?.content)
+    if (role === 'system') {
+      if (text !== '') systemParts.push({ text })
+      continue
+    }
+    const vertexRole: 'user' | 'model' = role === 'assistant' ? 'model' : 'user'
+    contents.push({ role: vertexRole, parts: [{ text }] })
+  }
+
+  const generationConfig: Record<string, unknown> = {}
+  if (typeof body.temperature === 'number') generationConfig.temperature = body.temperature
+  if (typeof body.top_p === 'number') generationConfig.topP = body.top_p
+  if (typeof body.max_tokens === 'number') generationConfig.maxOutputTokens = body.max_tokens
+  if (Array.isArray(body.stop) && body.stop.length > 0) generationConfig.stopSequences = body.stop
+
+  return {
+    contents,
+    ...(systemParts.length > 0 ? { systemInstruction: { parts: systemParts } } : {}),
+    ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
+  }
+}
+
+function wrapVertexSseAsOpenAi(vertexResponse: Response): Response {
+  const upstreamBody = vertexResponse.body
+  if (upstreamBody === null) {
+    return new Response(null, {
+      status: vertexResponse.status,
+      statusText: vertexResponse.statusText,
+      headers: { 'content-type': 'text/event-stream' },
+    })
+  }
+
+  const encoder = new TextEncoder()
+  const decoder = new TextDecoder()
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const reader = upstreamBody.getReader()
+      let buffer = ''
+      let sawFinish = false
+
+      const emitLine = (line: string): void => {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith('data:')) return
+        const raw = trimmed.slice(5).trim()
+        if (!raw || raw === '[DONE]') return
+        let payload: {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string; thought?: boolean }> }
+            finishReason?: string
+          }>
+          usageMetadata?: {
+            promptTokenCount?: number
+            candidatesTokenCount?: number
+            totalTokenCount?: number
+            cachedContentTokenCount?: number
+            thoughtsTokenCount?: number
+          }
+        }
+        try {
+          payload = JSON.parse(raw)
+        } catch {
+          return
+        }
+
+        const candidate = payload.candidates?.[0]
+        const parts = candidate?.content?.parts ?? []
+        for (const part of parts) {
+          if (typeof part?.text !== 'string' || part.text === '') continue
+          const delta = part.thought === true
+            ? { reasoning_content: part.text }
+            : { content: part.text }
+          const chunk = {
+            choices: [{ index: 0, delta }],
+          }
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`))
+        }
+
+        const usage = payload.usageMetadata
+        const finishReason = candidate?.finishReason
+        if (finishReason || usage) {
+          const mappedFinish = finishReason === 'MAX_TOKENS'
+            ? 'length'
+            : finishReason
+              ? 'stop'
+              : null
+          if (mappedFinish !== null) sawFinish = true
+          const chunk: Record<string, unknown> = {
+            choices: [{ index: 0, delta: {}, ...(mappedFinish === null ? {} : { finish_reason: mappedFinish }) }],
+          }
+          if (usage) {
+            chunk.usage = {
+              prompt_tokens: usage.promptTokenCount ?? 0,
+              completion_tokens: usage.candidatesTokenCount ?? 0,
+              ...(usage.totalTokenCount === undefined ? {} : { total_tokens: usage.totalTokenCount }),
+              ...(usage.cachedContentTokenCount === undefined
+                ? {}
+                : { prompt_tokens_details: { cached_tokens: usage.cachedContentTokenCount } }),
+              ...(usage.thoughtsTokenCount === undefined
+                ? {}
+                : { completion_tokens_details: { reasoning_tokens: usage.thoughtsTokenCount } }),
+            }
+          }
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`))
+        }
+      }
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split(/\r?\n/)
+          buffer = lines.pop() ?? ''
+          for (const line of lines) emitLine(line)
+        }
+        buffer += decoder.decode()
+        if (buffer.trim() !== '') {
+          for (const line of buffer.split(/\r?\n/)) emitLine(line)
+        }
+        if (!sawFinish) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`))
+        }
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+        controller.close()
+      } catch (err) {
+        controller.error(err)
+      } finally {
+        reader.releaseLock()
+      }
+    },
+    cancel(reason) {
+      return upstreamBody.cancel(reason)
+    },
+  })
+
+  return new Response(stream, {
+    status: vertexResponse.status,
+    statusText: vertexResponse.statusText,
+    headers: { 'content-type': 'text/event-stream' },
+  })
+}
+
 export class OllamaCloudAdapter extends LlmAdapter {
   private readonly fetchImpl: typeof fetch
   private readonly cooldownPath: string
@@ -310,6 +483,11 @@ export class OllamaCloudAdapter extends LlmAdapter {
     let loggedAny = false
     for (const [index, entry] of keys.entries()) {
       if (this.coolingDown(entry.key)) continue
+      const isVertexExpress = isVertexExpressKey(entry.key) && url.includes('generativelanguage.googleapis.com')
+      const effectiveTransport = isVertexExpress ? 'openai-chat' : model.transport
+      const attemptBody = effectiveTransport === 'openai-chat' && model.transport !== 'openai-chat'
+        ? buildChatBody(bodyOptions, model, config, images)
+        : body
       lastAccount = entry.label ?? 'default'
       const attemptReason: RoutingReason = index === 0 ? reason : 'rotation'
       const attemptStartedAt = Date.now()
@@ -332,7 +510,7 @@ export class OllamaCloudAdapter extends LlmAdapter {
       const budget = createAttemptBudget(config.attemptTimeoutMs, options.signal)
       try {
         this.quotaTracker.recordStart(this.keyId(entry.key))
-        const response = await this.send(url, entry.key, model, body, config, budget.signal)
+        const response = await this.send(url, entry.key, model, attemptBody, config, budget.signal)
         if (!response.ok) {
           const text = await response.text().catch(() => '')
           const error = classifyResponseError(response.status, text, response.headers)
@@ -375,7 +553,7 @@ export class OllamaCloudAdapter extends LlmAdapter {
           fallback: false,
           ok: true,
         })
-        const chunks = model.transport === 'openai-chat'
+        const chunks = effectiveTransport === 'openai-chat'
           ? parseChatStream(response, config.streamIdleTimeoutMs, budget.signal)
           : parseNativeStream(response, config.streamIdleTimeoutMs, budget.signal)
         for await (const chunk of chunks) {
@@ -586,6 +764,9 @@ export class OllamaCloudAdapter extends LlmAdapter {
     config: ResolvedConfig,
     signal: AbortSignal | undefined,
   ): Promise<Response> {
+    let targetUrl = url
+    let requestBody: Record<string, unknown> = body
+    let wrapVertexStream = false
     const headers: Record<string, string> = {
       ...attributionHeaders(),
       ...(key === '' ? {} : { authorization: `Bearer ${key}` }),
@@ -593,6 +774,25 @@ export class OllamaCloudAdapter extends LlmAdapter {
       accept: model.transport === 'openai-chat' ? 'text/event-stream' : 'application/x-ndjson',
       'user-agent': config.userAgent,
     }
+
+    if (isVertexExpressKey(key) && targetUrl.includes('generativelanguage.googleapis.com')) {
+      const gatewayBase = (process.env.XWORKMATE_LLM_GATEWAY_URL || process.env.LITELLM_BASE_URL || '').trim()
+      const gatewayKey = (process.env.DSH_LITELLM_KEY || process.env.XWORKMATE_TENANT_VIRTUAL_KEY || '').trim()
+      if (gatewayBase !== '' && gatewayKey !== '') {
+        // Path A: route Vertex Express AQ.A... through configured LiteLLM gateway
+        targetUrl = `${gatewayBase.replace(/\/+$/, '')}/v1/chat/completions`
+        headers.authorization = `Bearer ${gatewayKey}`
+        headers.accept = 'text/event-stream'
+      } else {
+        // Path B: direct Vertex AI Express Mode SSE endpoint + OpenAI chunk wrapper
+        targetUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model.id)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key.trim())}`
+        delete headers.authorization
+        headers.accept = 'text/event-stream'
+        requestBody = buildVertexExpressBody(body)
+        wrapVertexStream = true
+      }
+    }
+
     const policy = retryPolicy(config)
     const wait = async (attempt: number): Promise<void> => {
       await new Promise<void>((resolve) => setTimeout(resolve, retryDelay(attempt, policy)))
@@ -611,10 +811,10 @@ export class OllamaCloudAdapter extends LlmAdapter {
       timer.unref?.()
 
       try {
-        const response = await this.fetchImpl(url, {
+        const response = await this.fetchImpl(targetUrl, {
           method: 'POST',
           headers,
-          body: JSON.stringify(body),
+          body: JSON.stringify(requestBody),
           signal: controller.signal,
         })
         if (attempt < policy.maxRetries && isRetryableStatus(response.status)) {
@@ -622,7 +822,7 @@ export class OllamaCloudAdapter extends LlmAdapter {
           await wait(attempt)
           continue
         }
-        return response
+        return wrapVertexStream && response.ok ? wrapVertexSseAsOpenAi(response) : response
       } catch (error) {
         if (signal?.aborted === true) throw signal.reason ?? error
         if (timedOut) {

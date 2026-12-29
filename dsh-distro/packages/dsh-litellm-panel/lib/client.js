@@ -625,6 +625,7 @@ window.__ModuleLoader__.load({
     var PRESET_VAULT_KEYS = [
       'LITELLM_API_KEY',
       'GEMINI_API_KEY',
+      'GOOGLE_AI_STUDIO_API_KEY',
       'OPENAI_API_KEY',
       'OPENROUTER_API_KEY',
       'ANTHROPIC_API_KEY',
@@ -681,8 +682,16 @@ window.__ModuleLoader__.load({
         request('vault.put', { env: env, key: normalized, value: value }).then(function (body) {
           valState[1]('')
           if (body && body.vaultPath) pathState[1](body.vaultPath)
-          noteState[1]('已同步写入 ' + normalized + ' 到 Vault KV（' + env + '），前端不保留明文。')
-          toneState[1]('ok')
+          if (body && body.warning) {
+            noteState[1](body.warning)
+            toneState[1]('')
+          } else if (body && body.notice) {
+            noteState[1](body.notice)
+            toneState[1]('ok')
+          } else {
+            noteState[1]('已同步写入 ' + normalized + ' 到 Vault KV（' + env + '），前端不保留明文。')
+            toneState[1]('ok')
+          }
           loadKeys(env)
         }).catch(function (err) {
           noteState[1](err && err.message ? err.message : String(err))
