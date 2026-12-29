@@ -265,6 +265,68 @@ describe('applyCloudHandoffRoutes', () => {
     cloud.dispose()
   })
 
+  it('admits loopback Host on Desktop when verifyDesktop is absent, rejects non-loopback and cloud-web without SSO', async () => {
+    const routes = new Map<string, RouteHandler>()
+    const webServer = {
+      register: (route: { kind: 'exact'; path: string; handler: RouteHandler }) => {
+        routes.set(route.path, route.handler)
+        return () => routes.delete(route.path)
+      },
+    }
+    const ctx = new Context()
+    const origGet = ctx.get.bind(ctx)
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) =>
+      key === 'webServer' ? webServer : origGet(key as never)
+    const account: SvcPlusAccountLike = {
+      getCloudSyncStatus: () => ({
+        enabled: true,
+        edition: 'desktop',
+        tenantId: 'tenant-alpha',
+        bridgeEndpointHost: 'xworkmate-cloud.svc.plus',
+        lastSyncAtMs: null,
+        lastError: null,
+      }),
+      getTenantSessionContext: () => ({
+        authenticated: true,
+        tenantId: 'tenant-alpha',
+        userId: 'user-alpha',
+        role: 'tenant',
+        edition: 'desktop',
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+        memoryNamespace: 'tenant:tenant-alpha:user:user-alpha',
+      }),
+      invokeCloudSync: async <T,>() => ({ ok: true } as T),
+      getKnownSecretsForRedaction: () => [],
+    }
+    const service = new CloudHandoffService(ctx, {}, { accountService: account, inMemoryOnly: true })
+    const dispose = applyCloudHandoffRoutes(ctx, { service })
+
+    // Desktop loopback Host admitted when verifyDesktop is undefined
+    delete process.env.XWORKMATE_RUNTIME_EDITION
+    const loopbackReq = makeReq({ method: 'GET', url: '/api/cloud-handoff/status' })
+    loopbackReq.headers = { host: '127.0.0.1:53694' }
+    const loopbackRes = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(loopbackReq, loopbackRes.res)
+    expect(loopbackRes.getStatus()).toBe(200)
+
+    // Non-loopback Host rejected on Desktop
+    const evilReq = makeReq({ method: 'GET', url: '/api/cloud-handoff/status' })
+    evilReq.headers = { host: 'evil.example.com' }
+    const evilRes = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(evilReq, evilRes.res)
+    expect(evilRes.getStatus()).toBe(403)
+
+    // Cloud-Web without SSO rejected even on loopback Host
+    process.env.XWORKMATE_RUNTIME_EDITION = 'cloud-web'
+    const cloudLoopbackReq = makeReq({ method: 'GET', url: '/api/cloud-handoff/status' })
+    cloudLoopbackReq.headers = { host: '127.0.0.1:3000' }
+    const cloudLoopbackRes = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(cloudLoopbackReq, cloudLoopbackRes.res)
+    expect(cloudLoopbackRes.getStatus()).toBe(403)
+
+    dispose()
+  })
+
   it('redacts known secrets from error payloads returned by routes', async () => {
     const leakedSecret = 'secret_bridge_token_must_redact_999'
     const { routes, dispose } = createRouteHarness({
@@ -283,6 +345,143 @@ describe('applyCloudHandoffRoutes', () => {
     expect(res.getStatus()).toBe(502)
     expect(res.getRaw()).not.toContain(leakedSecret)
     expect(res.getRaw()).toContain('[REDACTED]')
+    dispose()
+  })
+
+  it('scopes cloud-web requests per verified user via cloudWebAccountResolver', async () => {
+    process.env.XWORKMATE_RUNTIME_EDITION = 'cloud-web'
+    const routes = new Map<string, RouteHandler>()
+    const webServer = {
+      register: (route: { kind: 'exact'; path: string; handler: RouteHandler }) => {
+        routes.set(route.path, route.handler)
+        return () => routes.delete(route.path)
+      },
+    }
+    const ctx = new Context()
+    const origGet = ctx.get.bind(ctx)
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) =>
+      key === 'webServer' ? webServer : origGet(key as never)
+
+    const disconnectedAccount: SvcPlusAccountLike = {
+      getCloudSyncStatus: () => ({
+        enabled: false,
+        edition: 'cloud-web',
+        tenantId: null,
+        bridgeEndpointHost: null,
+        lastSyncAtMs: null,
+        lastError: null,
+      }),
+      getTenantSessionContext: () => ({
+        authenticated: false,
+        tenantId: null,
+        userId: null,
+        role: 'tenant',
+        edition: 'cloud-web',
+        bridgeServerUrl: null,
+        memoryNamespace: null,
+      }),
+      invokeCloudSync: async () => {
+        throw new Error('should not call disconnected global account')
+      },
+    }
+
+    const makeScopedAccount = (userId: string): SvcPlusAccountLike => ({
+      getCloudSyncStatus: () => ({
+        enabled: true,
+        edition: 'cloud-web',
+        tenantId: 'svc-plus-xworkmate',
+        bridgeEndpointHost: 'xworkmate-cloud.svc.plus',
+        lastSyncAtMs: null,
+        lastError: null,
+      }),
+      getTenantSessionContext: () => ({
+        authenticated: true,
+        tenantId: 'svc-plus-xworkmate',
+        userId,
+        role: 'tenant',
+        edition: 'cloud-web',
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+        memoryNamespace: `tenant:svc-plus-xworkmate:user:${userId}`,
+      }),
+      invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+        if (method === 'xworkmate.sync.session.push') {
+          return {
+            ok: true,
+            tenantId: 'svc-plus-xworkmate',
+            sessionId: String(params?.sessionId),
+            revision: 1,
+            lastSeq: 1,
+            updatedAt: '2026-12-28T16:00:00.000Z',
+          } as T
+        }
+        return { ok: true, tenantId: 'svc-plus-xworkmate', sessions: [] } as T
+      },
+      getKnownSecretsForRedaction: () => [`tok_${userId}`],
+    })
+
+    const resolver = vi.fn(async (req: IncomingMessage) => {
+      const sso = (req as unknown as Record<symbol, { userId?: string }>)[CLOUD_SSO_SESSION_SYMBOL]
+      if (!sso?.userId || sso.userId === 'u-none') return null
+      return {
+        userScopeKey: `svc-plus-xworkmate:${sso.userId}`,
+        account: makeScopedAccount(sso.userId),
+      }
+    })
+
+    const service = new CloudHandoffService(ctx, {}, { accountService: disconnectedAccount, inMemoryOnly: true })
+    const dispose = applyCloudHandoffRoutes(ctx, { service, cloudWebAccountResolver: resolver })
+
+    const makeUserReq = (method: string, url: string, userId: string, body?: unknown) => {
+      const req = makeReq({ method, url, body })
+      Object.defineProperty(req, CLOUD_SSO_SESSION_SYMBOL, {
+        value: { authenticated: true, userId, tenantId: 'svc-plus-xworkmate', role: 'tenant' },
+        enumerable: false,
+        configurable: true,
+      })
+      return req
+    }
+
+    // User A pushes a session
+    const pushA = makeRes()
+    await routes.get('/api/cloud-handoff/handoff')!(
+      makeUserReq('POST', '/api/cloud-handoff/handoff', 'u-alice', {
+        sessionId: 'sess-alice',
+        includeWorkspace: false,
+        includeMemory: false,
+      }),
+      pushA.res,
+    )
+    expect(pushA.getStatus()).toBe(200)
+
+    // User A sees connected: true and sess-alice in status
+    const statusA = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(
+      makeUserReq('GET', '/api/cloud-handoff/status', 'u-alice'),
+      statusA.res,
+    )
+    expect(statusA.getStatus()).toBe(200)
+    expect(statusA.getJson()).toMatchObject({ ok: true, status: { connected: true, edition: 'cloud-web' } })
+    expect((statusA.getJson().status as { sessions: unknown[] }).sessions.length).toBe(1)
+
+    // User B sees connected: true and ZERO cached sessions from User A
+    const statusB = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(
+      makeUserReq('GET', '/api/cloud-handoff/status', 'u-bob'),
+      statusB.res,
+    )
+    expect(statusB.getStatus()).toBe(200)
+    expect(statusB.getJson()).toMatchObject({ ok: true, status: { connected: true, edition: 'cloud-web' } })
+    expect((statusB.getJson().status as { sessions: unknown[] }).sessions.length).toBe(0)
+
+    // User with unresolvable bridge token cleanly returns connected: false
+    const statusNone = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(
+      makeUserReq('GET', '/api/cloud-handoff/status', 'u-none'),
+      statusNone.res,
+    )
+    expect(statusNone.getStatus()).toBe(200)
+    expect(statusNone.getJson()).toMatchObject({ ok: true, status: { connected: false } })
+
     dispose()
   })
 })

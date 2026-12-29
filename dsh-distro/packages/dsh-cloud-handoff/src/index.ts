@@ -43,8 +43,15 @@ export function apply(ctx: Context, config: Partial<CloudHandoffConfig> = {}): v
   }
 }
 
-export { CloudHandoffService, resolveAccountService } from './service.js'
+export { CloudHandoffService, resolveAccountService, type HandoffCallOptions } from './service.js'
 export { applyCloudHandoffRoutes } from './routes.js'
+export {
+  createCloudWebAccountResolver,
+  getVerifiedCloudSsoSession,
+  CLOUD_SSO_SESSION_SYMBOL,
+  type CloudWebAccountResolver,
+  type CloudWebResolvedAccount,
+} from './cloud-web-bridge.js'
 export {
   CloudHandoffError,
   buildCloudHandoffUrl,

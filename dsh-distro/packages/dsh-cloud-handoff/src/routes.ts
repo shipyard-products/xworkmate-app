@@ -1,7 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
+import {
+  createCloudWebAccountResolver,
+  getVerifiedCloudSsoSession,
+  type CloudWebAccountResolver,
+} from './cloud-web-bridge.js'
 import { CloudHandoffError } from './session-collector.js'
-import type { CloudHandoffService } from './service.js'
+import type { CloudHandoffService, HandoffCallOptions } from './service.js'
 import type {
   HandoffPullInput,
   HandoffPushInput,
@@ -9,7 +14,6 @@ import type {
 } from './types.js'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024
-const CLOUD_SSO_SESSION_SYMBOL = Symbol.for('xworkmate.cloudSsoSession')
 
 interface WebRouteLike {
   readonly kind: 'exact'
@@ -25,12 +29,11 @@ interface WebServerLike {
 export interface CloudHandoffRouteOptions {
   readonly service: CloudHandoffService
   readonly verifyHost?: (req: IncomingMessage) => Promise<boolean>
+  readonly cloudWebAccountResolver?: CloudWebAccountResolver
 }
 
 function hasVerifiedCloudSsoSession(req: IncomingMessage): boolean {
-  const attached = (req as unknown as Record<symbol, unknown>)[CLOUD_SSO_SESSION_SYMBOL]
-  if (!attached || typeof attached !== 'object') return false
-  return (attached as { authenticated?: unknown }).authenticated === true
+  return getVerifiedCloudSsoSession(req) !== null
 }
 
 function isCloudWebEdition(): boolean {
@@ -48,11 +51,12 @@ function sendError(
   res: ServerResponse,
   service: CloudHandoffService,
   error: unknown,
+  extraSecrets: readonly string[] = [],
 ): void {
   if (error instanceof CloudHandoffError) {
     sendJson(res, error.statusCode, {
       ok: false,
-      error: service.redactMessage(error.message),
+      error: service.redactMessage(error.message, extraSecrets),
       errorCode: error.errorCode,
       ...(error.details ? { details: error.details } : {}),
     })
@@ -61,7 +65,7 @@ function sendError(
   const message = error instanceof Error ? error.message : String(error)
   sendJson(res, 400, {
     ok: false,
-    error: service.redactMessage(message),
+    error: service.redactMessage(message, extraSecrets),
     errorCode: 'bad_request',
   })
 }
@@ -122,13 +126,41 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
   }
 
   const { service } = options
+  const cloudWebAccountResolver = options.cloudWebAccountResolver ?? createCloudWebAccountResolver()
+
+  const resolveCallOptions = async (req: IncomingMessage): Promise<{
+    readonly callOptions: HandoffCallOptions
+    readonly extraSecrets: readonly string[]
+  }> => {
+    const sso = getVerifiedCloudSsoSession(req)
+    if (!sso || !isCloudWebEdition()) {
+      return { callOptions: {}, extraSecrets: [] }
+    }
+    const fallbackScopeKey = `${sso.tenantId ?? 'default'}:${sso.userId ?? 'anon'}`
+    const resolved = await cloudWebAccountResolver(req)
+    if (!resolved) {
+      return {
+        callOptions: { userScopeKey: fallbackScopeKey },
+        extraSecrets: [],
+      }
+    }
+    return {
+      callOptions: {
+        accountOverride: resolved.account,
+        userScopeKey: resolved.userScopeKey,
+      },
+      extraSecrets: resolved.account.getKnownSecretsForRedaction?.() ?? [],
+    }
+  }
+
   const verifyHost = options.verifyHost ?? (async (req: IncomingMessage) => {
     if (hasVerifiedCloudSsoSession(req)) return true
     if (isCloudWebEdition()) return false
     if (typeof webServer.verifyDesktop === 'function') {
       return webServer.verifyDesktop(req)
     }
-    return false
+    const host = (req.headers.host ?? '').toLowerCase()
+    return host.startsWith('127.0.0.1') || host.startsWith('localhost')
   })
 
   const routes: WebRouteLike[] = [
@@ -144,11 +176,12 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
           sendJson(res, 403, { ok: false, error: 'Forbidden' })
           return
         }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
-          const status = await service.getStatus()
+          const status = await service.getStatus(callOptions)
           sendJson(res, 200, { ok: true, status })
         } catch (error) {
-          sendError(res, service, error)
+          sendError(res, service, error, extraSecrets)
         }
       },
     },
@@ -164,14 +197,15 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
           sendJson(res, 403, { ok: false, error: 'Forbidden' })
           return
         }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
           const url = new URL(req.url ?? '/api/cloud-handoff/sessions', 'http://localhost')
           const rawLimit = Number(url.searchParams.get('limit') ?? '50')
           const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.trunc(rawLimit), 200) : 50
-          const result = await service.listCloudSessions(limit)
+          const result = await service.listCloudSessions(limit, callOptions)
           sendJson(res, 200, { ok: true, ...result })
         } catch (error) {
-          sendError(res, service, error)
+          sendError(res, service, error, extraSecrets)
         }
       },
     },
@@ -187,6 +221,7 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
           sendJson(res, 403, { ok: false, error: 'Forbidden' })
           return
         }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
           const body = await readJsonBody(req)
           const input: HandoffPushInput = {
@@ -205,10 +240,10 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
             ...(typeof body.includeMemory === 'boolean' ? { includeMemory: body.includeMemory } : {}),
             ...(Array.isArray(body.memoryEntries) ? { memoryEntries: body.memoryEntries as Record<string, unknown>[] } : {}),
           }
-          const result = await service.handoffToCloud(input)
+          const result = await service.handoffToCloud(input, callOptions)
           sendJson(res, 200, result)
         } catch (error) {
-          sendError(res, service, error)
+          sendError(res, service, error, extraSecrets)
         }
       },
     },
@@ -224,6 +259,7 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
           sendJson(res, 403, { ok: false, error: 'Forbidden' })
           return
         }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
           const body = await readJsonBody(req)
           const input: HandoffPullInput = {
@@ -234,10 +270,10 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
             ...(typeof body.workspaceId === 'string' ? { workspaceId: body.workspaceId } : {}),
             ...(typeof body.workspaceDir === 'string' ? { workspaceDir: body.workspaceDir } : {}),
           }
-          const result = await service.resumeLocal(input)
+          const result = await service.resumeLocal(input, callOptions)
           sendJson(res, 200, result)
         } catch (error) {
-          sendError(res, service, error)
+          sendError(res, service, error, extraSecrets)
         }
       },
     },
@@ -253,6 +289,7 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
           sendJson(res, 403, { ok: false, error: 'Forbidden' })
           return
         }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
           const body = await readJsonBody(req)
           const input: HandoffPullInput = {
@@ -260,10 +297,10 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
             ...(typeof body.afterSeq === 'number' ? { afterSeq: body.afterSeq } : {}),
             ...(typeof body.full === 'boolean' ? { full: body.full } : {}),
           }
-          const result = await service.pullSession(input)
+          const result = await service.pullSession(input, undefined, callOptions)
           sendJson(res, 200, result)
         } catch (error) {
-          sendError(res, service, error)
+          sendError(res, service, error, extraSecrets)
         }
       },
     },
@@ -279,6 +316,7 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
           sendJson(res, 403, { ok: false, error: 'Forbidden' })
           return
         }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
           const body = await readJsonBody(req)
           const input: HandoffRelayTurnInput = {
@@ -290,10 +328,10 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
               ? { payload: body.payload as Record<string, unknown> }
               : {}),
           }
-          const result = await service.sendRelayTurn(input)
+          const result = await service.sendRelayTurn(input, callOptions)
           sendJson(res, 200, result)
         } catch (error) {
-          sendError(res, service, error)
+          sendError(res, service, error, extraSecrets)
         }
       },
     },

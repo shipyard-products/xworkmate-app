@@ -5,9 +5,11 @@ import {
   CloudHandoffEnvironmentRow,
   CloudHandoffHeaderAction,
   CloudHandoffPanel,
+  HANDOFF_TAB_ID,
   HANDOFF_TAB_KEY,
   INITIAL_HANDOFF_STATUS,
   apply,
+  createHandoffStore,
   type CloudHandoffClientTransport,
 } from '../src/client.js'
 import type {
@@ -172,9 +174,43 @@ describe('dsh-cloud-handoff client UI & slots', () => {
     expect(cloudWebHtml).not.toContain('xc_session')
   })
 
-  it('apply(ctx) registers all 4 required DSH client slots', () => {
+  it('synchronizes CloudHandoffHeaderAction and CloudHandoffEnvironmentRow via shared store', () => {
+    const store = createHandoffStore(RELAY_STATUS)
+    expect(store.getSnapshot().status.activeRelayCount).toBe(1)
+
+    const relayHeader = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} store={store} />,
+    )
+    const relayEnv = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow sessionId="sess-ui-1" transport={noopTransport} store={store} />,
+    )
+    expect(relayHeader).toContain('云端接力中 · rev 3')
+    expect(relayEnv).toContain('切回本地')
+
+    // Simulate clicking 切回本地 in Environment Row updating the shared store.
+    store.upsertRecord({
+      ...RELAY_STATUS.sessions[0]!,
+      mode: 'local',
+    })
+    expect(store.getSnapshot().status.activeRelayCount).toBe(0)
+
+    const localHeader = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} store={store} />,
+    )
+    const localEnv = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow sessionId="sess-ui-1" transport={noopTransport} store={store} />,
+    )
+    expect(localHeader).toContain('同步到云端')
+    expect(localHeader).not.toContain('云端接力中')
+    expect(localEnv).toContain('本地执行')
+    expect(localEnv).toContain('切云端接力')
+  })
+
+  it('apply(ctx) registers sidebarRightTabs entry and all 5 required DSH client slots', () => {
     const injectedSlots: string[] = []
     const registered = new Map<string, { options: Record<string, unknown>; Component: (props: Record<string, unknown>) => React.ReactElement }>()
+    const registeredTabs: Array<Record<string, unknown>> = []
+    const effects: Array<() => unknown> = []
 
     apply({
       slots: {
@@ -190,19 +226,47 @@ describe('dsh-cloud-handoff client UI & slots', () => {
           return () => undefined
         },
       },
-      get: () => undefined,
+      effect: (fn: () => unknown) => {
+        effects.push(fn)
+        return fn()
+      },
+      get: (key: string) => {
+        if (key === 'sidebarRightTabs') {
+          return {
+            register: (def: Record<string, unknown>) => {
+              registeredTabs.push(def)
+              return () => undefined
+            },
+          }
+        }
+        return undefined
+      },
     } as unknown as Parameters<typeof apply>[0])
+
+    expect(registeredTabs).toHaveLength(1)
+    expect(registeredTabs[0]).toMatchObject({
+      id: HANDOFF_TAB_ID,
+      kind: HANDOFF_TAB_KEY,
+      multiple: false,
+      priority: 'extension',
+    })
+    expect((registeredTabs[0]!.title as () => string)()).toBe('云端接力')
 
     expect(injectedSlots).toEqual([
       'conversation.session.header.actions',
       'conversation.session.panel.environment.row',
       'sidebar.right.pane.tab',
+      'sidebar.right.pane.tab.title',
       'sidebar.footer.action',
     ])
     expect(registered.has('conversation.session.header.actions')).toBe(true)
     expect(registered.has('conversation.session.panel.environment.row')).toBe(true)
-    expect(registered.get('sidebar.right.pane.tab')?.options.key).toBe(HANDOFF_TAB_KEY)
+    expect(registered.get('sidebar.right.pane.tab')?.options.key).toBe(HANDOFF_TAB_ID)
+    expect(registered.get('sidebar.right.pane.tab.title')?.options.key).toBe(HANDOFF_TAB_ID)
     expect(registered.has('sidebar.footer.action')).toBe(true)
+
+    const TitleComp = registered.get('sidebar.right.pane.tab.title')!.Component
+    expect(renderToStaticMarkup(<TitleComp />)).toContain('云端接力')
 
     const FooterBtn = registered.get('sidebar.footer.action')!.Component
     expect(renderToStaticMarkup(<FooterBtn />)).toContain('cloud-handoff-footer-action')

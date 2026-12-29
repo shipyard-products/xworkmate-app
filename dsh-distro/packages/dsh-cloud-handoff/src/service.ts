@@ -242,6 +242,11 @@ async function writeAtomicPrivateJson(filePath: string, payload: unknown): Promi
   }
 }
 
+export interface HandoffCallOptions {
+  readonly accountOverride?: SvcPlusAccountLike
+  readonly userScopeKey?: string
+}
+
 export class CloudHandoffService extends Service {
   readonly #config: CloudHandoffConfig
   readonly #explicitAccount: SvcPlusAccountLike | undefined
@@ -251,6 +256,7 @@ export class CloudHandoffService extends Service {
   readonly #inMemoryOnly: boolean
   readonly #now: () => number
   readonly #sessions = new Map<string, HandoffSessionRecord>()
+  readonly #scopedSessions = new Map<string, Map<string, HandoffSessionRecord>>()
   #loaded = false
 
   constructor(
@@ -272,8 +278,8 @@ export class CloudHandoffService extends Service {
     this.#now = deps.now ?? (() => Date.now())
   }
 
-  #getAccount(): SvcPlusAccountLike {
-    const account = this.#explicitAccount ?? resolveAccountService(this.ctx)
+  #getAccount(options?: HandoffCallOptions): SvcPlusAccountLike {
+    const account = options?.accountOverride ?? this.#explicitAccount ?? resolveAccountService(this.ctx)
     if (!account) {
       throw new CloudHandoffError({
         statusCode: 503,
@@ -284,8 +290,19 @@ export class CloudHandoffService extends Service {
     return account
   }
 
-  #getOptionalAccount(): SvcPlusAccountLike | undefined {
-    return this.#explicitAccount ?? resolveAccountService(this.ctx)
+  #getOptionalAccount(options?: HandoffCallOptions): SvcPlusAccountLike | undefined {
+    return options?.accountOverride ?? this.#explicitAccount ?? resolveAccountService(this.ctx)
+  }
+
+  #getSessionMap(options?: HandoffCallOptions): Map<string, HandoffSessionRecord> {
+    const scopeKey = options?.userScopeKey?.trim()
+    if (!scopeKey) return this.#sessions
+    let scoped = this.#scopedSessions.get(scopeKey)
+    if (!scoped) {
+      scoped = new Map<string, HandoffSessionRecord>()
+      this.#scopedSessions.set(scopeKey, scoped)
+    }
+    return scoped
   }
 
   #resolveCloudBaseUrl(account?: SvcPlusAccountLike): string {
@@ -293,15 +310,19 @@ export class CloudHandoffService extends Service {
     return (tenant?.bridgeServerUrl ?? '').trim() || this.#config.defaultCloudUrl
   }
 
-  getKnownSecretsForRedaction(): readonly string[] {
-    return this.#getOptionalAccount()?.getKnownSecretsForRedaction?.() ?? []
+  getKnownSecretsForRedaction(extraSecrets: readonly string[] = []): readonly string[] {
+    const base = this.#getOptionalAccount()?.getKnownSecretsForRedaction?.() ?? []
+    return extraSecrets.length > 0 ? [...base, ...extraSecrets] : base
   }
 
-  redactMessage(message: string): string {
-    return redactText(message, this.getKnownSecretsForRedaction())
+  redactMessage(message: string, extraSecrets: readonly string[] = []): string {
+    return redactText(message, this.getKnownSecretsForRedaction(extraSecrets))
   }
 
-  async ensureLoaded(): Promise<void> {
+  async ensureLoaded(options?: HandoffCallOptions): Promise<void> {
+    if (options?.userScopeKey?.trim() || resolveRuntimeEdition() === 'cloud-web') {
+      return
+    }
     if (this.#loaded) return
     this.#loaded = true
     if (this.#inMemoryOnly) return
@@ -322,8 +343,10 @@ export class CloudHandoffService extends Service {
     }
   }
 
-  async #persist(): Promise<void> {
-    if (this.#inMemoryOnly) return
+  async #persist(options?: HandoffCallOptions): Promise<void> {
+    if (this.#inMemoryOnly || options?.userScopeKey?.trim() || resolveRuntimeEdition() === 'cloud-web') {
+      return
+    }
     const payload: PersistedStateFile = {
       v: STATE_SCHEMA_VERSION,
       sessions: [...this.#sessions.values()],
@@ -331,17 +354,18 @@ export class CloudHandoffService extends Service {
     await writeAtomicPrivateJson(this.#stateFilePath, payload)
   }
 
-  getSessionRecord(sessionId: string): HandoffSessionRecord | undefined {
-    return this.#sessions.get(sessionId.trim())
+  getSessionRecord(sessionId: string, options?: HandoffCallOptions): HandoffSessionRecord | undefined {
+    return this.#getSessionMap(options).get(sessionId.trim())
   }
 
-  async getStatus(): Promise<HandoffStatusPayload> {
-    await this.ensureLoaded()
-    const account = this.#getOptionalAccount()
+  async getStatus(options?: HandoffCallOptions): Promise<HandoffStatusPayload> {
+    await this.ensureLoaded(options)
+    const account = this.#getOptionalAccount(options)
     const syncStatus = account?.getCloudSyncStatus()
     const edition = syncStatus?.edition ?? resolveRuntimeEdition()
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
-    const sessions = [...this.#sessions.values()].sort((a, b) => b.lastSyncedAtMs - a.lastSyncedAtMs)
+    const sessionMap = this.#getSessionMap(options)
+    const sessions = [...sessionMap.values()].sort((a, b) => b.lastSyncedAtMs - a.lastSyncedAtMs)
     const activeRelayCount = sessions.filter((s) => s.mode === 'cloud-relay').length
 
     return {
@@ -355,12 +379,13 @@ export class CloudHandoffService extends Service {
     }
   }
 
-  async listCloudSessions(limit = 50): Promise<{
+  async listCloudSessions(limit = 50, options?: HandoffCallOptions): Promise<{
     readonly tenantId: string | null
     readonly sessions: HandoffCloudSessionSummary[]
   }> {
-    await this.ensureLoaded()
-    const account = this.#getAccount()
+    await this.ensureLoaded(options)
+    const account = this.#getAccount(options)
+    const sessionMap = this.#getSessionMap(options)
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
     let res: BridgeListSessionsResponse
     try {
@@ -376,7 +401,7 @@ export class CloudHandoffService extends Service {
     for (const item of remoteSessions) {
       const id = typeof item.sessionId === 'string' ? item.sessionId.trim() : ''
       if (!id) continue
-      const local = this.#sessions.get(id)
+      const local = sessionMap.get(id)
       summaries.push({
         sessionId: id,
         title: (typeof item.title === 'string' && item.title.trim()) || local?.title || id,
@@ -395,9 +420,10 @@ export class CloudHandoffService extends Service {
     }
   }
 
-  async handoffToCloud(input: HandoffPushInput): Promise<HandoffPushResult> {
-    await this.ensureLoaded()
-    const account = this.#getAccount()
+  async handoffToCloud(input: HandoffPushInput, options?: HandoffCallOptions): Promise<HandoffPushResult> {
+    await this.ensureLoaded(options)
+    const account = this.#getAccount(options)
+    const sessionMap = this.#getSessionMap(options)
     const status = account.getCloudSyncStatus()
     if (!status.enabled) {
       throw new CloudHandoffError({
@@ -413,7 +439,7 @@ export class CloudHandoffService extends Service {
       ...(input.events ? { events: input.events } : {}),
     })
 
-    const existing = this.#sessions.get(snapshot.sessionId)
+    const existing = sessionMap.get(snapshot.sessionId)
     const nowMs = this.#now()
     const nowIso = new Date(nowMs).toISOString()
     const edition = status.edition ?? resolveRuntimeEdition()
@@ -535,8 +561,8 @@ export class CloudHandoffService extends Service {
       lastSyncedAtMs: nowMs,
     }
 
-    this.#sessions.set(snapshot.sessionId, record)
-    await this.#persist()
+    sessionMap.set(snapshot.sessionId, record)
+    await this.#persist(options)
 
     return {
       ok: true,
@@ -548,9 +574,14 @@ export class CloudHandoffService extends Service {
     }
   }
 
-  async pullSession(input: HandoffPullInput, nextMode?: ExecutionMode): Promise<HandoffPullResult> {
-    await this.ensureLoaded()
-    const account = this.#getAccount()
+  async pullSession(
+    input: HandoffPullInput,
+    nextMode?: ExecutionMode,
+    options?: HandoffCallOptions,
+  ): Promise<HandoffPullResult> {
+    await this.ensureLoaded(options)
+    const account = this.#getAccount(options)
+    const sessionMap = this.#getSessionMap(options)
     const status = account.getCloudSyncStatus()
     if (!status.enabled) {
       throw new CloudHandoffError({
@@ -561,7 +592,7 @@ export class CloudHandoffService extends Service {
     }
 
     const sessionId = validateSessionId(input.sessionId)
-    const existing = this.#sessions.get(sessionId)
+    const existing = sessionMap.get(sessionId)
     const afterSeq = input.full
       ? 0
       : typeof input.afterSeq === 'number' && input.afterSeq >= 0
@@ -620,8 +651,8 @@ export class CloudHandoffService extends Service {
       lastSyncedAtMs: nowMs,
     }
 
-    this.#sessions.set(sessionId, record)
-    await this.#persist()
+    sessionMap.set(sessionId, record)
+    await this.#persist(options)
 
     return {
       ok: true,
@@ -639,13 +670,14 @@ export class CloudHandoffService extends Service {
     }
   }
 
-  async resumeLocal(input: HandoffPullInput): Promise<HandoffPullResult> {
-    return this.pullSession(input, 'local')
+  async resumeLocal(input: HandoffPullInput, options?: HandoffCallOptions): Promise<HandoffPullResult> {
+    return this.pullSession(input, 'local', options)
   }
 
-  async sendRelayTurn(input: HandoffRelayTurnInput): Promise<HandoffRelayTurnResult> {
-    await this.ensureLoaded()
-    const account = this.#getAccount()
+  async sendRelayTurn(input: HandoffRelayTurnInput, options?: HandoffCallOptions): Promise<HandoffRelayTurnResult> {
+    await this.ensureLoaded(options)
+    const account = this.#getAccount(options)
+    const sessionMap = this.#getSessionMap(options)
     const status = account.getCloudSyncStatus()
     if (!status.enabled) {
       throw new CloudHandoffError({
@@ -723,8 +755,8 @@ export class CloudHandoffService extends Service {
       lastSyncedAtMs: nowMs,
     }
 
-    this.#sessions.set(sessionId, record)
-    await this.#persist()
+    sessionMap.set(sessionId, record)
+    await this.#persist(options)
 
     return {
       ok: true,
@@ -733,18 +765,23 @@ export class CloudHandoffService extends Service {
     }
   }
 
-  async setSessionMode(rawSessionId: string, mode: ExecutionMode): Promise<HandoffSessionRecord | null> {
-    await this.ensureLoaded()
+  async setSessionMode(
+    rawSessionId: string,
+    mode: ExecutionMode,
+    options?: HandoffCallOptions,
+  ): Promise<HandoffSessionRecord | null> {
+    await this.ensureLoaded(options)
+    const sessionMap = this.#getSessionMap(options)
     const sessionId = validateSessionId(rawSessionId)
-    const existing = this.#sessions.get(sessionId)
+    const existing = sessionMap.get(sessionId)
     if (!existing) return null
     const updated: HandoffSessionRecord = {
       ...existing,
       mode,
       lastSyncedAtMs: this.#now(),
     }
-    this.#sessions.set(sessionId, updated)
-    await this.#persist()
+    sessionMap.set(sessionId, updated)
+    await this.#persist(options)
     return updated
   }
 }

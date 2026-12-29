@@ -430,9 +430,15 @@ function createInProcessMockBridgeRpc({ syncRoot, principalsByToken }) {
         const wsId = String(params.workspaceId || '')
         const ws = store.workspaces.get(wsId) || { revision: 0, manifest: null, files: new Map() }
         ws.revision += 1
-        ws.manifest = { ...(params.manifest || {}), revision: ws.revision }
+        assert.ok(Array.isArray(params.files), 'manifest.push must send top-level files array')
+        ws.manifest = {
+          workspaceId: wsId,
+          files: params.files,
+          metadata: params.metadata ?? {},
+          revision: ws.revision,
+        }
         store.workspaces.set(wsId, ws)
-        return rpcOk(id, { workspaceId: wsId, revision: ws.revision })
+        return rpcOk(id, { workspaceId: wsId, revision: ws.revision, files: params.files })
       }
 
       case 'xworkmate.sync.backup.push': {
