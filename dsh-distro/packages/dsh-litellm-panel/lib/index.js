@@ -36,6 +36,13 @@ export function apply(ctx, config = {}) {
     }
     return null
   }
+  const invokeCloudSync = async (method, params) => {
+    const svc = typeof ctx?.get === 'function' ? ctx.get('svcplusAccount') : ctx?.svcplusAccount
+    if (!svc || typeof svc.invokeCloudSync !== 'function') {
+      throw Object.assign(new Error('当前环境未挂载 XWorkmate 账号同步服务（svcplusAccount）'), { status: 503 })
+    }
+    return svc.invokeCloudSync(method, params)
+  }
   const deps = {
     store,
     supervisor,
@@ -46,6 +53,7 @@ export function apply(ctx, config = {}) {
     guard: null,
     fetch: globalThis.fetch,
     getTenantSessionContext,
+    invokeCloudSync,
     async onKey(key) {
       publishKey(key, process.env, { force: true })
       try {

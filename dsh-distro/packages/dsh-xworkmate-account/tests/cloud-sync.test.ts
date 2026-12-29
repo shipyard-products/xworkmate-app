@@ -356,11 +356,11 @@ describe('dsh-xworkmate-account cloud sync RPC & host routes', () => {
 
     const dispose = applyAccountRoutes(fakeWebCtx, { service })
     try {
-      // Unauthenticated request on cloud host fails closed with 403
+      // Unauthenticated request on cloud host fails closed with 401 (clear SSO re-auth prompt)
       const unauthReq = makeFakeReq('GET', undefined, 'xworkmate-cloud.svc.plus')
       const unauthRes = makeFakeRes()
       await handlers.get('/plugins/svcplus-account/state')!(unauthReq, unauthRes.res)
-      expect(unauthRes.getStatus()).toBe(403)
+      expect(unauthRes.getStatus()).toBe(401)
 
       // Verified Cloud SSO session passes without 403 and returns authMode: 'cloud-sso'
       const ssoReq = makeFakeReq('GET', undefined, 'xworkmate-cloud.svc.plus')

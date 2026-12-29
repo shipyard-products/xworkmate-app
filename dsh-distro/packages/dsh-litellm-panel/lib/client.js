@@ -428,7 +428,7 @@ window.__ModuleLoader__.load({
           h(Banner, { text: error }),
           status === 'loading' && !snapshot && !isTenantReadOnly ? h('p', { className: 'urc-empty' }, '正在读取资源状态…') : null,
           isTenantReadOnly ? h(TenantReadOnlyUsagePanel, { roleInfo: roleInfo, usageData: usageData, reload: reload }) : null,
-          !isTenantReadOnly && snapshot && activeTab === 'litellm' ? h(LiteLLMTab, { snapshot: snapshot, reload: reload }) : null,
+          !isTenantReadOnly && snapshot && activeTab === 'litellm' ? h(LiteLLMTab, { snapshot: snapshot, reload: reload, roleInfo: roleInfo }) : null,
           !isTenantReadOnly && snapshot && tabGate(snapshot, activeTab) ? h(GatewayGate, {
             mode: tabGate(snapshot, activeTab),
             onOpen: function () { setTab('litellm') },
@@ -618,7 +618,164 @@ window.__ModuleLoader__.load({
               keyState[1]('')
             },
           }, '取消') : null) : null,
-        yaml ? h('pre', { className: 'urc-pre' }, yaml) : null)
+        yaml ? h('pre', { className: 'urc-pre' }, yaml) : null,
+        h(VaultApiKeySyncCard, { roleInfo: props.roleInfo }))
+    }
+
+    var PRESET_VAULT_KEYS = [
+      'LITELLM_API_KEY',
+      'GEMINI_API_KEY',
+      'OPENAI_API_KEY',
+      'OPENROUTER_API_KEY',
+      'ANTHROPIC_API_KEY',
+    ]
+
+    function VaultApiKeySyncCard(props) {
+      var envState = React.useState('prod')
+      var keyState = React.useState('LITELLM_API_KEY')
+      var valState = React.useState('')
+      var listState = React.useState([])
+      var pathState = React.useState('')
+      var busyState = React.useState('')
+      var noteState = React.useState('')
+      var toneState = React.useState('')
+
+      var env = envState[0]
+      var keyName = keyState[0]
+      var value = valState[0]
+      var items = listState[0]
+      var vaultPath = pathState[0]
+      var busy = busyState[0]
+      var note = noteState[0]
+      var tone = toneState[0]
+      var email = (props.roleInfo && props.roleInfo.email) || 'admin@svc.plus'
+
+      function loadKeys(targetEnv) {
+        var useEnv = targetEnv || env
+        busyState[1]('list')
+        request('vault.list', { env: useEnv }).then(function (body) {
+          listState[1](Array.isArray(body.items) ? body.items : [])
+          pathState[1](body.vaultPath || '')
+          noteState[1]('')
+          toneState[1]('')
+        }).catch(function (err) {
+          noteState[1](err && err.message ? err.message : String(err))
+          toneState[1]('')
+        }).then(function () { busyState[1]('') })
+      }
+
+      React.useEffect(function () {
+        loadKeys(env)
+      }, [env])
+
+      function saveKey() {
+        var normalized = String(keyName || '').trim().toUpperCase()
+        if (!normalized || !String(value || '').trim()) {
+          noteState[1]('请填写键名和 API Key 值')
+          toneState[1]('')
+          return
+        }
+        busyState[1]('put')
+        noteState[1]('正在同步写入 Vault KV…')
+        toneState[1]('busy')
+        request('vault.put', { env: env, key: normalized, value: value }).then(function (body) {
+          valState[1]('')
+          if (body && body.vaultPath) pathState[1](body.vaultPath)
+          noteState[1]('已同步写入 ' + normalized + ' 到 Vault KV（' + env + '），前端不保留明文。')
+          toneState[1]('ok')
+          loadKeys(env)
+        }).catch(function (err) {
+          noteState[1](err && err.message ? err.message : String(err))
+          toneState[1]('')
+        }).then(function () { busyState[1]('') })
+      }
+
+      function removeKey(name) {
+        busyState[1]('del')
+        request('vault.delete', { env: env, key: name }).then(function () {
+          noteState[1]('已从 Vault KV（' + env + '）移除键 ' + name)
+          toneState[1]('ok')
+          loadKeys(env)
+        }).catch(function (err) {
+          noteState[1](err && err.message ? err.message : String(err))
+          toneState[1]('')
+        }).then(function () { busyState[1]('') })
+      }
+
+      return h('div', { style: { marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--dsw-alias-border-l2,color-mix(in srgb,currentColor 12%,transparent))' }, 'data-testid': 'litellm-vault-sync-card' },
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('div', null,
+            h('h2', { style: { margin: 0, fontSize: 15 } }, 'Vault KV 外部 API Key 同步'),
+            h('p', { className: 'urc-desc' }, '绑定当前管理员账号（' + email + '），按 env/tenant/account 隔离写入 Vault KV；仅回显键名与状态，严禁落盘或回显明文。')),
+          h('div', { className: 'urc-tools' },
+            h('select', {
+              className: 'urc-field',
+              style: { width: 92, height: 32 },
+              'aria-label': 'Vault 环境',
+              value: env,
+              disabled: !!busy,
+              onChange: function (e) { envState[1](e.target.value) },
+            },
+              h('option', { value: 'prod' }, 'prod'),
+              h('option', { value: 'uat' }, 'uat')),
+            h('button', {
+              type: 'button',
+              className: 'urc-button',
+              disabled: !!busy,
+              onClick: function () { loadKeys(env) },
+            }, '刷新键名'))),
+        vaultPath ? h('p', { className: 'urc-meta', style: { marginTop: 6 } }, vaultPath) : null,
+        h(Banner, { text: note, tone: tone }),
+        items.length > 0 ? h('div', { style: { marginTop: 8 } },
+          items.map(function (item) {
+            return h('div', { key: item.key, className: 'urc-row' },
+              h('div', null,
+                h('div', { className: 'urc-name' }, item.key),
+                h('div', { className: 'urc-meta' }, (item.configured ? '已配置' : '未配置') + (item.updatedAt ? ' · ' + item.updatedAt : ''))),
+              h('div', { className: 'urc-tools' },
+                h('button', {
+                  type: 'button',
+                  className: 'urc-button urc-button-danger',
+                  disabled: !!busy,
+                  onClick: function () { removeKey(item.key) },
+                }, '移除')))
+          })) : h('p', { className: 'urc-empty' }, busy === 'list' ? '正在读取 Vault 键名…' : '当前环境下尚未同步外部 API Key。'),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 } },
+          PRESET_VAULT_KEYS.map(function (preset) {
+            return h('button', {
+              key: preset,
+              type: 'button',
+              className: 'urc-button',
+              style: { height: 28, fontSize: 12, padding: '0 8px' },
+              disabled: !!busy,
+              onClick: function () { keyState[1](preset) },
+            }, preset)
+          })),
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(160px,1fr) minmax(200px,1.6fr) auto', gap: 8, marginTop: 8, alignItems: 'center' } },
+          h('input', {
+            className: 'urc-field',
+            'aria-label': 'API Key 键名',
+            placeholder: 'OPENAI_API_KEY',
+            value: keyName,
+            disabled: !!busy,
+            onChange: function (e) { keyState[1](e.target.value) },
+          }),
+          h('input', {
+            className: 'urc-field',
+            type: 'password',
+            autoComplete: 'off',
+            'aria-label': 'API Key 值',
+            placeholder: '粘贴外部 API Key（提交后立即清空）',
+            value: value,
+            disabled: !!busy,
+            onChange: function (e) { valState[1](e.target.value) },
+          }),
+          h('button', {
+            type: 'button',
+            className: 'urc-button urc-button-primary',
+            disabled: !!busy || !String(keyName || '').trim() || !String(value || '').trim(),
+            onClick: saveKey,
+          }, busy === 'put' ? '同步中…' : '同步写入 Vault KV')))
     }
 
     function ModelsTab(props) {
