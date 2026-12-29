@@ -10,6 +10,7 @@ export interface ReverseSsoConfig {
   readonly publicUrl: string
   readonly allowedEmails: readonly string[]
   readonly allowedRoles: readonly string[]
+  readonly adminEmails: readonly string[]
   readonly frameAncestors: readonly string[]
   readonly cacheTtlMs: number
   readonly requestTimeoutMs: number
@@ -46,6 +47,7 @@ interface VerifiedSessionUser {
   readonly name?: string
   readonly role?: string
   readonly roles?: readonly string[]
+  readonly groups?: readonly string[]
 }
 
 interface CacheEntry {
@@ -137,6 +139,10 @@ export function resolveReverseSsoConfig(
     ? parsedTtl
     : DEFAULT_CACHE_TTL_MS
 
+  const adminEmails = parseCsvList(
+    env.XWORKMATE_CLOUD_ADMIN_EMAILS ?? env.DSH_ACCOUNTS_SSO_ADMIN_EMAILS,
+  )
+
   return {
     enabled,
     accountsBaseUrl,
@@ -144,6 +150,7 @@ export function resolveReverseSsoConfig(
     publicUrl,
     allowedEmails: parseCsvList(env.DSH_ACCOUNTS_SSO_ALLOWED_EMAILS),
     allowedRoles: parseCsvList(env.DSH_ACCOUNTS_SSO_ALLOWED_ROLES),
+    adminEmails,
     frameAncestors: parseFrameAncestors(env.DSH_FRAME_ANCESTORS),
     cacheTtlMs,
     requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
@@ -191,8 +198,32 @@ export function isTenantReadableLitellmUsageRoute(method: string | undefined, pa
   return pathname === '/litellm-panel/usage'
 }
 
-export function normalizeUserRole(user: VerifiedSessionUser | null): XWorkmateRole {
+const ADMIN_ROLE_TOKENS = new Set([
+  'admin',
+  'superadmin',
+  'owner',
+  'administrator',
+  'platform-admin',
+  'system-admin',
+])
+
+const OPERATOR_ROLE_TOKENS = new Set([
+  'operator',
+  'ops',
+  'platform-operator',
+])
+
+export function normalizeUserRole(
+  user: VerifiedSessionUser | null,
+  adminEmails: readonly string[] = [],
+): XWorkmateRole {
   if (!user) return 'tenant'
+  if (adminEmails.length > 0) {
+    const email = (user.email ?? '').trim().toLowerCase()
+    if (email && adminEmails.includes(email)) {
+      return 'admin'
+    }
+  }
   const candidates: string[] = []
   if (typeof user.role === 'string' && user.role.trim()) {
     candidates.push(user.role.trim().toLowerCase())
@@ -204,10 +235,17 @@ export function normalizeUserRole(user: VerifiedSessionUser | null): XWorkmateRo
       }
     }
   }
-  if (candidates.includes('admin') || candidates.includes('superadmin') || candidates.includes('owner')) {
+  if (Array.isArray(user.groups)) {
+    for (const group of user.groups) {
+      if (typeof group === 'string' && group.trim()) {
+        candidates.push(group.trim().toLowerCase())
+      }
+    }
+  }
+  if (candidates.some((token) => ADMIN_ROLE_TOKENS.has(token))) {
     return 'admin'
   }
-  if (candidates.includes('operator') || candidates.includes('ops')) {
+  if (candidates.some((token) => OPERATOR_ROLE_TOKENS.has(token))) {
     return 'operator'
   }
   return 'tenant'
@@ -287,11 +325,17 @@ function extractUserFromSessionPayload(payload: unknown): VerifiedSessionUser | 
   const roles = Array.isArray(userObj.roles)
     ? userObj.roles.filter((r): r is string => typeof r === 'string')
     : undefined
-  return { userId: rawId, tenantId: rawTenantId, email, name, role, roles }
+  const groups = Array.isArray(userObj.groups)
+    ? userObj.groups.filter((g): g is string => typeof g === 'string')
+    : undefined
+  return { userId: rawId, tenantId: rawTenantId, email, name, role, roles, groups }
 }
 
-function toCloudSsoVerifiedSession(user: VerifiedSessionUser | null): CloudSsoVerifiedSession {
-  const role = normalizeUserRole(user)
+function toCloudSsoVerifiedSession(
+  user: VerifiedSessionUser | null,
+  adminEmails: readonly string[] = [],
+): CloudSsoVerifiedSession {
+  const role = normalizeUserRole(user, adminEmails)
   const roles = Array.isArray(user?.roles) && user.roles.length > 0
     ? [...user.roles]
     : user?.role
@@ -407,7 +451,7 @@ export async function verifyDesktopOrCloudSso(
       const config = resolveReverseSsoConfig(env)
       const user = await verifyXcSessionDirect(xcSession, config, options?.fetchFn)
       if (user) {
-        attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(user))
+        attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(user, config.adminEmails))
         return true
       }
       return false
@@ -641,7 +685,7 @@ export function applyReverseSsoMiddleware(
         res.end(JSON.stringify({ authenticated: false, role: 'tenant', roles: [], isAdminOrOperator: false }))
         return
       }
-      const role = normalizeUserRole(verified.user)
+      const role = normalizeUserRole(verified.user, config.adminEmails)
       const roles = Array.isArray(verified.user?.roles)
         ? verified.user.roles
         : verified.user?.role
@@ -685,7 +729,7 @@ export function applyReverseSsoMiddleware(
         res.end(JSON.stringify({ error: 'authentication_required' }))
         return
       }
-      const role = normalizeUserRole(verified.user)
+      const role = normalizeUserRole(verified.user, config.adminEmails)
       if (isTenantReadableLitellmUsageRoute(req.method, url.pathname)) {
         // Attach verified non-sensitive tenant identity headers for downstream loopback handler.
         req.headers['x-xworkmate-role'] = role
@@ -714,7 +758,7 @@ export function applyReverseSsoMiddleware(
       if (xcSession) {
         const verified = await verifyXcSession(xcSession)
         if (verified.valid && isIdentityAllowed(verified.user, config)) {
-          attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(verified.user))
+          attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(verified.user, config.adminEmails))
         }
       }
       await next()
