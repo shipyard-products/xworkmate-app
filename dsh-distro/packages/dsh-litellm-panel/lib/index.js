@@ -185,6 +185,31 @@ export function apply(ctx, config = {}) {
         warn(ctx, err)
       }
     },
+    async onVaultSecretSync(keyName, value) {
+      if (!keyName || !value) return
+      process.env[keyName] = value
+      if (keyName === 'LITELLM_API_KEY' || keyName === KEY_ENV) {
+        publishKey(value, process.env, { force: true })
+      }
+      try {
+        if (ctx && ctx.credentials && typeof ctx.credentials.set === 'function') {
+          await ctx.credentials.set(keyName, value)
+        }
+      } catch (err) {
+        warn(ctx, new Error(`credentials.set failed for ${keyName}: ${redactText(err?.message || err, [value])}`))
+      }
+    },
+    async onVaultSecretDelete(keyName) {
+      if (!keyName) return
+      delete process.env[keyName]
+      try {
+        if (ctx && ctx.credentials && typeof ctx.credentials.unset === 'function') {
+          await ctx.credentials.unset(keyName)
+        }
+      } catch (err) {
+        warn(ctx, new Error(`credentials.unset failed for ${keyName}: ${err?.message || err}`))
+      }
+    },
     touch(state) {
       runtime.servers = state.mcpServers
       runtime.observe = state.observeModelCalls !== false

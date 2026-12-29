@@ -441,6 +441,9 @@ export async function handle(req, res, deps) {
       const keyName = normalizeVaultKeyName(body.key)
       if (op === 'vault.delete') {
         const result = await deps.invokeCloudSync('xworkmate.vault.secret.delete', { env, category, key: keyName }, req)
+        if (typeof deps.onVaultSecretDelete === 'function') {
+          await deps.onVaultSecretDelete(keyName)
+        }
         send(res, 200, {
           ok: true,
           env,
@@ -462,6 +465,11 @@ export async function handle(req, res, deps) {
         key: keyName,
         value: rawValue,
       }, req)
+      let runtimeSynced = false
+      if (typeof deps.onVaultSecretSync === 'function') {
+        await deps.onVaultSecretSync(keyName, rawValue)
+        runtimeSynced = true
+      }
       send(res, 200, {
         ok: true,
         env,
@@ -469,6 +477,7 @@ export async function handle(req, res, deps) {
         key: keyName,
         actorEmail,
         configured: true,
+        runtimeSynced,
         vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
       })
       return
