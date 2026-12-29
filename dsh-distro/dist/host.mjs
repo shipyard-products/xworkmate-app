@@ -35,7 +35,7 @@ import { fileURLToPath } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const RUNTIME_DIR = resolve(__dirname, '..')
 const UNDECIDED_BUILD = 'set this to true or false'
-const RETIRED_BUNDLED_PLUGINS = new Set(['@deepseek-ai/dsh-cua-bundle'])
+const RETIRED_BUNDLED_PLUGINS = new Set(['@deepseek-ai/dsh-cua-bundle', 'ds-harness-remote'])
 export const SUPPORTED_EDITIONS = new Set(['desktop', 'cloud-web'])
 export const ADMIN_OPERATOR_ROLES = new Set(['admin', 'operator'])
 

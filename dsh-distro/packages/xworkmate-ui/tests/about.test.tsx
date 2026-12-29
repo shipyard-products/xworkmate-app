@@ -106,7 +106,6 @@ describe('About page & dsh-distro plugin attributions', () => {
         'Vladislav Shulcz',
         'fkysly',
         'Nwflower',
-        'liguobao',
         'omdsh-dev',
         'STARDUSTLC666',
       ]) {

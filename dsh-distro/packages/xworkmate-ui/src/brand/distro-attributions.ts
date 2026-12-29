@@ -240,20 +240,6 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
       'Copyright (c) 2026 Relakkes (NanmiCoder) (MIT License). Powers multi-agent team orchestration and live monitoring.',
   },
   {
-    name: 'ds-harness-remote',
-    version: '0.6.12',
-    category: 'upstream',
-    source: 'npm',
-    license: 'MIT',
-    upstreamOwner: 'liguobao & DSH Remote contributors',
-    upstreamRepository: 'https://github.com/liguobao/ds-harness-remote',
-    distroRepository: 'https://github.com/ai-workspace-lab/ds-harness-remote',
-    upstreamNoticeZh:
-      'Copyright (c) 2026 DSH Remote contributors（MIT License）。提供远程终端与多端控制通道支持。',
-    upstreamNoticeEn:
-      'Copyright (c) 2026 DSH Remote contributors (MIT License). Provides remote terminal and control channel capabilities.',
-  },
-  {
     name: 'dsh-better-sidebar',
     version: '0.36.0',
     category: 'upstream',

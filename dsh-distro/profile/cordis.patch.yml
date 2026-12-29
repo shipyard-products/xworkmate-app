@@ -23,16 +23,6 @@
 - id: ui-account-notifications
   disabled: true
 
-# Configure ds-harness-remote default endpoint (overridable by svcplus-account sync).
-- id: ds-harness-remote
-  config:
-    enabled: true
-    role: host
-    serverUrl: https://ai-desktop.svc.plus
-    codex:
-      enabled: true
-      binary: codex
-
 # Configure dsh-slack default FinOps channel; tokens resolve strictly from
 # DSH_SLACK_TOKEN (xoxb-) and DSH_SLACK_APP_TOKEN (xapp-) or DSH Settings UI.
 # Never commit plaintext Slack tokens into profile YAML.

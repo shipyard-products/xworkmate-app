@@ -25,7 +25,7 @@ export type StarterCardAction =
   | { readonly type: 'open-chat-import'; readonly pluginId: 'dsh-chat-import' }
   | { readonly type: 'run-deja-recall'; readonly pluginId: 'dsh-deja'; readonly command: '/deja' }
   | { readonly type: 'launch-agent-teams'; readonly pluginId: '@nanmicoder/dsh-agent-teams'; readonly panelId: 'bot-team' }
-  | { readonly type: 'open-remote-desktop'; readonly pluginId: 'ds-harness-remote'; readonly url: 'https://xworkmate-cloud.svc.plus' }
+  | { readonly type: 'open-remote-desktop'; readonly pluginId: '@ai-workspace-lab/dsh-cloud-handoff'; readonly url: 'https://xworkmate-cloud.svc.plus' }
 
 export interface StarterCardDefinition {
   readonly id: StarterCardId
@@ -73,13 +73,13 @@ export const XWORKMATE_HOME_STARTER_CARDS: readonly StarterCardDefinition[] = Ob
     id: 'remote-desktop',
     titleZh: '远程桌面 / 设备协同',
     titleEn: 'Remote Desktop & Devices',
-    descriptionZh: '通过 ds-harness-remote 加密隧道连接 xworkmate-cloud.svc.plus 云端节点。',
-    descriptionEn: 'Connect to remote workspaces via ds-harness-remote and xworkmate-cloud.svc.plus.',
+    descriptionZh: '通过 Cloud Handoff 同步会话并连接 xworkmate-cloud.svc.plus 云端工作台。',
+    descriptionEn: 'Sync sessions via Cloud Handoff and open xworkmate-cloud.svc.plus.',
     badge: 'xworkmate-cloud.svc.plus',
-    pluginId: 'ds-harness-remote',
+    pluginId: '@ai-workspace-lab/dsh-cloud-handoff',
     action: {
       type: 'open-remote-desktop',
-      pluginId: 'ds-harness-remote',
+      pluginId: '@ai-workspace-lab/dsh-cloud-handoff',
       url: 'https://xworkmate-cloud.svc.plus',
     },
   },

@@ -73,7 +73,7 @@ export interface SessionGroupMeta {
 export const XWORKMATE_SESSION_GROUPS: readonly SessionGroupMeta[] = Object.freeze([
   { id: 'local', label: 'Local DSH', labelZh: 'Local DSH' },
   { id: 'gateway', label: 'bridge.svc.plus Gateway', labelZh: 'bridge.svc.plus Gateway' },
-  { id: 'remote', label: 'ds-harness-remote', labelZh: 'ds-harness-remote' },
+  { id: 'remote', label: 'XWorkmate Cloud', labelZh: 'XWorkmate Cloud' },
 ])
 
 export interface SidebarSessionItem {
@@ -199,7 +199,7 @@ export function dispatchNavAction(navId: PrimaryNavId, handlers: NavActionHandle
   return entry
 }
 
-/** Filter and group sidebar sessions into Local DSH / bridge.svc.plus / ds-harness-remote. */
+/** Filter and group sidebar sessions into Local DSH / bridge.svc.plus / XWorkmate Cloud. */
 export function filterAndGroupSessions(
   sessions: readonly SidebarSessionItem[],
   query: string,

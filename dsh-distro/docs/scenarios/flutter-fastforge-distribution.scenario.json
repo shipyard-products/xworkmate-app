@@ -40,10 +40,6 @@
       "required": true
     },
     {
-      "id": "ds-harness-remote",
-      "label": "ds-harness-remote"
-    },
-    {
       "id": "@ai-workspace-lab/dsh-connectors",
       "label": "dsh-connectors"
     },
