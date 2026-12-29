@@ -397,7 +397,20 @@ export function apply(ctx: CordisClientContext): void {
     ctx.layout.selectPanel(null)
   }
 
+  const bindScenarioToActiveWorkspace = (scenarioId: string): void => {
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return
+    void fetch('/dsh-isolated-workspaces/scenarios/bind', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scenarioId }),
+    }).catch((error) => {
+      console.debug('[xworkmate-ui] skipped scenario workspace bind:', error)
+    })
+  }
+
   const handleLaunchScenario = (template: AgentTeamScenarioTemplate, locale: 'zh' | 'en' = 'zh'): void => {
+    bindScenarioToActiveWorkspace(template.id)
     const uiWorkspace = ctx.get<UiWorkspaceServiceLike>('uiWorkspace')
     const uiConversation = ctx.get<UiConversationServiceLike>('uiConversation')
     attachScenarioToTaskSession(

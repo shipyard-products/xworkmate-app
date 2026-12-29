@@ -12362,18 +12362,48 @@ function MigrationPanel(props) {
         var autoReload = _autoReload[0], setAutoReload = _autoReload[1]
         var _syncing = React.useState(false)
         var syncing = _syncing[0], setSyncing = _syncing[1]
+        var _creatingDefault = React.useState(false)
+        var creatingDefault = _creatingDefault[0], setCreatingDefault = _creatingDefault[1]
 
         React.useEffect(function () {
           if (!open) return
           void refreshMainData()
         }, [open])
 
-        React.useEffect(function () {
-          var saved = (st.catalog && st.catalog.appSettingsSyncTargets) || []
-          setSelected(saved.slice())
-        }, [st.catalog && st.catalog.appSettingsSyncTargets])
-
         var activeSpaces = (st.spaces || []).filter(function (s) { return !s.archived })
+        var activeIdsKey = activeSpaces.map(function (s) { return s.id }).join('|')
+        var tenantScope = st.catalog && st.catalog.tenantScope
+
+        React.useEffect(function () {
+          var activeSet = {}
+          for (var i = 0; i < activeSpaces.length; i++) activeSet[activeSpaces[i].id] = true
+          var saved = ((st.catalog && st.catalog.appSettingsSyncTargets) || []).filter(function (id) { return Boolean(activeSet[id]) })
+          if (saved.length > 0) {
+            setSelected(saved)
+          } else if (activeSpaces.length > 0) {
+            // Auto-populate target list with active tenant workspaces when no explicit list is saved yet.
+            setSelected(activeSpaces.map(function (s) { return s.id }))
+          } else {
+            setSelected([])
+          }
+        }, [st.catalog && st.catalog.appSettingsSyncTargets, activeIdsKey])
+
+        function createDefaultWorkspace() {
+          setCreatingDefault(true)
+          void postJson('/spaces/ensure-default', {}).then(function (r) {
+            setCreatingDefault(false)
+            if (!r.ok) {
+              store.toast(roleText('创建默认工作空间失败: ', 'Failed to create default workspace: ') + (r.error || ''), 'error')
+              return
+            }
+            var createdId = r.data && r.data.workspace && r.data.workspace.id
+            if (createdId) setSelected([createdId])
+            store.toast(r.data && r.data.created
+              ? roleText('已自动创建默认工作空间', 'Default workspace created automatically')
+              : roleText('已关联活跃工作空间', 'Active workspace linked'))
+            void refreshMainData()
+          })
+        }
 
         function toggleId(id) {
           if (selected.indexOf(id) >= 0) setSelected(selected.filter(function (x) { return x !== id }))
@@ -12433,12 +12463,17 @@ function MigrationPanel(props) {
                 h('div', {
                   className: 'dshws-modal-mask',
                   style: { zIndex: 1400 },
-                  onClick: function (ev) { if (ev.target === ev.currentTarget && !syncing) setOpen(false) },
+                  onClick: function (ev) { if (ev.target === ev.currentTarget && !syncing && !creatingDefault) setOpen(false) },
                 },
                   h('div', { className: 'dshws-modal-box', style: { width: 'min(540px,94vw)' } },
                     h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 } },
-                      h('strong', { style: { fontSize: 15 } }, roleText('⇄ 将主界面设置同步到工作空间', '⇄ Sync main app settings to workspaces')),
-                      h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', disabled: syncing, onClick: function () { setOpen(false) } }, '×')
+                      h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                        h('strong', { style: { fontSize: 15 } }, roleText('⇄ 将主界面设置同步到工作空间', '⇄ Sync main app settings to workspaces')),
+                        tenantScope && tenantScope.scopeKey
+                          ? h('span', { className: 'dshws-badge', 'data-dshws-tenant-scope': tenantScope.scopeKey }, tenantScope.scopeKey)
+                          : null
+                      ),
+                      h('button', { type: 'button', className: 'dshws-btn dshws-btn-sm', disabled: syncing || creatingDefault, onClick: function () { setOpen(false) } }, '×')
                     ),
                     h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#9ca3af)', lineHeight: 1.6, marginBottom: 12 } },
                       roleText('同步主题、字号、语言、快捷键、对话展示和 Agent 预设；普通空间还包括已选插件的通用配置。权限与电脑开关保持独立，网页和终端可在空间的设置对照页单选。', 'Sync appearance, language, shortcuts, chat display and agent presets. Normal spaces also receive selected plugin settings. Permissions and computer use stay separate. Choose web and terminal settings under Session capabilities.')),
@@ -12450,7 +12485,16 @@ function MigrationPanel(props) {
                       )
                     ),
                     activeSpaces.length === 0
-                      ? h('div', { style: { padding: '12px 0', fontSize: 12.5, color: 'var(--dsw-alias-label-tertiary,#6b7280)' } }, roleText('暂无活跃工作空间', 'No active workspaces'))
+                      ? h('div', { style: { padding: '12px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', fontSize: 12.5, color: 'var(--dsw-alias-label-tertiary,#6b7280)' } },
+                          h('span', null, roleText('暂无活跃工作空间', 'No active workspaces')),
+                          h('button', {
+                            type: 'button',
+                            className: 'dshws-btn dshws-btn-sm dshws-btn-primary',
+                            'data-dshws-auto-create-default': 'true',
+                            disabled: creatingDefault || syncing,
+                            onClick: createDefaultWorkspace,
+                          }, creatingDefault ? roleText('正在创建...', 'Creating…') : roleText('自动创建默认工作空间', 'Create default workspace'))
+                        )
                       : h('div', { className: 'dshws-checklist-box', style: { maxHeight: 240, marginBottom: 12 } },
                           activeSpaces.map(function (sp) {
                             var isChecked = selected.indexOf(sp.id) >= 0

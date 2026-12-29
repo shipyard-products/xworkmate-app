@@ -25,6 +25,7 @@
     "./sandbox": "./lib/sandbox-provider.js",
     "./tenant-workspace": "./lib/tenant-workspace.js",
     "./cloud-workspace-sync": "./lib/cloud-workspace-sync.js",
+    "./scenario-catalog": "./lib/scenario-catalog.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
