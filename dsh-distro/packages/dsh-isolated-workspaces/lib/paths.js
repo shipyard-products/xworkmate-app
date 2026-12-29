@@ -251,7 +251,7 @@ export function resolveDshInstall(opts = {}) {
   }
 
   let executablePath = opts.executablePath || process.env.DSH_EXECUTABLE_PATH || null
-  if (!executablePath && process.execPath && /DeepSeek Harness\.exe$/i.test(process.execPath)) {
+  if (!executablePath && process.execPath && fs.existsSync(process.execPath)) {
     executablePath = process.execPath
   }
 
