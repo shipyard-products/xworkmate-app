@@ -34,6 +34,7 @@ const CLOUD_SSO_ATTACH_PREFIXES = [
   '/api/xworkmate/sync',
   '/api/profile-backup',
   '/api/cloud-handoff',
+  '/api/env-sync',
   '/plugins/connectors',
   '/plugins/bridge-connector',
 ] as const
