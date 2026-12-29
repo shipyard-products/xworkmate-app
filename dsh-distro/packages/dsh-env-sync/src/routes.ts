@@ -12,6 +12,7 @@ import type {
   EnvInventoryV1,
   EnvPlatform,
   RuntimeEdition,
+  VaultSecretCategory,
 } from './types.js'
 
 const MAX_BODY_BYTES = 1024 * 1024 // 1 MiB matching xworkmate-bridge DefaultEnvSnapshotMaxBytes
@@ -377,6 +378,75 @@ export function applyEnvSyncRoutes(ctx: Context, options: EnvSyncRouteOptions): 
           sendJson(res, 200, result)
         } catch (error) {
           sendError(res, service, error, extraSecrets)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/env-sync/vault/keys',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'Method Not Allowed' })
+          return
+        }
+        if (!(await verifyHost(req))) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' })
+          return
+        }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
+        try {
+          const parsedUrl = new URL(req.url ?? '/api/env-sync/vault/keys', 'http://localhost')
+          const category = parsedUrl.searchParams.get('category') ?? 'cli'
+          const result = await service.listVaultKeys(category, callOptions)
+          sendJson(res, 200, result)
+        } catch (error) {
+          sendError(res, service, error, extraSecrets)
+        }
+      },
+    },
+    {
+      kind: 'exact',
+      path: '/api/env-sync/vault/secret',
+      handler: async (req, res) => {
+        if (req.method !== 'POST' && req.method !== 'DELETE') {
+          sendJson(res, 405, { ok: false, error: 'Method Not Allowed' })
+          return
+        }
+        if (!(await verifyHost(req))) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' })
+          return
+        }
+        const { callOptions, extraSecrets } = await resolveCallOptions(req)
+        let pendingValueSecret: readonly string[] = []
+        try {
+          const body = await readJsonBody(req)
+          const category = typeof body.category === 'string' ? body.category : ''
+          const key = typeof body.key === 'string' ? body.key : ''
+          if (req.method === 'DELETE') {
+            const result = await service.deleteVaultSecret(
+              { category: category as VaultSecretCategory, key },
+              callOptions,
+            )
+            sendJson(res, 200, result)
+            return
+          }
+          const value = typeof body.value === 'string' ? body.value : ''
+          if (value) pendingValueSecret = [value]
+          const result = await service.putVaultSecret(
+            { category: category as VaultSecretCategory, key, value },
+            callOptions,
+          )
+          // Guaranteed zero echo of `value`.
+          sendJson(res, 200, {
+            ok: result.ok,
+            vaultPath: result.vaultPath,
+            category: result.category,
+            key: result.key,
+            configured: true,
+            ...(typeof result.version === 'number' ? { version: result.version } : {}),
+          })
+        } catch (error) {
+          sendError(res, service, error, [...extraSecrets, ...pendingValueSecret])
         }
       },
     },

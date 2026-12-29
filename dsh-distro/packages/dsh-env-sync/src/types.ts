@@ -4,8 +4,14 @@ export const ENV_INVENTORY_SCHEMA_VERSION = 1 as const
 export const DESIRED_ENV_SCHEMA_VERSION = 1 as const
 export const DEFAULT_FEATURE_FLAG_KEY = 'xworkmate_env_sync_enabled'
 export const DEFAULT_RECONCILE_FLAG_KEY = 'xworkmate_env_reconcile_enabled'
+export const DEFAULT_VAULT_USER_KV_FLAG_KEY = 'xworkmate_vault_user_kv_enabled'
 export const DEFAULT_CLOUD_WEB_PUBLIC_URL = 'https://xworkmate-cloud.svc.plus'
 export const DEFAULT_VAULT_ENV = 'prod'
+export const ALLOWED_VAULT_ENVS = ['sit', 'uat', 'prod'] as const
+export type VaultEnv = (typeof ALLOWED_VAULT_ENVS)[number]
+export const ALLOWED_VAULT_CATEGORIES = ['cli', 'mcp', 'backup', 'pqc-kek'] as const
+export type VaultSecretCategory = (typeof ALLOWED_VAULT_CATEGORIES)[number]
+export const MAX_VAULT_TOKEN_TTL_SECONDS = 900
 export const DEFAULT_PLAYBOOKS_REPO_URL = 'https://github.com/shipyard-platform/playbooks.git'
 export const DEFAULT_WINDOWS_RECONCILE_SCRIPT = 'roles/vhosts/xworkmate_dev_env/files/xworkmate-env-reconcile.ps1'
 
@@ -194,12 +200,80 @@ export interface EnvSyncConfig {
   readonly featureFlagKey?: string
   readonly reconcileEnabled?: boolean
   readonly reconcileFlagKey?: string
+  readonly vaultUserKvEnabled?: boolean
+  readonly vaultUserKvFlagKey?: string
   readonly vaultEnv?: string
   readonly deviceId?: string
   readonly secretKeys?: readonly string[]
   readonly playbooksRepoUrl?: string
   readonly windowsReconcileScriptPath?: string
   readonly miseRoot?: string
+}
+
+export interface VaultTokenExchangeResponse {
+  readonly ok: boolean
+  readonly env: VaultEnv
+  readonly allowedPrefix: string
+  readonly ttlSeconds: number
+  readonly expiresAt: string
+  readonly token: string
+}
+
+export interface VaultSecretMetadata {
+  readonly key: string
+  readonly category: VaultSecretCategory
+  readonly vaultPath: string
+  readonly configured: boolean
+  readonly version?: number
+}
+
+export interface VaultSecretListResponse {
+  readonly ok: boolean
+  readonly env?: string
+  readonly category: VaultSecretCategory
+  readonly vaultPath?: string
+  readonly keys: readonly string[]
+  readonly items?: ReadonlyArray<{
+    readonly key: string
+    readonly vaultPath?: string
+    readonly configured?: boolean
+  }>
+  readonly metadata?: readonly VaultSecretMetadata[]
+}
+
+export interface VaultSecretPutRequest {
+  readonly category: VaultSecretCategory
+  readonly key: string
+  readonly value: string
+}
+
+export interface VaultSecretPutResponse {
+  readonly ok: boolean
+  readonly vaultPath: string
+  readonly category?: VaultSecretCategory
+  readonly key: string
+  readonly version?: number
+  readonly configured: boolean
+}
+
+export interface VaultSecretGetResponse {
+  readonly ok: boolean
+  readonly vaultPath: string
+  readonly key: string
+  readonly value: string
+  readonly version?: number
+}
+
+export interface VaultSecretDeleteRequest {
+  readonly category: VaultSecretCategory
+  readonly key: string
+}
+
+export interface VaultSecretDeleteResponse {
+  readonly ok: boolean
+  readonly vaultPath: string
+  readonly key: string
+  readonly deleted: boolean
 }
 
 export interface DesiredEnvToolV1 {
@@ -379,6 +453,9 @@ export interface EnvSyncStatusPayload {
   readonly featureFlagKey: string
   readonly reconcileEnabled: boolean
   readonly reconcileFlagKey: string
+  readonly vaultUserKvEnabled: boolean
+  readonly vaultUserKvFlagKey: string
+  readonly vaultEnv: string
   readonly adr03ZeroSudo: boolean
   readonly connected: boolean
   readonly tenantId: string | null

@@ -3,11 +3,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   EnvSyncComparisonTable,
   EnvSyncReconcilePlanCard,
+  EnvSyncVaultCard,
   StatusBadge,
 } from './client-cards.js'
 import {
   DEFAULT_FEATURE_FLAG_KEY,
   DEFAULT_RECONCILE_FLAG_KEY,
+  DEFAULT_VAULT_ENV,
+  DEFAULT_VAULT_USER_KV_FLAG_KEY,
   type DesiredEnvGetResponse,
   type DesiredEnvPayloadV1,
   type DesiredEnvSkillV1,
@@ -24,9 +27,16 @@ import {
   type EnvReconcilePlanRequest,
   type EnvReconcilePlanResponse,
   type EnvSyncStatusPayload,
+  type VaultSecretCategory,
+  type VaultSecretDeleteRequest,
+  type VaultSecretDeleteResponse,
+  type VaultSecretListResponse,
+  type VaultSecretMetadata,
+  type VaultSecretPutRequest,
+  type VaultSecretPutResponse,
 } from './types.js'
 
-export { EnvSyncComparisonTable, EnvSyncReconcilePlanCard }
+export { EnvSyncComparisonTable, EnvSyncReconcilePlanCard, EnvSyncVaultCard }
 
 export const ENV_SYNC_TAB_ID = '@ai-workspace-lab/dsh-env-sync'
 export const ENV_SYNC_TAB_KEY = 'env-sync'
@@ -40,6 +50,9 @@ export interface EnvSyncClientTransport {
   upsertDesired(input: DesiredEnvUpsertRequest): Promise<DesiredEnvUpsertResponse>
   planReconcile(input?: EnvReconcilePlanRequest): Promise<EnvReconcilePlanResponse>
   applyReconcile(input: EnvReconcileApplyRequest): Promise<EnvReconcileApplyResult>
+  listVaultKeys(category: VaultSecretCategory): Promise<VaultSecretListResponse>
+  putVaultSecret(input: VaultSecretPutRequest): Promise<VaultSecretPutResponse>
+  deleteVaultSecret(input: VaultSecretDeleteRequest): Promise<VaultSecretDeleteResponse>
 }
 
 interface LooseSlots {
@@ -122,6 +135,24 @@ export function createHttpEnvSyncTransport(): EnvSyncClientTransport {
         body: JSON.stringify(input),
       })
     },
+    async listVaultKeys(category) {
+      return requestJson<VaultSecretListResponse>(
+        `/api/env-sync/vault/keys?category=${encodeURIComponent(category)}`,
+        { method: 'GET' },
+      )
+    },
+    async putVaultSecret(input) {
+      return requestJson<VaultSecretPutResponse>('/api/env-sync/vault/secret', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      })
+    },
+    async deleteVaultSecret(input) {
+      return requestJson<VaultSecretDeleteResponse>('/api/env-sync/vault/secret', {
+        method: 'DELETE',
+        body: JSON.stringify(input),
+      })
+    },
   }
 }
 
@@ -132,6 +163,9 @@ export const INITIAL_ENV_SYNC_STATUS: EnvSyncStatusPayload = {
   featureFlagKey: DEFAULT_FEATURE_FLAG_KEY,
   reconcileEnabled: false,
   reconcileFlagKey: DEFAULT_RECONCILE_FLAG_KEY,
+  vaultUserKvEnabled: false,
+  vaultUserKvFlagKey: DEFAULT_VAULT_USER_KV_FLAG_KEY,
+  vaultEnv: DEFAULT_VAULT_ENV,
   adr03ZeroSudo: false,
   connected: false,
   tenantId: null,
@@ -153,6 +187,7 @@ export interface EnvSyncPanelProps {
   readonly initialPlan?: EnvReconcilePlan | null
   readonly initialApplyResult?: EnvReconcileApplyResult | null
   readonly initialDesiredRevision?: number
+  readonly initialVaultKeys?: readonly VaultSecretMetadata[]
 }
 
 export function EnvSyncPanel(props: EnvSyncPanelProps) {
@@ -175,6 +210,10 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
     () => props.initialApplyResult ?? null,
   )
   const [desiredRevision, setDesiredRevision] = useState<number>(props.initialDesiredRevision ?? 0)
+  const [vaultCategory, setVaultCategory] = useState<VaultSecretCategory>('cli')
+  const [vaultKeys, setVaultKeys] = useState<readonly VaultSecretMetadata[]>(() => props.initialVaultKeys ?? [])
+  const [vaultKeyName, setVaultKeyName] = useState('')
+  const [vaultSecretValue, setVaultSecretValue] = useState('')
   const [selectedTools, setSelectedTools] = useState<Map<string, DesiredEnvToolV1>>(() => new Map())
   const [selectedSkills, setSelectedSkills] = useState<Map<string, DesiredEnvSkillV1>>(() => new Map())
   const [confirmed, setConfirmed] = useState(false)
@@ -361,6 +400,62 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
     }
   }
 
+  const handleRefreshVaultKeys = async (targetCat: VaultSecretCategory = vaultCategory) => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      const res = await transport.listVaultKeys(targetCat)
+      setVaultKeys(res.metadata ?? res.keys.map((key) => ({
+        key,
+        category: targetCat,
+        vaultPath: `vault://kv/${status.vaultEnv}/users/${status.tenantId ?? 'default'}/${status.accountId ?? 'default'}/${targetCat}#${key}`,
+        configured: true,
+      })))
+      setNotice(`Loaded ${res.keys.length} Vault key(s) in "${targetCat}"`)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleWriteVaultSecret = async () => {
+    const key = vaultKeyName.trim()
+    const value = vaultSecretValue
+    if (!key || !value.trim()) return
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    // Clear password field immediately so raw value never lingers in UI state.
+    setVaultSecretValue('')
+    try {
+      const res = await transport.putVaultSecret({ category: vaultCategory, key, value })
+      setVaultKeyName('')
+      await handleRefreshVaultKeys(vaultCategory)
+      setNotice(`Stored "${res.key}" in Vault KV (${res.vaultPath})`)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteVaultKey = async (category: VaultSecretCategory, key: string) => {
+    setBusy(true)
+    setErrorMessage(null)
+    setNotice(null)
+    try {
+      await transport.deleteVaultSecret({ category, key })
+      await handleRefreshVaultKeys(category)
+      setNotice(`Deleted "${key}" from Vault KV "${category}"`)
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const selectedCount = selectedTools.size + selectedSkills.size
 
   return (
@@ -535,6 +630,21 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           onToggleSkill={handleToggleSkill}
         />
       ) : null}
+
+      <EnvSyncVaultCard
+        status={status}
+        vaultKeys={vaultKeys}
+        category={vaultCategory}
+        keyName={vaultKeyName}
+        secretValue={vaultSecretValue}
+        busy={busy}
+        onCategoryChange={setVaultCategory}
+        onKeyNameChange={setVaultKeyName}
+        onSecretValueChange={setVaultSecretValue}
+        onRefreshKeys={() => void handleRefreshVaultKeys()}
+        onWriteSecret={() => void handleWriteVaultSecret()}
+        onDeleteKey={(cat, key) => void handleDeleteVaultKey(cat, key)}
+      />
     </section>
   )
 }

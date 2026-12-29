@@ -15,7 +15,7 @@ const DEFAULT_LOCAL_BRIDGE_URL = 'http://127.0.0.1:8787'
 const DEFAULT_CACHE_TTL_MS = 60_000
 const DEFAULT_TIMEOUT_MS = 8_000
 const MAX_CACHE_ENTRIES = 256
-const VALID_RPC_METHOD_RE = /^xworkmate\.(?:sync|env)\.[a-z0-9]+(?:\.[a-z0-9_-]+)*$/
+const VALID_RPC_METHOD_RE = /^xworkmate\.(?:sync|env|vault)\.[a-z0-9]+(?:\.[a-z0-9_-]+)*$/
 const FORBIDDEN_BRIDGE_PATH_RE = /\/(?:acp-server|gateway)(?:\/|$)/i
 
 const LOCAL_CLOUD_HOSTS = new Set([
@@ -215,7 +215,7 @@ function buildPerUserAccountAdapter(params: {
         throw new EnvSyncError({
           statusCode: 400,
           errorCode: 'invalid_sync_method',
-          message: 'Env sync RPC method must start with "xworkmate.env." or "xworkmate.sync."',
+          message: 'Env sync RPC method must start with "xworkmate.env.", "xworkmate.sync.", or "xworkmate.vault."',
         })
       }
 

@@ -148,7 +148,7 @@ describe('dsh-xworkmate-account cloud sync RPC & host routes', () => {
       bridgeToken: 'tok_must_not_leak_abc',
     }
 
-    for (const badMethod of ['acp.capabilities', 'session.prompt', 'xworkmate.sync.', 'xworkmate.env.', '']) {
+    for (const badMethod of ['acp.capabilities', 'session.prompt', 'xworkmate.sync.', 'xworkmate.env.', 'xworkmate.vault.', '']) {
       await expect(
         invokeManagedBridgeSync(auth, badMethod, {}, { fetchFn }),
       ).rejects.toMatchObject({
@@ -166,13 +166,18 @@ describe('dsh-xworkmate-account cloud sync RPC & host routes', () => {
       'xworkmate.env.desired.get',
       'xworkmate.env.desired.upsert',
       'xworkmate.env.reconcile.plan',
+      'xworkmate.vault.token.exchange',
+      'xworkmate.vault.secret.list',
+      'xworkmate.vault.secret.put',
+      'xworkmate.vault.secret.get',
+      'xworkmate.vault.secret.delete',
     ]) {
       fetchFn.mockResolvedValueOnce(jsonResponse({ jsonrpc: '2.0', id: method, result: { ok: true } }))
       await expect(
         invokeManagedBridgeSync(auth, method, {}, { fetchFn }),
       ).resolves.toEqual({ ok: true })
     }
-    expect(fetchFn).toHaveBeenCalledTimes(4)
+    expect(fetchFn).toHaveBeenCalledTimes(9)
 
     expect(resolveRpcEndpoint('https://bridge.svc.plus')).toBe('https://bridge.svc.plus/acp/rpc')
     expect(resolveRpcEndpoint('https://bridge.svc.plus/acp/rpc')).toBe('https://bridge.svc.plus/acp/rpc')
