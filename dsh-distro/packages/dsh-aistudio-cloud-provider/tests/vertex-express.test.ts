@@ -15,6 +15,12 @@ async function collectChunks(iterable: AsyncIterable<StreamChunk>): Promise<Stre
   return out
 }
 
+async function removeTempDir(dir: string): Promise<void> {
+  // OllamaCloudAdapter persists sticky/quota state asynchronously; let pending writes settle before rm.
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+}
+
 function sseResponse(events: readonly string[]): Response {
   const encoder = new TextEncoder()
   const stream = new ReadableStream<Uint8Array>({
@@ -98,7 +104,7 @@ test('AQ.A... key routes through LiteLLM gateway (Path A) when gateway URL & key
     else process.env.DSH_LITELLM_KEY = prevKey
     if (prevTenantKey === undefined) delete process.env.XWORKMATE_TENANT_VIRTUAL_KEY
     else process.env.XWORKMATE_TENANT_VIRTUAL_KEY = prevTenantKey
-    await rm(dir, { recursive: true, force: true })
+    await removeTempDir(dir)
   }
 })
 
@@ -181,6 +187,6 @@ test('AQ.A... key routes directly to Vertex AI Express Mode (Path B) and transla
     else process.env.DSH_LITELLM_KEY = prevKey
     if (prevTenantKey === undefined) delete process.env.XWORKMATE_TENANT_VIRTUAL_KEY
     else process.env.XWORKMATE_TENANT_VIRTUAL_KEY = prevTenantKey
-    await rm(dir, { recursive: true, force: true })
+    await removeTempDir(dir)
   }
 })
