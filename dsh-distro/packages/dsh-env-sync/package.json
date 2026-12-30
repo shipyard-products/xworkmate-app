@@ -2,7 +2,7 @@
   "name": "@ai-workspace-lab/dsh-env-sync",
   "version": "0.1.0",
   "description": "Optional XWorkmate DSH plugin for read-only environment inventory scanning, zero-secret snapshot push, and Local <-> Cloud-Web diff comparison over unified /acp/rpc.",
-  "license": "MIT",
+  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -20,7 +20,11 @@
   "files": [
     "lib",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "LICENSE-MITNC-1.0",
+    "docs/screenshots/overview.png"
   ],
   "dsh": {
     "bundle": {
@@ -74,5 +78,24 @@
     "tsdown": "^0.22.2",
     "typescript": "^5.9.3",
     "vitest": "^4.1.0"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "xworkmate",
+    "dshmarket"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shipyard-products/xworkmate-app.git",
+    "directory": "dsh-distro/packages/dsh-env-sync"
+  },
+  "homepage": "https://github.com/shipyard-products/xworkmate-app/tree/main/dsh-distro/packages/dsh-env-sync",
+  "bugs": {
+    "url": "https://github.com/shipyard-products/xworkmate-app/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
