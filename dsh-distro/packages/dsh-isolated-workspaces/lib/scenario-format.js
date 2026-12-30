@@ -485,17 +485,54 @@ export function serializeTemplate(template, format = 'json') {
 }
 
 function extractMarkdownSection(body, headingLabel) {
-  const escaped = headingLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const headerRe = new RegExp(`^##\\s+${escaped}\\s*$`, 'im')
-  const match = headerRe.exec(body)
-  if (!match) return ''
-  const after = body.slice(match.index + match[0].length)
-  const nextHeader = /^##\s+/m.exec(after)
-  const section = (nextHeader ? after.slice(0, nextHeader.index) : after).trim()
+  const normalized = String(body || '').replace(/\r\n?/g, '\n')
+  const lines = normalized.split('\n')
+  const targetLower = headingLabel.trim().toLowerCase()
+  const sectionLines = []
+  let inTarget = false
+  let fenceChar = ''
+  let fenceLen = 0
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^(`{3,}|~{3,})(.*)$/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]
+      const rest = fenceMatch[2]
+      if (!fenceChar) {
+        fenceChar = marker[0]
+        fenceLen = marker.length
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && rest.trim() === '') {
+        fenceChar = ''
+        fenceLen = 0
+      }
+      if (inTarget) sectionLines.push(line)
+      continue
+    }
+
+    if (!fenceChar) {
+      const headingMatch = line.match(/^##\s+(.*?)\s*$/)
+      if (headingMatch) {
+        if (inTarget) break
+        if (headingMatch[1].trim().toLowerCase() === targetLower) {
+          inTarget = true
+          continue
+        }
+      }
+    }
+
+    if (inTarget) sectionLines.push(line)
+  }
+
+  if (!inTarget) return ''
+  const section = sectionLines.join('\n').trim()
   if (!section) return ''
-  const fenced = section.match(/^(`{3,})[^\n]*\r?\n([\s\S]*?)\r?\n\1\s*$/)
+  const fenced = section.match(/^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n\1$/)
   if (fenced) {
     return fenced[2]
+  }
+  const emptyFenced = section.match(/^(`{3,}|~{3,})[^\n]*\n\1$/)
+  if (emptyFenced) {
+    return ''
   }
   return section
 }

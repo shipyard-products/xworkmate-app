@@ -278,6 +278,38 @@ test('JSON / YAML / Markdown-with-frontmatter lossless round-trip and MD body pr
   assert.equal(parsedMd.workspaceTemplate.isolationOptions.credentialsPolicy, 'layered-ro')
   assert.equal(parsedMd.promptZh, '来自 Markdown 正文的中文提示词')
   assert.equal(parsedMd.promptEn, 'English prompt from markdown body')
+
+  // Regression: headings inside fenced code blocks + CRLF line endings must not truncate promptZh / promptEn.
+  const mdFencedHeadingsCrlf = [
+    '---',
+    'schemaVersion: 1',
+    'id: md-fenced-headings',
+    'name: md-fenced-headings',
+    'category: sre',
+    'titleZh: 栅栏内标题回归',
+    'titleEn: Fenced Headings Regression',
+    'hasHumanGate: true',
+    '---',
+    '',
+    '## Prompt (ZH)',
+    '',
+    '```text',
+    '## 1. 内部标题',
+    '正文内容',
+    '```',
+    '',
+    '## Prompt (EN)',
+    '',
+    '~~~markdown',
+    '## 1. Inner Heading',
+    'Body content',
+    '~~~',
+    '',
+  ].join('\r\n')
+
+  const parsedFenced = parseTemplateText(mdFencedHeadingsCrlf, 'md')
+  assert.equal(parsedFenced.promptZh, '## 1. 内部标题\n正文内容')
+  assert.equal(parsedFenced.promptEn, '## 1. Inner Heading\nBody content')
 })
 
 test('hygiene and security: zero secrets/paths in 12 YAMLs, blocks prototype pollution and invalid IDs', () => {
@@ -410,6 +442,22 @@ test('HTTP API: export, import-template (object & raw YAML/MD), instantiate idem
     })
     assert.equal(importEscape.status, 403)
     assert.equal(importEscape.json.code, 'path_escape_forbidden')
+
+    // Regression: extraDirs escape on Cloud-Web import-template must also return 403.
+    const validTenantDir = resolve(workspacesRoot, 'tenants', 'tenant-a', 'user-a', 'workspaces', 'ok-ws')
+    mkdirSync(validTenantDir, { recursive: true })
+    const importExtraEscape = await invokeHandler(handler, {
+      method: 'POST',
+      url: '/dsh-isolated-workspaces/spaces/import-template',
+      ssoSession: ssoA,
+      body: {
+        content: 'id: import-extra-esc\nname: import-extra-esc\ntitleZh: E\n',
+        format: 'yaml',
+        createOpts: { primaryDir: validTenantDir, extraDirs: [escapeDir] },
+      },
+    })
+    assert.equal(importExtraEscape.status, 403)
+    assert.equal(importExtraEscape.json.code, 'path_escape_forbidden')
 
     // 4. GET /templates/export for json/yaml/md by name and scenarioId.
     for (const fmt of ['json', 'yaml', 'md']) {

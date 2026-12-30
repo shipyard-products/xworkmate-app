@@ -2986,9 +2986,16 @@ export function apply(ctx, config = {}) {
             const svc = await resolveTenantServices(req, body)
             const targetMainHome = svc.registry.mainHome
             const createOpts = body.createOpts && typeof body.createOpts === 'object' ? { ...body.createOpts } : null
-            if (createOpts?.primaryDir && svc.tenantScope?.enforceRoot && svc.tenantScope?.workspacesRoot) {
+            if (createOpts && svc.tenantScope?.enforceRoot && svc.tenantScope?.workspacesRoot) {
               try {
-                assertPathWithinTenant(svc.tenantScope.workspacesRoot, createOpts.primaryDir)
+                if (createOpts.primaryDir) {
+                  assertPathWithinTenant(svc.tenantScope.workspacesRoot, createOpts.primaryDir)
+                }
+                if (Array.isArray(createOpts.extraDirs)) {
+                  for (const extraDir of createOpts.extraDirs) {
+                    assertPathWithinTenant(svc.tenantScope.workspacesRoot, extraDir)
+                  }
+                }
               } catch (err) {
                 throw httpError(403, 'path_escape_forbidden', String(err?.message || 'path escape blocked'))
               }
