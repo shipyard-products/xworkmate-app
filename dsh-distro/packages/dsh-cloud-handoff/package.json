@@ -15,7 +15,8 @@
       "default": "./lib/client.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "lib",
@@ -24,7 +25,8 @@
     "README.zh.md",
     "LICENSE",
     "LICENSE-MITNC-1.0",
-    "docs/screenshots/overview.png"
+    "docs/screenshots/overview.png",
+    "locale/*.json"
   ],
   "dsh": {
     "bundle": {
