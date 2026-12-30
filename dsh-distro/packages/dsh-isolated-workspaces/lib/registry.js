@@ -29,7 +29,7 @@ import {
   resolveSpaceHome,
   trashRootDir,
 } from './paths.js'
-import { assertPathWithinTenant } from './tenant-workspace.js'
+import { assertNoTenantLinkSpecs, assertPathWithinTenant } from './tenant-workspace.js'
 import { DEFAULT_DOCS_SCENARIOS_DIR, loadCuratedScenarioDocs } from './scenario-catalog.js'
 import {
   assertNoPrototypePollution,
@@ -1097,6 +1097,7 @@ export class WorkspaceRegistry {
       }
     }
     const appSettingsIn = tplInput.appSettings && typeof tplInput.appSettings === 'object' ? tplInput.appSettings : null
+    assertNoTenantLinkSpecs(appSettingsIn, this.tenantScope)
     const cordisOutsideYaml = appSettingsIn && typeof appSettingsIn.cordisOutsideYaml === 'string'
       ? appSettingsIn.cordisOutsideYaml.trim()
       : ''

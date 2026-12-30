@@ -57,6 +57,7 @@ import {
   WorkspaceRegistry,
 } from './registry.js'
 import { syncSpaceSkillsDirectory, WORKSPACE_MANAGEMENT_TOOLS } from './workspace-skill.js'
+import { assertNoTenantLinkSpecs } from './tenant-workspace.js'
 import { pluginFile, pluginSources, portableValue, mergePluginData, profileSelection, detachedSettings } from './plugin-settings.js'
 import { readEffectiveLlmProviders, adoptOfficialDefaultModelDrift, reconcileOfficialOverrideRows } from './official-drift.js'
 
@@ -1311,10 +1312,11 @@ function validateTemplateSettings(appSettings,installAnchor=null) {
   if (ranges.some(r=>r.tag===MANAGED_START)) throw Error('模板包含托管块 / Managed block inside template')
 }
 
-export function applyTemplateAppSettings({ mainHome, spaceId, appSettings }) {
+export function applyTemplateAppSettings({ mainHome, spaceId, appSettings, tenantScope = null }) {
   if (!appSettings || typeof appSettings !== 'object') {
     return { appliedYaml: false, presetsRestored: 0 }
   }
+  assertNoTenantLinkSpecs(appSettings, tenantScope)
   const spaceHome = resolveSpaceHome(mainHome, spaceId)
   const profileDir = path.join(spaceHome, 'profiles', 'web')
   const patchPath = path.join(profileDir, 'cordis.patch.yml')
@@ -1358,7 +1360,7 @@ export function applyTemplateAppSettings({ mainHome, spaceId, appSettings }) {
           || DESKTOP_ONLY_BUNDLES.has(pName) || pName === 'dsh-isolated-workspaces' || pName === 'dsh-workspaces') continue
         if (ep.spec && typeof ep.spec === 'string') {
           curPkg.dependencies[pName] = ep.spec
-          if (ep.spec.startsWith('link:')) {
+          if (!tenantScope?.enforceRoot && ep.spec.trim().toLowerCase().startsWith('link:')) {
             const targetDir = ep.spec.slice(5)
             const destDir = path.join(nmDir, ...pName.split('/'))
             try {
@@ -4071,7 +4073,7 @@ export function applyTemplateConfigurationToSpace({
 
   let appSettingsApplied = false
   if (applyAppSettings !== false && applied.template?.appSettings) {
-    applyTemplateAppSettings({mainHome,spaceId:updated.id,appSettings:applied.template.appSettings})
+    applyTemplateAppSettings({ mainHome, spaceId: updated.id, appSettings: applied.template.appSettings, tenantScope: registry?.tenantScope || null })
     appSettingsApplied = true
   }
 

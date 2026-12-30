@@ -435,6 +435,23 @@ export function assertPathWithinTenant(tenantRoot, targetPath) {
   return candidate
 }
 
+/**
+ * Rejects `link:` exclusive plugin specs when operating under a tenant-confined
+ * root (`tenantScope.enforceRoot === true`) to prevent arbitrary host symlinks.
+ */
+export function assertNoTenantLinkSpecs(appSettings, tenantScope) {
+  if (!tenantScope?.enforceRoot) return
+  const exclusive = Array.isArray(appSettings?.exclusivePlugins) ? appSettings.exclusivePlugins : []
+  for (const ep of exclusive) {
+    if (typeof ep?.spec === 'string' && ep.spec.trim().toLowerCase().startsWith('link:')) {
+      const err = new Error(`link_spec_forbidden: exclusive plugin "${ep?.name || ''}" cannot use link: spec in tenant mode`)
+      err.statusCode = 403
+      err.code = 'link_spec_forbidden'
+      throw err
+    }
+  }
+}
+
 export function evaluateWorkspaceQuota({ existingCount, requestedStorageMb = 0 }, env = process.env) {
   const maxWorkspaces = Number(env.XWORKMATE_TENANT_MAX_WORKSPACES || DEFAULT_MAX_WORKSPACES_PER_TENANT)
   const maxStorageMb = Number(env.XWORKMATE_TENANT_MAX_STORAGE_MB || DEFAULT_MAX_STORAGE_MB_PER_TENANT)

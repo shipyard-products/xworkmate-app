@@ -17,6 +17,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -102,6 +103,7 @@ import {
 import {
   CLOUD_WEB_EDITION_MODE,
   assertCrossTenantAccess,
+  assertNoTenantLinkSpecs,
   assertPathWithinTenant,
   createTenantScopeFromSession,
   resolveRequestTenantSession,
@@ -1686,6 +1688,14 @@ export function apply(ctx, config = {}) {
       }
     }
 
+    async function rejectInTenantMode(req, label) {
+      const svc = await resolveTenantServices(req)
+      if (svc.isCloudScoped || svc.tenantScope?.enforceRoot) {
+        throw httpError(403, 'forbidden_in_tenant_mode', `${label} is disabled in tenant-confined mode`)
+      }
+      return svc
+    }
+
     function ensureTenantBootstrap(svc) {
       const ensured = svc.tenantScope
         ? svc.registry.ensureDefaultWorkspace({
@@ -1890,7 +1900,11 @@ export function apply(ctx, config = {}) {
               return sendJson(res, 503, { ok: false, error: '工作空间尚未启动，请返回重新启动' })
             }
             const prefix = `/${name}/space-proxy/${encodeURIComponent(spaceId)}`
-            const cookiePrefix = `__dshws_${spaceId.replace(/[^a-zA-Z0-9_-]/g, '_')}__`
+            const safeSpaceId = spaceId.replace(/[^a-zA-Z0-9_-]/g, '_')
+            const scopeKey = svc.tenantScope?.scopeKey
+            const cookiePrefix = (svc.tenantScope?.enforceRoot || scopeKey) && scopeKey
+              ? `__dshws_${createHash('sha256').update(String(scopeKey)).digest('hex').slice(0, 12)}_${safeSpaceId}__`
+              : `__dshws_${safeSpaceId}__`
             const childCookies = []
             if (typeof req.headers.cookie === 'string') {
               for (const part of req.headers.cookie.split(';')) {
@@ -1999,6 +2013,7 @@ export function apply(ctx, config = {}) {
             return sendJson(res,200,await liveRoleCatalog({ctx,models,mainHome}))
           }
           if (route === '/hall/settings' && ['GET','POST'].includes(req.method)) {
+            await rejectInTenantMode(req, route)
             if (req.method==='POST' && !fromPage(req)) return sendJson(res,403,{ok:false,error:'请从当前大厅操作'})
             try {
               const result=await hallSettings(mainHome,req.method==='POST' ? await readJsonBody(req) : undefined)
@@ -2012,16 +2027,21 @@ export function apply(ctx, config = {}) {
           if (owner) { await (owner.ensure?.() ?? owner.ready); if (!lastUrl || lastOwner !== owner.ownerPid) void publish() }
           if (route.startsWith('/studio/')) return await studio.serve(req,res,route,readJsonBody,sendJson)
           if ((route === '/hall/updates' || route === '/hall/doctor') && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             if (!fromPage(req)) return sendJson(res,403,{ok:false,error:'请从当前大厅操作'})
             const target = route === '/hall/updates' ? updates : doctor
             const result = await target.dispatch(await readJsonBody(req),{source:'ui'})
             return sendJson(res,result?.ok === false ? 400 : 200,result)
           }
-          if (route === '/roles' && req.method === 'POST') return sendJson(res, 200, await roles.dispatch(await readJsonBody(req)))
+          if (route === '/roles' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
+            return sendJson(res, 200, await roles.dispatch(await readJsonBody(req)))
+          }
           if (route === '/health' && req.method === 'GET') {
             return sendJson(res, 200, { ok: true, mode: 'main', mainHome, failures, studio:studio.status() })
           }
           if (route === '/pick-directory' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             const picked = await pickNativeDirectory(body.initialDir || '', body.title || '选择工作目录')
             return sendJson(res, 200, picked)
@@ -2365,6 +2385,7 @@ export function apply(ctx, config = {}) {
             })
           }
           if (route === '/local-tools/main' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             const enabled = registry.setMainEnabledLocalTools(body.enabled || [])
             const syncRes = await mainLocalToolsLoader?.sync?.()
@@ -2376,6 +2397,7 @@ export function apply(ctx, config = {}) {
             })
           }
           if (route === '/local-tools/delete' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             const delRes = deleteLocalToolSource(mainHome, body.name)
             const curMain = registry.getMainEnabledLocalTools().filter((x) => x !== body.name)
@@ -2501,6 +2523,13 @@ export function apply(ctx, config = {}) {
             const targetRegistry = svc.registry
             const targetMainHome = targetRegistry.mainHome
             const modern=!!body.creationMode
+            if (body.includeTemplateAppSettings !== false && !['quick', 'copy'].includes(body.creationMode)) {
+              const tplName = body.templateRef || (modern ? body.templateName : null)
+              const precheckAppSettings = (body.appSettings && typeof body.appSettings === 'object')
+                ? body.appSettings
+                : (tplName ? targetRegistry.getTemplate(tplName)?.appSettings : null)
+              assertNoTenantLinkSpecs(precheckAppSettings, svc.tenantScope)
+            }
             const input=modern?prepareCreation({registry:targetRegistry,mainHome:targetMainHome,input:body,installAnchor}):body
             if(modern){
               Object.assign(input,policyPatch(input,input.instancePolicy))
@@ -2535,6 +2564,7 @@ export function apply(ctx, config = {}) {
                   mainHome: targetMainHome,
                   spaceId: finalSpace.id,
                   appSettings: tplAppSettings,
+                  tenantScope: svc.tenantScope,
                 })
               }
             }
@@ -2724,6 +2754,7 @@ export function apply(ctx, config = {}) {
             return sendJson(res, 200, { ok: true, metrics, sampledAt: new Date().toISOString() })
           }
           if (route === '/events' && req.method === 'GET') {
+            await rejectInTenantMode(req, route)
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const mcpCatalog = env.collectMcpCatalog()
             const mainStatus = hall?.mainStatus || { state: hall ? 'stopped' : 'running' }
@@ -2740,6 +2771,7 @@ export function apply(ctx, config = {}) {
             return sendJson(res, 200, { ok: true, ...result })
           }
           if (route === '/events/resolve' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             if (body.spaceId) assertNoResident(mainHome,body.spaceId)
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
@@ -2766,6 +2798,7 @@ export function apply(ctx, config = {}) {
             return sendJson(res, result.ok ? 200 : 400, result)
           }
           if (route === '/main-rescue' && req.method === 'GET') {
+            await rejectInTenantMode(req, route)
             const mainStatus = hall?.mainStatus || { state: hall ? 'stopped' : 'running' }
             const mainFailure = hall ? (hall.mainFailure || (mainStatus.state !== 'running' ? readPersistedMainFailure(mainHome) : null)) : readPersistedMainFailure(mainHome)
             const data = inspectMainRescue({
@@ -2777,16 +2810,19 @@ export function apply(ctx, config = {}) {
             return sendJson(res, 200, { ok: true, canStartMain: typeof hall?.startMain === 'function', ...data })
           }
           if (route === '/main-rescue/toggle-plugin' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             const result = toggleMainPlugin({ mainHome, pkgName: body.pkgName, enabled: body.enabled })
             return sendJson(res, 200, result)
           }
           if (route === '/main-rescue/restore-backup' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             const result = restoreMainBackup({ mainHome, backupId: body.backupId })
             return sendJson(res, 200, result)
           }
           if (route === '/main-rescue/start-main' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             if (typeof hall?.startMain !== 'function') {
               return sendJson(res, 400, { ok: false, error: '仅独立大厅模式下支持直接拉起主界面' })
             }
@@ -2794,14 +2830,17 @@ export function apply(ctx, config = {}) {
             return sendJson(res, 200, { ok: true, status, message: '已尝试启动主界面' })
           }
           if (route === '/events/reset-dismissed' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             registry.resetDismissedEvents()
             return sendJson(res, 200, { ok: true })
           }
           if (route === '/events/history/clear' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             registry.clearEventHistory()
             return sendJson(res, 200, { ok: true })
           }
           if (route === '/doctor/reports' && req.method === 'GET') {
+            await rejectInTenantMode(req, route)
             const filterSpaceId = url.searchParams.get('spaceId') || ''
             const limit = Number(url.searchParams.get('limit') || 100)
             const reports = listDoctorReports(mainHome, { spaceId: filterSpaceId || null, limit })
@@ -2814,12 +2853,14 @@ export function apply(ctx, config = {}) {
             })
           }
           if (route === '/doctor/report' && req.method === 'GET') {
+            await rejectInTenantMode(req, route)
             const rid = url.searchParams.get('id') || ''
             const report = getDoctorReport(mainHome, rid)
             if (!report) return sendJson(res, 404, { ok: false, error: `未找到体检报告: ${rid}` })
             return sendJson(res, 200, { ok: true, report })
           }
           if (route === '/doctor/run' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             if (body.autoFix || body.fixActions) return sendJson(res,400,{ok:false,error:'体检只记录事实，不执行修复'})
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
@@ -2838,6 +2879,7 @@ export function apply(ctx, config = {}) {
             return sendJson(res, 200, { ok: true, report, reports, reportsDir: resolveDoctorReportsDir(mainHome) })
           }
           if (route === '/doctor/reports/delete' && req.method === 'POST') {
+            await rejectInTenantMode(req, route)
             const body = await readJsonBody(req)
             const resDel = deleteDoctorReport(mainHome, body?.reportId || null)
             const reports = listDoctorReports(mainHome, { limit: 100 })
@@ -2852,7 +2894,7 @@ export function apply(ctx, config = {}) {
             const includeArchived = url.searchParams.get('includeArchived') === '1'
             const aliases = svc.teamBoard.listAliases().map((a) => ({
               ...a,
-              spaceRuntimeState: hostManager.getStatus(a.spaceId).state,
+              spaceRuntimeState: svc.hostManager.getStatus(a.spaceId).state,
             }))
             const tasks = svc.teamBoard.listTasks({ includeArchived })
             const settings = svc.teamBoard.getSettings()
@@ -2921,9 +2963,13 @@ export function apply(ctx, config = {}) {
           }
           if (route === '/spaces/keepalive' && req.method === 'POST') {
             const body = await readJsonBody(req)
-            assertNoResident(mainHome,body.id)
-            const space = registry.update(body.id, { keepAlive: Boolean(body.keepAlive) })
-            return sendJson(res, 200, { ok: true, space })
+            const svc = await resolveTenantServices(req, body)
+            if (svc.isCloudScoped && !svc.registry.get(body.id)) {
+              throw httpError(403, 'cross_tenant_forbidden', `cross_tenant_forbidden: workspace "${body.id}" not accessible`)
+            }
+            assertNoResident(svc.registry.mainHome, body.id)
+            const space = svc.registry.update(body.id, { keepAlive: Boolean(body.keepAlive) })
+            return sendJson(res, 200, { ok: true, space, tenantScope: publicTenantScope(svc.tenantScope) })
           }
           if (route === '/spaces/stop' && req.method === 'POST') {
             const body = await readJsonBody(req)
@@ -2993,7 +3039,7 @@ export function apply(ctx, config = {}) {
             try {
               const captured = captureSpaceAppSettings({ mainHome: targetMainHome, spaceId: body.sourceId })
               generateSpaceProfile({ space, mainHome: targetMainHome, createSnapshot: false })
-              applyTemplateAppSettings({ mainHome: targetMainHome, spaceId: space.id, appSettings: captured })
+              applyTemplateAppSettings({ mainHome: targetMainHome, spaceId: space.id, appSettings: captured, tenantScope: svc.tenantScope })
             } catch {}
             return sendJson(res, 200, { ok: true, space })
           }
@@ -3077,6 +3123,7 @@ export function apply(ctx, config = {}) {
                     mainHome: targetMainHome,
                     spaceId: result.createdSpace.id,
                     appSettings: result.template.appSettings,
+                    tenantScope: svc.tenantScope,
                   })
                 }
               } catch (err) {
