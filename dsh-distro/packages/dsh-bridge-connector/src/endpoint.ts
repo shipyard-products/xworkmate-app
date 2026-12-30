@@ -1,4 +1,4 @@
-import { validateServiceUrl } from '@ai-workspace-lab/dsh-xworkmate-account'
+import { validateServiceUrl } from './account-contract.js'
 
 export class BridgeEndpointError extends Error {
   readonly code = 'invalid_bridge_endpoint'
@@ -60,7 +60,7 @@ function normalizeBridgeBasePath(rawPath: string): string {
  * - Never constructs non-`/acp/rpc` endpoints.
  */
 export function resolveManagedBridgeRpcEndpoint(rawServerUrl: string): string {
-  const validatedBase = validateServiceUrl(rawServerUrl, { label: 'Bridge' })
+  const validatedBase = validateServiceUrl(rawServerUrl, 'Bridge')
   const parsed = new URL(validatedBase)
 
   if (isDisallowedBridgeMappingPath(parsed.pathname)) {

@@ -1,11 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import {
-  redactSecrets,
-  type ManagedBridgeAuth,
-  type SvcPlusAccountService,
-} from '@ai-workspace-lab/dsh-xworkmate-account'
+import { redactSecrets, type ManagedBridgeAuth, type SvcPlusAccountService } from './account-contract.js'
 import { BridgeRpcClient, BridgeRpcError } from './bridge-client.js'
 import { resolveManagedBridgeRpcEndpoint } from './endpoint.js'
 import type {
@@ -38,10 +34,14 @@ export * from './types.js'
 declare module '@deepseek-ai/cordis' {
   interface Context {
     bridgeConnector: BridgeConnectorService
+    svcplusAccount: SvcPlusAccountService
   }
 
   interface Events {
     'bridge-connector/state-changed'(state: BridgeConnectionState): void
+    'svcplus-account/signed-out'(): void
+    'svcplus-account/session-expired'(): void
+    'svcplus-account/state-changed'(state: unknown): void
   }
 }
 

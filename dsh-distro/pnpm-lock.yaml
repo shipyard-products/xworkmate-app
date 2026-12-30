@@ -274,13 +274,13 @@ importers:
 
   packages/dsh-bridge-connector:
     dependencies:
-      '@ai-workspace-lab/dsh-xworkmate-account':
-        specifier: workspace:*
-        version: link:../dsh-xworkmate-account
       '@deepseek-ai/schemastery':
         specifier: ~3.21.0
         version: 3.21.0
     devDependencies:
+      '@ai-workspace-lab/dsh-xworkmate-account':
+        specifier: workspace:*
+        version: link:../dsh-xworkmate-account
       '@deepseek-ai/cordis':
         specifier: ~4.3.0
         version: 4.3.0(@deepseek-ai/cordis-plugin-include@1.3.0)(@deepseek-ai/cordis-plugin-loader@1.3.0)
