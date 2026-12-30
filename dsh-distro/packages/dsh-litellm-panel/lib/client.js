@@ -88,6 +88,26 @@ window.__ModuleLoader__.load({
       '.urc-progress{height:4px;margin:0 0 12px;overflow:hidden;border-radius:99px;background:color-mix(in srgb,currentColor 12%,transparent);}',
       '.urc-progress>span{display:block;width:36%;height:100%;border-radius:99px;background:#4d6bfe;animation:urc-slide 1.1s ease-in-out infinite;}',
       '@keyframes urc-slide{from{transform:translateX(-130%);}to{transform:translateX(280%);}}',
+      '@media (max-width:768px){',
+      'html[data-xw-surface="cloud-web"] .urc-root{max-width:100vw;overflow-x:clip;}',
+      'html[data-xw-surface="cloud-web"] .urc-page{padding:14px 12px max(28px,env(safe-area-inset-bottom,0px));}',
+      'html[data-xw-surface="cloud-web"] .urc-sticky{margin:-14px -12px 14px;padding:max(14px,env(safe-area-inset-top,0px)) 12px 10px;}',
+      'html[data-xw-surface="cloud-web"] .urc-title{font-size:19px;}',
+      'html[data-xw-surface="cloud-web"] .urc-tabs{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;}',
+      'html[data-xw-surface="cloud-web"] .urc-tabs::-webkit-scrollbar{display:none;}',
+      'html[data-xw-surface="cloud-web"] .urc-tab{flex:0 0 auto;white-space:nowrap;min-height:40px;height:40px;padding:0 12px;}',
+      'html[data-xw-surface="cloud-web"] .urc-row{flex-direction:column;align-items:stretch;gap:8px;}',
+      'html[data-xw-surface="cloud-web"] .urc-tools{width:100%;}',
+      'html[data-xw-surface="cloud-web"] .urc-button,html[data-xw-surface="cloud-web"] .urc-link{min-height:40px;height:auto;padding-block:8px;touch-action:manipulation;}',
+      'html[data-xw-surface="cloud-web"] .urc-field,html[data-xw-surface="cloud-web"] .urc-area{min-height:40px;font-size:16px;}',
+      'html[data-xw-surface="cloud-web"] .urc-vault-form{grid-template-columns:1fr !important;}',
+      'html[data-xw-surface="cloud-web"] .urc-vault-form .urc-button{width:100%;}',
+      'html[data-xw-surface="cloud-web"] .urc-attr{grid-template-columns:1fr;gap:2px;}',
+      'html[data-xw-surface="cloud-web"] .urc-drawer{width:100%;max-width:100vw;padding:16px 12px max(24px,env(safe-area-inset-bottom,0px));}',
+      '}',
+      '@media (pointer:coarse){',
+      'html[data-xw-surface="cloud-web"] .urc-tab,html[data-xw-surface="cloud-web"] .urc-button{min-height:40px;touch-action:manipulation;}',
+      '}',
     ].join('')
 
     function warn(ctx, err) {
@@ -911,7 +931,7 @@ window.__ModuleLoader__.load({
               onClick: function () { keyState[1](preset) },
             }, preset)
           })),
-        h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(160px,1fr) minmax(200px,1.6fr) auto', gap: 8, marginTop: 8, alignItems: 'center' } },
+        h('div', { className: 'urc-vault-form', style: { display: 'grid', gridTemplateColumns: 'minmax(160px,1fr) minmax(200px,1.6fr) auto', gap: 8, marginTop: 8, alignItems: 'center' } },
           h('input', {
             className: 'urc-field',
             'aria-label': 'API Key 键名',

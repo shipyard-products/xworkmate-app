@@ -21,6 +21,12 @@ import {
 } from './theme-templates.js'
 import { ThemeStyleCatalogSection } from './theme-studio-view.js'
 import { APPEARANCE_THEMES_CSS } from './theme-studio-styles.js'
+import { CLOUD_WEB_MOBILE_CSS } from './mobile-surface-styles.js'
+import {
+  applyXWorkmateSurfaceAttribute,
+  ensureCloudWebViewportFitCover,
+  installCloudWebTitleBrandGuard,
+} from './surface.js'
 
 export * from './index.js'
 
@@ -114,6 +120,27 @@ export function apply(ctx: BrandClientContext): void {
         styleEl.remove()
       }
     }, 'xworkmate-ui: about stylesheet')
+
+    ctx.effect(() => {
+      const surface = applyXWorkmateSurfaceAttribute(document)
+      if (surface !== 'cloud-web') {
+        return undefined
+      }
+      const restoreViewport = ensureCloudWebViewportFitCover(document)
+      const restoreTitleGuard = installCloudWebTitleBrandGuard(document)
+      const mobileStyleEl = document.createElement('style')
+      mobileStyleEl.dataset.plugin = '@ai-workspace-lab/xworkmate-ui-cloud-mobile'
+      mobileStyleEl.textContent = CLOUD_WEB_MOBILE_CSS
+      document.head.appendChild(mobileStyleEl)
+      return () => {
+        mobileStyleEl.remove()
+        restoreTitleGuard()
+        restoreViewport()
+        if (document.documentElement?.dataset.xwSurface === 'cloud-web') {
+          delete document.documentElement.dataset.xwSurface
+        }
+      }
+    }, 'xworkmate-ui: cloud-web mobile surface')
   }
 
   ctx.effect(() => {

@@ -346,16 +346,19 @@ export const LAYOUT_INJECTED_CSS = `
   border-top: 1px solid var(--xw-border-subtle, #E4E8F0);
   color: var(--xw-text-primary, #1C1B1F);
   opacity: 0;
+  visibility: hidden;
   transform: translateY(14px);
   pointer-events: none;
   overflow-y: auto;
-  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0.22s;
 }
 .xw-scenario-visual-card:hover .xw-scenario-hover-sheet,
 .xw-scenario-visual-card:focus-within .xw-scenario-hover-sheet {
   opacity: 1;
+  visibility: visible;
   transform: translateY(0);
   pointer-events: auto;
+  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
 .xw-scenario-visual-card:hover .xw-scenario-resting-footer,
 .xw-scenario-visual-card:focus-within .xw-scenario-resting-footer {
@@ -651,6 +654,7 @@ export const LAYOUT_INJECTED_CSS = `
     position: relative;
     inset: auto;
     opacity: 1;
+    visibility: visible;
     transform: none;
     pointer-events: auto;
   }
