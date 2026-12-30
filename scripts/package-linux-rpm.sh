@@ -31,19 +31,22 @@ Name: $app_name
 Version: $PLATFORM_RELEASE_VERSION
 Release: $BUILD_NUMBER%{?dist}
 Summary: XWorkmate Linux desktop shell
-License: Proprietary
+License: Apache-2.0
 BuildArch: x86_64
-Requires: NetworkManager, gtk3
+AutoReqProv: no
+Requires: libgtk-3.so.0()(64bit), libgdk-3.so.0()(64bit), libglib-2.0.so.0()(64bit), libgobject-2.0.so.0()(64bit), libgio-2.0.so.0()(64bit), libX11.so.6()(64bit), libstdc++.so.6()(64bit), NetworkManager, hicolor-icon-theme
 
 %description
 XWorkmate Linux desktop shell with GNOME/KDE proxy and tunnel integration.
 
 %install
 mkdir -p %{buildroot}/opt/$app_name
+mkdir -p %{buildroot}%{_bindir}
 mkdir -p %{buildroot}/usr/share/applications
 mkdir -p %{buildroot}/usr/share/icons/hicolor/scalable/apps
 mkdir -p %{buildroot}/usr/share/$app_name/autostart
 cp -a %{_sourcedir}/bundle/. %{buildroot}/opt/$app_name/
+ln -sf /opt/%{name}/%{name} %{buildroot}%{_bindir}/%{name}
 cp %{_sourcedir}/$app_name.desktop %{buildroot}/usr/share/applications/$app_name.desktop
 cp %{_sourcedir}/$app_name-autostart.desktop %{buildroot}/usr/share/$app_name/autostart/$app_name.desktop
 cp %{_sourcedir}/$app_name.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/$app_name.svg
@@ -58,6 +61,7 @@ gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || true
 
 %files
 /opt/$app_name
+%{_bindir}/%{name}
 /usr/share/applications/$app_name.desktop
 /usr/share/icons/hicolor/scalable/apps/$app_name.svg
 /usr/share/$app_name/autostart/$app_name.desktop

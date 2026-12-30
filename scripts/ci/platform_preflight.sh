@@ -95,6 +95,9 @@ case "$platform" in
   android)
     set_build_state "true" ""
     ;;
+  cloud-web)
+    set_build_state "true" ""
+    ;;
   *)
     echo "Unsupported platform: $platform" >&2
     exit 1

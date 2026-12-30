@@ -67,7 +67,7 @@ if root.tag != "project":
 repos = [
     ("openSUSE_Tumbleweed", "openSUSE:Factory", "snapshot"),
     ("openSUSE_Leap_15.6", "openSUSE:Leap:15.6", "standard"),
-    ("Fedora_41", "Fedora:41", "standard"),
+    ("Fedora_44", "Fedora:44", "standard"),
 ]
 for name, path_project, path_repo in repos:
     repo = ET.SubElement(root, "repository", name=name)
@@ -79,7 +79,7 @@ dst.write_text(ET.tostring(root, encoding="unicode") + "\n", encoding="utf-8")
 PY
 
   osc -A "$obs_api_url" meta prj "$obs_project" -F "$updated_file"
-  echo "==> [OBS] Added default x86_64 repositories (Tumbleweed, Leap 15.6, Fedora 41)."
+  echo "==> [OBS] Added default x86_64 repositories (Tumbleweed, Leap 15.6, Fedora 44)."
 }
 
 publish_with_osc() {

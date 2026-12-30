@@ -1,0 +1,34 @@
+[Unit]
+Description=XWorkmate Cloud-Web DSH Runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xworkmate
+Group=xworkmate
+WorkingDirectory=/opt/xworkmate-cloud-web
+
+# Non-secret runtime defaults; override secrets and host bindings in /etc/xworkmate/cloud-web.env
+# (provisioned with mode 0640 root:xworkmate or rendered from Vault / External Secrets Operator).
+Environment=NODE_ENV=production
+Environment=XWORKMATE_RUNTIME_EDITION=cloud-web
+Environment=DSH_HOST=127.0.0.1
+Environment=DSH_PORT=19387
+Environment=DSH_HOME=/var/lib/xworkmate
+EnvironmentFile=-/etc/xworkmate/cloud-web.env
+
+ExecStart=/usr/bin/node /opt/xworkmate-cloud-web/dist/host.mjs --edition cloud-web
+Restart=on-failure
+RestartSec=5s
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/xworkmate
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

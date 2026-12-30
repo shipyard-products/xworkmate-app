@@ -9,7 +9,9 @@ arch="${2:?arch is required}"
 package_kind="${3:-}"
 should_release="${4:-false}"
 
-flutter pub get
+if [[ "$platform" != "cloud-web" ]]; then
+  flutter pub get
+fi
 
 case "$platform" in
   linux)
@@ -86,6 +88,9 @@ case "$platform" in
     ;;
   android)
     bash ./scripts/package-android-apk.sh "$should_release"
+    ;;
+  cloud-web)
+    bash ./scripts/package-cloud-web.sh
     ;;
   *)
     echo "Unsupported platform: $platform" >&2

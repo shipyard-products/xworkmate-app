@@ -17,11 +17,13 @@ flutter build linux --release
 rm -rf "$stage_dir"
 mkdir -p "$stage_dir/DEBIAN"
 mkdir -p "$stage_dir/opt/$app_name"
+mkdir -p "$stage_dir/usr/bin"
 mkdir -p "$stage_dir/usr/share/applications"
 mkdir -p "$stage_dir/usr/share/icons/hicolor/scalable/apps"
 mkdir -p "$stage_dir/usr/share/$app_name/autostart"
 
 cp -R "$build_dir/." "$stage_dir/opt/$app_name/"
+ln -sf "/opt/$app_name/$app_name" "$stage_dir/usr/bin/$app_name"
 cp "$repo_root/linux/packaging/xworkmate.desktop" \
   "$stage_dir/usr/share/applications/$app_name.desktop"
 cp "$repo_root/linux/packaging/xworkmate-autostart.desktop" \
@@ -39,7 +41,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: XWorkmate
-Depends: network-manager, libgtk-3-0
+Depends: network-manager, libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libx11-6, libstdc++6
 Description: XWorkmate Linux desktop shell with GNOME/KDE proxy and tunnel integration
 EOF
 
