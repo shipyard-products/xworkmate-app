@@ -206,7 +206,7 @@ export function BotTeamPanel({
         ) : (
           <>
             <div className="xw-panel-card">
-              <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 600 }}>Bot 团队 · Agent Teams</h2>
+              <h2 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 600 }}>{isZh ? 'Bot 团队 · Agent Teams' : 'Agent Teams'}</h2>
               <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--xw-text-secondary, #667085)' }}>
                 {isZh
                   ? '多智能体协同由 @nanmicoder/dsh-agent-teams 驱动；点击下方场景卡片可进入对应团队详情、实时运行面板与连接器状态，并支持插件通过 bot-team.catalog / bot-team.scenario-detail 扩展。'

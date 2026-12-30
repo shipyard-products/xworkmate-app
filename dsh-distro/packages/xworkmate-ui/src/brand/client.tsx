@@ -25,6 +25,7 @@ import { installBrowserLocale, type BrowserLocaleService, type LocaleForm } from
 import { CLOUD_WEB_MOBILE_CSS } from './mobile-surface-styles.js'
 import {
   applyXWorkmateSurfaceAttribute,
+  detectXWorkmateSurface,
   ensureCloudWebViewportFitCover,
   installCloudWebTitleBrandGuard,
 } from './surface.js'
@@ -56,6 +57,30 @@ function useActiveLocale(locale?: BrandClientContext['locale']): 'zh' | 'en' {
     () => 'zh',
   )
   return active.startsWith('zh') ? 'zh' : 'en'
+}
+
+function SidebarLanguageButton({
+  locale,
+  wide,
+}: {
+  locale: NonNullable<BrandClientContext['locale']>
+  wide: boolean
+}): ReactElement {
+  const language = useActiveLocale(locale)
+  const label = language === 'zh' ? '切换到英文' : 'Switch to Chinese'
+  return (
+    <button
+      type="button"
+      className="xw-sidebar-language"
+      data-xw-sidebar-language
+      data-compact={wide ? undefined : true}
+      title={label}
+      aria-label={label}
+      onClick={() => locale.setLocale(language === 'zh' ? 'en' : 'zh')}
+    >
+      {language === 'zh' ? 'EN' : '中文'}
+    </button>
+  )
 }
 
 function ConnectedAppearanceThemes({
@@ -132,7 +157,33 @@ export function apply(ctx: BrandClientContext): void {
       const restoreTitleGuard = installCloudWebTitleBrandGuard(document)
       const mobileStyleEl = document.createElement('style')
       mobileStyleEl.dataset.plugin = '@ai-workspace-lab/xworkmate-ui-cloud-mobile'
-      mobileStyleEl.textContent = CLOUD_WEB_MOBILE_CSS
+      mobileStyleEl.textContent = CLOUD_WEB_MOBILE_CSS + `
+        .xw-sidebar-language {
+          min-width: 40px;
+          min-height: 40px;
+          flex: none;
+          padding: 0 5px;
+          border: 0;
+          border-radius: 6px;
+          background: transparent;
+          color: var(--dsw-alias-label-primary, inherit);
+          font: inherit;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        :has(> .xw-sidebar-language[data-compact]) {
+          flex-direction: column;
+          align-items: center;
+        }
+        .xw-sidebar-language:hover {
+          background: var(--dsw-alias-interactive-bg-hover, transparent);
+        }
+        .xw-sidebar-language:focus-visible {
+          outline: 2px solid var(--dsw-focus-ring-color, currentColor);
+          outline-offset: -2px;
+        }
+      `
       document.head.appendChild(mobileStyleEl)
       return () => {
         mobileStyleEl.remove()
@@ -189,6 +240,16 @@ export function apply(ctx: BrandClientContext): void {
       }
     }
   }, 'xworkmate-ui-brand: theme template presentation')
+
+  const locale = ctx.locale
+  if (locale && detectXWorkmateSurface() === 'cloud-web') {
+    ctx.slots.inject('sidebar.footer.action', () =>
+      ctx.slots.register(
+        { name: 'sidebar.footer.action', id: 'xworkmate-language', order: 10 },
+        ({ wide }: { wide: boolean }) => <SidebarLanguageButton locale={locale} wide={wide} />,
+      ),
+    )
+  }
 
   ctx.slots.inject('sidebar.brand.mark', () =>
     ctx.slots.register({ name: 'sidebar.brand.mark' }, ({ size }: { size?: number }) => (
