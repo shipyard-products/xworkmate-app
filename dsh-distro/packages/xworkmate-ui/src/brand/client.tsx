@@ -21,6 +21,7 @@ import {
 } from './theme-templates.js'
 import { ThemeStyleCatalogSection } from './theme-studio-view.js'
 import { APPEARANCE_THEMES_CSS } from './theme-studio-styles.js'
+import { installBrowserLocale, type BrowserLocaleService, type LocaleForm } from './browser-locale.js'
 import { CLOUD_WEB_MOBILE_CSS } from './mobile-surface-styles.js'
 import {
   applyXWorkmateSurfaceAttribute,
@@ -42,10 +43,8 @@ interface ThemeServiceLike {
 export interface BrandClientContext {
   slots: SlotRegistryLike
   theme?: ThemeServiceLike
-  locale?: {
-    subscribe(listener: () => void): () => void
-    getSnapshot(): { active: string }
-  }
+  locale?: BrowserLocaleService & { subscribe(listener: () => void): () => void }
+  configForms?: { get(id: string): LocaleForm }
   provide?(name: string, value: unknown): () => void
   effect(fn: () => (() => void) | void, label?: string): void
 }
@@ -126,6 +125,9 @@ export function apply(ctx: BrandClientContext): void {
       if (surface !== 'cloud-web') {
         return undefined
       }
+      const restoreLocale = ctx.locale && ctx.configForms
+        ? installBrowserLocale(ctx.configForms.get('locale'), ctx.locale, window)
+        : undefined
       const restoreViewport = ensureCloudWebViewportFitCover(document)
       const restoreTitleGuard = installCloudWebTitleBrandGuard(document)
       const mobileStyleEl = document.createElement('style')
@@ -134,6 +136,7 @@ export function apply(ctx: BrandClientContext): void {
       document.head.appendChild(mobileStyleEl)
       return () => {
         mobileStyleEl.remove()
+        restoreLocale?.()
         restoreTitleGuard()
         restoreViewport()
         if (document.documentElement?.dataset.xwSurface === 'cloud-web') {
