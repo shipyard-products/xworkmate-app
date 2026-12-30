@@ -10,7 +10,7 @@ Group=xworkmate
 WorkingDirectory=/opt/xworkmate-cloud-web
 
 # Non-secret runtime defaults; override secrets and host bindings in /etc/xworkmate/cloud-web.env
-# (provisioned with mode 0600 or rendered from Vault / External Secrets Operator).
+# (provisioned with mode 0640 root:xworkmate or rendered from Vault / External Secrets Operator).
 Environment=NODE_ENV=production
 Environment=XWORKMATE_RUNTIME_EDITION=cloud-web
 Environment=DSH_HOST=127.0.0.1

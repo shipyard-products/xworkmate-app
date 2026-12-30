@@ -282,6 +282,7 @@ jobs:
             kv/data/github-actions/xworkmate-app ANDROID_KEY_PASSWORD | ANDROID_KEY_PASSWORD
 
       - name: Export signing secrets
+        if: ${{ matrix.platform != 'cloud-web' }}
         shell: bash
         env:
           XWORKMATE_SIGN_IDENTITY: ${{ steps.vault_apple.outputs.XWORKMATE_SIGN_IDENTITY }}

@@ -56,6 +56,7 @@ if [[ -d "$distro_dir/docs/scenarios" ]]; then
   mkdir -p "$stage_dir/docs"
   COPYFILE_DISABLE=1 tar -C "$distro_dir/docs" \
     --exclude='._*' --exclude='.DS_Store' \
+    --exclude='.env' --exclude='.env.*' \
     -cf - scenarios | tar -C "$stage_dir/docs" -xf -
 fi
 
@@ -70,6 +71,7 @@ COPYFILE_DISABLE=1 tar -C "$distro_dir" \
 if [[ -d "$distro_dir/patches" ]]; then
   COPYFILE_DISABLE=1 tar -C "$distro_dir" \
     --exclude='._*' --exclude='.DS_Store' \
+    --exclude='.env' --exclude='.env.*' \
     -cf - patches | tar -C "$stage_dir" -xf -
 fi
 
