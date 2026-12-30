@@ -323,7 +323,7 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
       setNotice(`rev ${pushed.record.revision}`)
       props.onOpenDrawer?.(props.sessionId)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : (zh ? "同步失败" : "Sync failed"))
+      setNotice(error instanceof Error ? error.message : 'sync_failed')
     } finally {
       setBusy(false)
     }
@@ -362,7 +362,7 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
           : isRelaying
             ? (zh ? `云端接力中 · rev ${record?.revision ?? 0}` : `Relaying · rev ${record?.revision ?? 0}`)
             : notice
-              ? (zh ? `同步: ${notice}` : `Sync: ${notice}`)
+              ? (zh ? `同步: ${errorText(notice, zh)}` : `Sync: ${errorText(notice, zh)}`)
               : (zh ? "同步到云端" : "Sync to cloud")}
       </span>
     </button>

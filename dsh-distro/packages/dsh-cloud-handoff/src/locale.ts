@@ -24,6 +24,7 @@ export function useChinese() {
 }
 
 const errors: Record<string, readonly [string, string]> = {
+  sync_failed: ['同步失败。', 'Sync failed.'],
   "bridge_unauthorized": [
     "请先登录。",
     "Sign in first."
