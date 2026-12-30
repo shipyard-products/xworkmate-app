@@ -11,7 +11,7 @@
 %global _build_id_links none
 
 Name:           xworkmate
-Version:        1.2.8
+Version:        1.2.9
 Release:        1%{?dist}
 Summary:        XWorkmate Linux desktop shell with GNOME/KDE proxy and tunnel integration
 License:        Apache-2.0
@@ -70,6 +70,8 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{_datadir}/%{name}
 
 %changelog
+* Wed Dec 30 2026 Shipyard Products <dev@svc.plus> - 1.2.9-1
+- Fix Cloud-Web/Desktop space-proxy Origin/Referer 403 white screen and add 5-tab read-only LiteLLM view for normal tenants.
 * Wed Dec 30 2026 Shipyard Products <dev@svc.plus> - 1.2.8-1
 - Bump XWorkmate to 1.2.8 with Fedora 44 KDE/GNOME, Debian 13/Ubuntu 26.04 LTS, Cloud-Web packaging, and multi-tenant security hardening.
 * Tue Sep 08 2026 AI Workspace Lab <dev@ai-workspace-lab.org> - 1.1.9-1
