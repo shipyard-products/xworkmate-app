@@ -25,6 +25,10 @@ import {
   attachScenarioToTaskSession,
   notifyScenarioStateChanged,
 } from './scenario-memory-synthesizer.js'
+import {
+  instantiateScenarioWorkspace,
+  type InstantiateScenarioWorkspaceResult,
+} from './scenario-format.js'
 
 import { LAYOUT_INJECTED_CSS } from './workbench-styles.js'
 import {
@@ -122,6 +126,7 @@ export function BotTeamPanel({
   onOpenAgentTeams,
   onOpenMarket,
   onLaunchScenario,
+  onInstantiateScenario,
   onPinToHome,
   onSynthesizeViaAgent,
   onOpenSidebarWebApp,
@@ -133,6 +138,9 @@ export function BotTeamPanel({
   onOpenAgentTeams: () => void
   onOpenMarket?: () => void
   onLaunchScenario?: (template: AgentTeamScenarioTemplate) => void
+  onInstantiateScenario?: (
+    template: AgentTeamScenarioTemplate,
+  ) => Promise<InstantiateScenarioWorkspaceResult | void> | InstantiateScenarioWorkspaceResult | void
   onPinToHome?: (template: AgentTeamScenarioTemplate) => void
   onSynthesizeViaAgent?: (prompt: string) => void
   onOpenSidebarWebApp?: (appId: WebWorkspaceAppId, url?: string) => void
@@ -189,6 +197,7 @@ export function BotTeamPanel({
             onTogglePin={handleTogglePin}
             onPinToHome={onPinToHome}
             onLaunchTemplate={onLaunchScenario}
+            onInstantiateTemplate={onInstantiateScenario}
             onOpenSidebarWebApp={onOpenSidebarWebApp}
             statusCardsSlot={statusCardsSlot}
             liveSectionSlot={liveSectionSlot}
@@ -247,6 +256,7 @@ function ConnectedBotTeamPanel({
   onOpenAgentTeams,
   onOpenMarket,
   onLaunchScenario,
+  onInstantiateScenario,
   onPinToHome,
   onSynthesizeViaAgent,
   onOpenSidebarWebApp,
@@ -257,6 +267,10 @@ function ConnectedBotTeamPanel({
   onOpenAgentTeams: () => void
   onOpenMarket: () => void
   onLaunchScenario: (template: AgentTeamScenarioTemplate, locale?: 'zh' | 'en') => void
+  onInstantiateScenario: (
+    template: AgentTeamScenarioTemplate,
+    locale?: 'zh' | 'en',
+  ) => Promise<InstantiateScenarioWorkspaceResult>
   onPinToHome: (template: AgentTeamScenarioTemplate, locale?: 'zh' | 'en') => void
   onSynthesizeViaAgent: (prompt: string) => void
   onOpenSidebarWebApp?: (appId: WebWorkspaceAppId, url?: string) => void
@@ -276,6 +290,7 @@ function ConnectedBotTeamPanel({
     onOpenAgentTeams,
     onOpenMarket,
     onLaunchScenario: (template) => onLaunchScenario(template, resolvedLocale),
+    onInstantiateScenario: (template) => onInstantiateScenario(template, resolvedLocale),
     onPinToHome: (template) => onPinToHome(template, resolvedLocale),
     onSynthesizeViaAgent,
     onOpenSidebarWebApp,
@@ -429,6 +444,40 @@ export function apply(ctx: CordisClientContext): void {
     )
   }
 
+  const handleInstantiateScenario = async (
+    template: AgentTeamScenarioTemplate,
+    locale: 'zh' | 'en' = 'zh',
+  ): Promise<InstantiateScenarioWorkspaceResult> => {
+    const result = await instantiateScenarioWorkspace({
+      scenario: template,
+      autoStart: true,
+      format: 'json',
+    })
+    if (result.launchUrl && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('xworkmate:workspace-open', {
+            detail: {
+              scenarioId: template.id,
+              spaceId: typeof result.space?.id === 'string' ? result.space.id : undefined,
+              launchUrl: result.launchUrl,
+              scenarioPrompt: result.scenarioPrompt,
+              started: result.started,
+            },
+          }),
+        )
+      } catch (error) {
+        console.debug('[xworkmate-ui] skipped workspace-open dispatch:', error)
+      }
+    } else if (!result.launchUrl) {
+      const promptToDispatch = result.scenarioPrompt || (locale === 'zh' ? template.promptZh : template.promptEn)
+      if (promptToDispatch) {
+        dispatchPromptToTaskSession(promptToDispatch, 'append')
+      }
+    }
+    return result
+  }
+
   const handlePinToHome = (template: AgentTeamScenarioTemplate, locale: 'zh' | 'en' = 'zh'): void => {
     pinScenarioToHomeStorage(template, locale)
   }
@@ -463,6 +512,7 @@ export function apply(ctx: CordisClientContext): void {
           onOpenAgentTeams: openAgentTeams,
           onOpenMarket: openMarket,
           onLaunchScenario: handleLaunchScenario,
+          onInstantiateScenario: handleInstantiateScenario,
           onPinToHome: handlePinToHome,
           onSynthesizeViaAgent: handleSynthesizeViaAgent,
           onOpenSidebarWebApp: handleOpenSidebarWebApp,

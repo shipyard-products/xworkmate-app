@@ -3,13 +3,13 @@
  * Uses visual artwork cards with concise resting titles and floating glass hover details,
  * while clicking a card navigates into its full Detail View.
  */
-import { useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import {
   AGENT_TEAM_SCENARIO_CATEGORIES,
   CURATED_AGENT_TEAM_SCENARIOS,
   filterAgentTeamScenarios,
   mergeAgentTeamScenarios,
-  parseCustomScenarioTemplates,
+  parseScenarioTemplatesWithFormat,
   readCustomScenarioTemplates,
   readPinnedScenarioIds,
   resolveScenarioCoverBackground,
@@ -21,6 +21,13 @@ import {
   type AgentTeamScenarioFilterCategory,
   type AgentTeamScenarioTemplate,
 } from './agent-teams-catalog.js'
+import {
+  exportScenarioTemplate,
+  instantiateScenarioWorkspace,
+  type InstantiateScenarioWorkspaceResult,
+  type ScenarioExportFormat,
+  type ScenarioImportFormatHint,
+} from './scenario-format.js'
 import {
   buildMemorySynthesisPrompt,
   notifyScenarioStateChanged,
@@ -63,6 +70,13 @@ export interface AgentTeamsCatalogSectionProps {
   readonly storage?: Pick<Storage, 'getItem' | 'setItem'> | null
 }
 
+export interface AgentTeamScenarioInstantiateInitialState {
+  readonly busy?: boolean
+  readonly status?: string | null
+  readonly error?: string | null
+  readonly launchUrl?: string | null
+}
+
 export interface AgentTeamScenarioDetailViewProps {
   readonly template: AgentTeamScenarioTemplate
   readonly locale?: 'zh' | 'en'
@@ -71,11 +85,50 @@ export interface AgentTeamScenarioDetailViewProps {
   readonly onTogglePin?: (templateId: string) => void
   readonly onPinToHome?: (template: AgentTeamScenarioTemplate) => void
   readonly onLaunchTemplate?: (template: AgentTeamScenarioTemplate) => void
+  readonly onInstantiateTemplate?: (
+    template: AgentTeamScenarioTemplate,
+  ) => Promise<InstantiateScenarioWorkspaceResult | void> | InstantiateScenarioWorkspaceResult | void
+  readonly initialInstantiateState?: AgentTeamScenarioInstantiateInitialState
   readonly onCopyPrompt?: (template: AgentTeamScenarioTemplate, prompt: string) => Promise<boolean> | boolean | void
   readonly onOpenSidebarWebApp?: (appId: WebWorkspaceAppId, url?: string) => void
   readonly statusCardsSlot?: ReactNode
   readonly liveSectionSlot?: ReactNode
   readonly detailSlot?: ReactNode
+}
+
+const SCENARIO_EXPORT_FORMATS: ReadonlyArray<{
+  readonly format: ScenarioExportFormat
+  readonly labelZh: string
+  readonly labelEn: string
+}> = Object.freeze([
+  { format: 'json', labelZh: 'JSON', labelEn: 'JSON' },
+  { format: 'yaml', labelZh: 'YAML', labelEn: 'YAML' },
+  { format: 'md', labelZh: 'Markdown (.md)', labelEn: 'Markdown (.md)' },
+])
+
+function inferImportFormatFromFilename(filename: string): ScenarioImportFormatHint {
+  const lower = filename.trim().toLowerCase()
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'yaml'
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'md'
+  return 'auto'
+}
+
+function triggerBrowserDownload(filename: string, contentType: string, content: string): void {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+    return
+  }
+  try {
+    const blob = new Blob([content], { type: contentType })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filename
+    anchor.click()
+    URL.revokeObjectURL(url)
+  } catch (error) {
+    console.warn('[xworkmate-ui] Failed triggering scenario export download:', error)
+  }
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -101,6 +154,8 @@ export function AgentTeamScenarioDetailView({
   onTogglePin,
   onPinToHome,
   onLaunchTemplate,
+  onInstantiateTemplate,
+  initialInstantiateState,
   onCopyPrompt,
   onOpenSidebarWebApp,
   statusCardsSlot,
@@ -108,8 +163,22 @@ export function AgentTeamScenarioDetailView({
   detailSlot,
 }: AgentTeamScenarioDetailViewProps): ReactElement {
   const isZh = locale === 'zh'
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const [copied, setCopied] = useState(false)
+  const [exportCopiedFormat, setExportCopiedFormat] = useState<ScenarioExportFormat | null>(null)
   const [homePinned, setHomePinned] = useState(false)
+  const [isInstantiating, setIsInstantiating] = useState(Boolean(initialInstantiateState?.busy))
+  const [instantiateStatus, setInstantiateStatus] = useState<string | null>(initialInstantiateState?.status ?? null)
+  const [instantiateError, setInstantiateError] = useState<string | null>(initialInstantiateState?.error ?? null)
+  const [instantiateLaunchUrl, setInstantiateLaunchUrl] = useState<string | null>(
+    initialInstantiateState?.launchUrl ?? null,
+  )
   const title = isZh ? template.titleZh : template.titleEn
   const summary = isZh ? template.summaryZh : template.summaryEn
   const deliverable = isZh ? template.deliverableZh : template.deliverableEn
@@ -123,6 +192,68 @@ export function AgentTeamScenarioDetailView({
       setCopied(true)
       if (typeof window !== 'undefined') {
         window.setTimeout(() => setCopied(false), 1800)
+      }
+    }
+  }
+
+  const handleExportDownload = (format: ScenarioExportFormat): void => {
+    const artifact = exportScenarioTemplate(template, format)
+    triggerBrowserDownload(artifact.filename, artifact.contentType, artifact.content)
+  }
+
+  const handleExportCopy = async (format: ScenarioExportFormat): Promise<void> => {
+    const artifact = exportScenarioTemplate(template, format)
+    const ok = await copyTextToClipboard(artifact.content)
+    if (ok) {
+      setExportCopiedFormat(format)
+      if (typeof window !== 'undefined') {
+        window.setTimeout(() => {
+          setExportCopiedFormat((current) => (current === format ? null : current))
+        }, 1800)
+      }
+    }
+  }
+
+  const handleInstantiate = async (): Promise<void> => {
+    if (isInstantiating) return
+    setIsInstantiating(true)
+    setInstantiateError(null)
+    setInstantiateStatus(null)
+    setInstantiateLaunchUrl(null)
+    try {
+      const result = onInstantiateTemplate
+        ? await onInstantiateTemplate(template)
+        : await instantiateScenarioWorkspace({ scenario: template, autoStart: true })
+      if (!mountedRef.current) return
+      if (result && result.ok) {
+        const safeUrl =
+          typeof result.launchUrl === 'string' && result.launchUrl.startsWith('/dsh-isolated-workspaces/space-proxy/')
+            ? result.launchUrl
+            : null
+        const spaceName =
+          typeof result.space?.name === 'string' && result.space.name.trim()
+            ? result.space.name.trim()
+            : typeof result.space?.id === 'string' && result.space.id.trim()
+              ? result.space.id.trim()
+              : template.id
+        setInstantiateLaunchUrl(safeUrl)
+        setInstantiateStatus(
+          isZh
+            ? `${result.created ? '已创建并' : '已复用并'}${result.started ? '启动' : '就绪'}专属隔离工作空间：${spaceName}`
+            : `${result.created ? 'Created & ' : 'Reused & '}${result.started ? 'started' : 'prepared'} isolated workspace: ${spaceName}`,
+        )
+      } else {
+        setInstantiateStatus(
+          isZh ? '已触发隔离工作空间创建与启动请求。' : 'Isolated workspace instantiation request completed.',
+        )
+      }
+    } catch (error) {
+      if (!mountedRef.current) return
+      const message = error instanceof Error ? error.message : String(error)
+      setInstantiateError(message)
+    } finally {
+      if (mountedRef.current) {
+        setIsInstantiating(false)
       }
     }
   }
@@ -174,10 +305,24 @@ export function AgentTeamScenarioDetailView({
             <button
               type="button"
               className="xw-scenario-btn-primary"
+              data-xw-scenario-instantiate={template.id}
+              disabled={isInstantiating}
+              aria-busy={isInstantiating}
+              onClick={() => {
+                void handleInstantiate()
+              }}
+            >
+              {isInstantiating
+                ? (isZh ? '正在创建并启动工作空间…' : 'Creating & Starting Workspace…')
+                : (isZh ? '创建专属隔离工作空间并启动（推荐）' : 'Create Isolated Workspace & Launch (Recommended)')}
+            </button>
+            <button
+              type="button"
+              className="xw-frosted-btn"
               data-xw-scenario-launch={template.id}
               onClick={() => onLaunchTemplate?.(template)}
             >
-              {isZh ? '一键启动团队' : 'Launch Team'}
+              {isZh ? '在当前空间直接运行' : 'Run in Current Workspace'}
             </button>
             <button
               type="button"
@@ -206,6 +351,35 @@ export function AgentTeamScenarioDetailView({
               </button>
             )}
           </div>
+
+          {instantiateError && (
+            <div
+              className="xw-detail-instantiate-banner is-error"
+              role="alert"
+              data-xw-scenario-instantiate-error={template.id}
+            >
+              <span>{instantiateError}</span>
+            </div>
+          )}
+
+          {!instantiateError && instantiateStatus && (
+            <div
+              className="xw-detail-instantiate-banner"
+              role="status"
+              data-xw-scenario-instantiate-status={template.id}
+            >
+              <span>{instantiateStatus}</span>
+              {instantiateLaunchUrl && (
+                <a
+                  className="xw-detail-instantiate-link"
+                  href={instantiateLaunchUrl}
+                  data-xw-scenario-launch-link={template.id}
+                >
+                  {isZh ? '打开工作空间 →' : 'Open Workspace →'}
+                </a>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -220,6 +394,37 @@ export function AgentTeamScenarioDetailView({
       {detailSlot}
 
       <div className="xw-panel-card xw-detail-spec-card">
+        <div className="xw-detail-export-bar" data-xw-scenario-export-bar={template.id}>
+          <span className="xw-detail-label">
+            {isZh ? '导出便携模板（无密钥 / 可跨空间导入）' : 'Export Portable Template (Secret-Free)'}
+          </span>
+          <div className="xw-detail-export-group">
+            {SCENARIO_EXPORT_FORMATS.map(({ format, labelZh, labelEn }) => (
+              <span key={format} className="xw-detail-export-group">
+                <button
+                  type="button"
+                  className="xw-chip-btn"
+                  data-xw-scenario-export-download={format}
+                  onClick={() => handleExportDownload(format)}
+                >
+                  {isZh ? `下载 ${labelZh}` : `Download ${labelEn}`}
+                </button>
+                <button
+                  type="button"
+                  className="xw-chip-btn"
+                  data-xw-scenario-export-copy={format}
+                  onClick={() => {
+                    void handleExportCopy(format)
+                  }}
+                >
+                  {exportCopiedFormat === format
+                    ? (isZh ? `已复制 ${format.toUpperCase()}` : `Copied ${format.toUpperCase()}`)
+                    : (isZh ? `复制 ${format.toUpperCase()}` : `Copy ${format.toUpperCase()}`)}
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
         {template.roles.length > 0 && (
           <div className="xw-detail-block">
             <div className="xw-detail-label">{isZh ? '多智能体协作链路' : 'Agent Collaboration Flow'}</div>
@@ -334,6 +539,7 @@ export function AgentTeamsCatalogSection({
   const [internalPinnedIds, setInternalPinnedIds] = useState<readonly string[]>(() => initialPinnedIds ?? [])
   const [importOpen, setImportOpen] = useState(false)
   const [importDraft, setImportDraft] = useState('')
+  const [importFormat, setImportFormat] = useState<ScenarioImportFormatHint>('auto')
   const [importError, setImportError] = useState<string | null>(null)
   const [synthOpen, setSynthOpen] = useState(false)
   const [synthTitle, setSynthTitle] = useState('')
@@ -381,8 +587,8 @@ export function AgentTeamsCatalogSection({
     writePinnedScenarioIds(nextPinned, storage)
   }
 
-  const handleImportSubmit = (): void => {
-    const result = parseCustomScenarioTemplates(importDraft)
+  const handleImportSubmit = (rawOverride?: string, formatOverride?: ScenarioImportFormatHint): void => {
+    const result = parseScenarioTemplatesWithFormat(rawOverride ?? importDraft, formatOverride ?? importFormat)
     if (!result.ok) {
       setImportError(result.error)
       return
@@ -400,7 +606,21 @@ export function AgentTeamsCatalogSection({
     notifyScenarioStateChanged('catalog')
     setImportError(null)
     setImportDraft('')
+    setImportFormat('auto')
     setImportOpen(false)
+  }
+
+  const handleImportFileChange = async (file: File | undefined): Promise<void> => {
+    if (!file) return
+    try {
+      const detectedFormat = inferImportFormatFromFilename(file.name)
+      const content = await file.text()
+      setImportFormat(detectedFormat)
+      setImportDraft(content)
+      setImportError(null)
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : String(error))
+    }
   }
 
   const handleRemoveCustom = (templateId: string): void => {
@@ -514,8 +734,8 @@ export function AgentTeamsCatalogSection({
           </div>
           <p className="xw-catalog-subtitle">
             {isZh
-              ? '悬停卡片浮动查看详情，点击卡片进入完整工作台与运行状态（支持插件向 bot-team.catalog 扩展或导入 JSON 模板）。'
-              : 'Hover cards to preview workflow details or click any card to open its full detail view (extensible via bot-team.catalog & JSON import).'}
+              ? '悬停卡片浮动查看详情，点击卡片进入完整工作台与运行状态（支持插件向 bot-team.catalog 扩展或导入 JSON / YAML / Markdown 模板）。'
+              : 'Hover cards to preview workflow details or click any card to open its full detail view (extensible via bot-team.catalog & JSON / YAML / Markdown import).'}
           </p>
         </div>
         <div className="xw-catalog-header-actions">
@@ -541,7 +761,7 @@ export function AgentTeamsCatalogSection({
               setImportError(null)
             }}
           >
-            {isZh ? '+ 导入 JSON 模板' : '+ Import JSON'}
+            {isZh ? '+ 导入模板 (JSON/YAML/MD)' : '+ Import Template'}
           </button>
           <button
             type="button"
@@ -705,8 +925,34 @@ export function AgentTeamsCatalogSection({
         <div className="xw-catalog-import-drawer" data-xw-scenario-import-panel="true">
           <div className="xw-catalog-import-help">
             {isZh
-              ? '粘贴单个模板对象或模板数组（必需字段：id、titleZh/titleEn、promptZh/promptEn；可选 coverImageUrl；相同 id 可覆盖内置模板）。'
-              : 'Paste a JSON template object or array (required: id, titleZh/titleEn, promptZh/promptEn; optional coverImageUrl).'}
+              ? '上传或粘贴 JSON / YAML / Markdown（含 frontmatter）模板文件，支持单个或多个模板（必需字段：id、titleZh/titleEn、promptZh/promptEn；自动剥离 env 密钥并防护原型污染）。'
+              : 'Upload or paste JSON, YAML, or Markdown (with YAML frontmatter) template(s) (required: id, titleZh/titleEn, promptZh/promptEn; env secrets stripped).'}
+          </div>
+          <div className="xw-catalog-import-file-row">
+            <label className="xw-catalog-import-file-label">
+              <span>{isZh ? '选择文件 (.json / .yaml / .yml / .md)：' : 'Choose file (.json / .yaml / .yml / .md):'}</span>
+              <input
+                type="file"
+                accept=".json,.yaml,.yml,.md"
+                data-xw-scenario-import-file="true"
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  void handleImportFileChange(file)
+                }}
+              />
+            </label>
+            <select
+              className="xw-catalog-select"
+              data-xw-scenario-import-format="true"
+              value={importFormat}
+              aria-label={isZh ? '导入格式' : 'Import format'}
+              onChange={(event) => setImportFormat(event.target.value as ScenarioImportFormatHint)}
+            >
+              <option value="auto">{isZh ? '自动识别格式' : 'Auto detect'}</option>
+              <option value="json">JSON</option>
+              <option value="yaml">YAML</option>
+              <option value="md">Markdown (.md)</option>
+            </select>
           </div>
           <textarea
             className="xw-catalog-import-textarea"
@@ -726,7 +972,7 @@ export function AgentTeamsCatalogSection({
               type="button"
               className="xw-scenario-btn-primary"
               data-xw-scenario-import-submit="true"
-              onClick={handleImportSubmit}
+              onClick={() => handleImportSubmit()}
             >
               {isZh ? '导入并保存' : 'Import & Save'}
             </button>
@@ -735,6 +981,7 @@ export function AgentTeamsCatalogSection({
               className="xw-chip-btn"
               onClick={() => {
                 setImportDraft(IMPORT_EXAMPLE_JSON)
+                setImportFormat('json')
                 setImportError(null)
               }}
             >

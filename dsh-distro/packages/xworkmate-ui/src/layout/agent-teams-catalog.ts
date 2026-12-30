@@ -9,6 +9,11 @@ import {
   normalizeScenarioConfigDimensions,
   type AgentTeamScenarioConfigDimensions,
 } from './scenario-config-dimensions.js'
+import {
+  parseScenarioImportText,
+  type CanonicalWorkspaceTemplateSpec,
+  type ScenarioImportFormatHint,
+} from './scenario-format.js'
 
 export type AgentTeamScenarioCategory =
   | 'sre'
@@ -68,6 +73,8 @@ export interface AgentTeamScenarioTemplate extends AgentTeamScenarioConfigDimens
   readonly promptZh: string
   readonly promptEn: string
   readonly coverImageUrl?: string
+  readonly workspaceTemplate?: CanonicalWorkspaceTemplateSpec
+  readonly secretRefs?: readonly string[]
   readonly source?: 'curated' | 'plugin' | 'custom'
   readonly ownerPluginId?: string
 }
@@ -1191,6 +1198,25 @@ export function parseCustomScenarioTemplates(rawJson: string): ParseCustomScenar
   }
 
   return { ok: true, templates }
+}
+
+/**
+ * Parse user-imported scenario template(s) in JSON, YAML, or Markdown-with-frontmatter.
+ * Protects against prototype pollution and strips `env` secrets.
+ */
+export function parseScenarioTemplatesWithFormat(
+  rawText: string,
+  formatHint: ScenarioImportFormatHint = 'auto',
+): ParseCustomScenarioResult {
+  try {
+    const templates = parseScenarioImportText(rawText, formatHint)
+    return { ok: true, templates }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
 }
 
 function resolveBrowserStorage(storage?: Pick<Storage, 'getItem' | 'setItem'> | null): Pick<Storage, 'getItem' | 'setItem'> | null {
