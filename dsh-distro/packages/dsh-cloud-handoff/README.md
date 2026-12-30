@@ -1,15 +1,42 @@
-# @ai-workspace-lab/dsh-cloud-handoff
+[English](./README.md) | [简体中文](./README.zh.md)
 
-Lightweight XWorkmate DSH (`0.4.0-rc.1`) plugin for one-click Desktop ↔ Cloud-Web session sync, cloud-relay handoff, and incremental resume.
+# Cloud Handoff
 
-## Security Guarantees
+![XWorkmate v1.2.7](https://img.shields.io/badge/XWorkmate-v1.2.7-1455aa) ![DSH 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.4.0--rc.1-1455aa) ![Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-087554) ![MITNC-1.0](https://img.shields.io/badge/Addendum-MITNC--1.0-875312) ![No-Anthropic](https://img.shields.io/badge/No--Anthropic-087554) ![Desktop / Cloud-Web](https://img.shields.io/badge/Desktop-Cloud--Web-485569)
 
-- **Zero-secret**: Stores no DB/R2/S3 credentials or raw tokens. Reuses `svcplusAccount.invokeCloudSync()` routed strictly through the unified managed bridge endpoint `/acp/rpc`.
-- **Per-account isolation**: Relies on `xworkmate-bridge`'s server-authoritative `<tenantId>/<accountId>` isolation for shared public tenants.
-- **Zero-token handoff URLs**: Generates `https://xworkmate-cloud.svc.plus/?handoffSession=<sessionId>` only; authentication uses `accounts.svc.plus` SSO cookies.
-- **Fail-closed routes**: All `/api/cloud-handoff/*` routes require Desktop loopback verification or a verified `Symbol.for('xworkmate.cloudSsoSession')` Cloud-Web SSO session.
+Continue a desktop session in Cloud-Web and bring updates back.
 
-## Host HTTP Routes
+## Showcase
+
+![Session handoff and resume](./docs/screenshots/overview.png)
+
+## Features
+
+- Choose a session and review workspace and memory sync before handoff.
+- Resume locally with incremental changes through the account bridge.
+- Handoff links carry a session identifier. Cloud access still requires SSO.
+
+## Installation
+
+Check the active XWorkmate profile first. Do not register a bundled component twice.
+
+```sh
+dsh plugin add @ai-workspace-lab/dsh-cloud-handoff
+```
+
+Once listed, search DSH Market (`dshmarket`) for `@ai-workspace-lab/dsh-cloud-handoff`, install it in the active profile and enable it. For manual setup, apply this `cordis.patch.yml` once.
+
+```yaml
+- insert:
+    - id: cloud-handoff
+      name: "@ai-workspace-lab/dsh-cloud-handoff"
+      config:
+        defaultCloudUrl: "https://xworkmate-cloud.svc.plus"
+        syncWorkspaceOnHandoff: true
+        syncMemoryOnHandoff: true
+```
+
+### Host routes
 
 - `GET /api/cloud-handoff/status`
 - `GET /api/cloud-handoff/sessions`
@@ -18,8 +45,24 @@ Lightweight XWorkmate DSH (`0.4.0-rc.1`) plugin for one-click Desktop ↔ Cloud-
 - `POST /api/cloud-handoff/relay`
 - `POST /api/cloud-handoff/pull`
 
-## UI Slots
+## Compatibility
 
-- `conversation.session.header.actions` (`id: 'cloud-handoff'`, `order: 20`): One-click header pill (`☁️ 云端接力` / `☁️ 云端接力中`).
-- `sidebar.right.pane.tab` (`key: 'cloud-handoff'`): Cloud handoff control drawer with session list, copy/open link, incremental resume, and `?handoffSession=` auto-pull on `cloud-web`.
-- `sidebar.footer.action` (`id: 'cloud-handoff'`, `order: 25`): Quick launcher for the right-pane drawer.
+| Component | Target |
+| --- | --- |
+| DSH | 0.4.0-rc.1 |
+| XWorkmate | v1.2.7 |
+| Node.js | >=22.0.0 |
+| Desktop | Local host |
+| Cloud-Web | Requires the corresponding host services. Live verification pending. |
+
+## License & Compliance
+
+[Apache-2.0](./LICENSE) + [MITNC-1.0](./LICENSE-MITNC-1.0). The addendum restricts certain parties and applies only to Shipyard original work and modifications. Those terms are source-available. Upstream licenses remain intact.
+
+**No-Anthropic**. The package has no Anthropic SDK or model dependency and does not require Claude Code.
+
+## About XWorkmate
+
+[XWorkmate](https://xworktech.com/products/xworkmate/) is a DeepSeek Harness distribution. This plugin targets XWorkmate v1.2.7 and DSH 0.4.0-rc.1.
+
+Desktop + Cloud-Web · Apache-2.0 + MITNC-1.0 · No-Anthropic
