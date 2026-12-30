@@ -148,21 +148,35 @@ export async function handlePersonalUsage(req, res, deps) {
     }
   }
 
+  const WILDCARD_MODEL_GRANTS = new Set(['*', 'all', 'all-proxy-models', 'all-team-models'])
+  const hasWildcardGrant = Boolean(
+    allowedGatewayModels && allowedGatewayModels.some((m) => WILDCARD_MODEL_GRANTS.has(m.toLowerCase())),
+  )
+  const gatewayAllowEntries = allowedGatewayModels && allowedGatewayModels.length > 0 && !hasWildcardGrant
+    ? allowedGatewayModels
+    : null
+  const matchesGatewayGrant = (modelId) => {
+    if (!gatewayAllowEntries) return true
+    for (const entry of gatewayAllowEntries) {
+      if (entry === modelId) return true
+      if (entry.endsWith('/*') && modelId.startsWith(entry.slice(0, -1))) return true
+      if (entry.endsWith('*') && modelId.startsWith(entry.slice(0, -1))) return true
+    }
+    return false
+  }
+
   const enabledModelSet = new Set(
     Array.isArray(state.litellm?.enabledModelIds)
       ? state.litellm.enabledModelIds.filter(id => typeof id === 'string' && id)
       : [],
   )
-  const gatewayAllowSet = allowedGatewayModels && allowedGatewayModels.length > 0
-    ? new Set(allowedGatewayModels)
-    : null
 
   let visibleCatalog = catalogRows.filter((row) => row && typeof row.id === 'string')
   if (enabledModelSet.size > 0) {
     visibleCatalog = visibleCatalog.filter((row) => enabledModelSet.has(row.id))
   }
-  if (gatewayAllowSet) {
-    visibleCatalog = visibleCatalog.filter((row) => gatewayAllowSet.has(row.id))
+  if (gatewayAllowEntries) {
+    visibleCatalog = visibleCatalog.filter((row) => matchesGatewayGrant(row.id))
   }
   const readonlyModels = visibleCatalog.map((row) => {
     const model = presentModel(row)
@@ -176,20 +190,33 @@ export async function handlePersonalUsage(req, res, deps) {
     }
   })
 
-  if (quota.allowedModelsCount === 0 && readonlyModels.length > 0) {
+  if ((quota.allowedModelsCount === 0 || hasWildcardGrant) && readonlyModels.length > 0) {
     quota = { ...quota, allowedModelsCount: readonlyModels.length }
   }
 
   let readonlySkills = []
   try {
-    const scanned = await scan(deps)
-    readonlySkills = scanned.skills.map((skill) => ({
-      name: skill.name,
-      source: skill.source,
-      kind: skill.kind,
-      description: skill.description || '',
-      enabled: skill.enabled !== false,
-    }))
+    const skillMap = new Map()
+    const scanTargets = [await skillOptions(deps)]
+    const hostDshHome = typeof process.env.DSH_HOME === 'string' ? process.env.DSH_HOME.trim() : ''
+    if (hostDshHome && hostDshHome !== deps.home) {
+      scanTargets.push({ home: hostDshHome, agentsHome: deps.agentsHome })
+    }
+    for (const target of scanTargets) {
+      const scanned = await scanSkills(target)
+      for (const skill of scanned.skills) {
+        if (!skillMap.has(skill.name)) {
+          skillMap.set(skill.name, {
+            name: skill.name,
+            source: skill.source,
+            kind: skill.kind,
+            description: skill.description || '',
+            enabled: skill.enabled !== false,
+          })
+        }
+      }
+    }
+    readonlySkills = [...skillMap.values()].sort((a, b) => a.name.localeCompare(b.name))
   } catch {
     readonlySkills = []
   }

@@ -148,6 +148,60 @@ test('handlePersonalUsage exposes redacted read-only LiteLLM, models, MCP, skill
   }
 })
 
+test('handlePersonalUsage treats wildcard gateway model grants (all-proxy-models) as full catalog and scans DSH_HOME skills', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-litellm-ro-wild-'))
+  const prevDshHome = process.env.DSH_HOME
+  try {
+    const tenantHome = join(root, 'tenant-home')
+    const hostDshHome = join(root, 'host-dsh-home')
+    mkdirSync(tenantHome, { recursive: true })
+    mkdirSync(join(hostDshHome, 'skills', 'butler-memory'), { recursive: true })
+    const fs = await import('node:fs/promises')
+    await fs.writeFile(
+      join(hostDshHome, 'skills', 'butler-memory', 'SKILL.md'),
+      '---\nname: butler-memory\ndescription: Cross-session memory\n---\nBody\n',
+    )
+    process.env.DSH_HOME = hostDshHome
+
+    const store = createStore(tenantHome)
+    await store.update(() => ({
+      observeModelCalls: true,
+      litellm: {
+        enabled: true,
+        providerId: 'litellm',
+        baseUrl: 'http://127.0.0.1:4000',
+        enabledModelIds: ['gemini-3.5-flash-lite', 'gemini-3.5-flash'],
+        catalog: [
+          { id: 'gemini-3.5-flash-lite', ownedBy: 'google' },
+          { id: 'gemini-3.5-flash', ownedBy: 'google' },
+        ],
+      },
+      mcpServers: [],
+      hub: [],
+    }))
+
+    const mockFetch = async () => new Response(JSON.stringify({
+      info: {
+        tenant_id: 'demo-shared',
+        user_id: 'tenant@example.com',
+        models: ['all-proxy-models'],
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+
+    const res = mockRes()
+    await handlePersonalUsage(mockReq(), res, { home: tenantHome, store, fetch: mockFetch })
+    const out = res.result()
+    assert.equal(out.status, 200)
+    assert.equal(out.json.resources.models.length, 2)
+    assert.equal(out.json.usage.allowedModelsCount, 2)
+    assert.ok(out.json.resources.skills.some((s) => s.name === 'butler-memory'))
+  } finally {
+    if (prevDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevDshHome
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('client.js renders all 5 read-only tabs for normal tenants without admin write forms', () => {
   const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   assert.match(src, /只读资源总览（普通租户视图）/)
