@@ -94,8 +94,15 @@ import { installToolGateBridge, readExternalToolGateTemplates } from './tool-gat
 import { TeamBoardStore } from './team-board.js'
 import { ScenarioCatalogStore } from './scenario-catalog.js'
 import {
+  parseTemplateText,
+  portableTemplateToRegistryPayload,
+  scenarioToWorkspaceTemplate,
+  slugifyTemplateId,
+} from './scenario-format.js'
+import {
   CLOUD_WEB_EDITION_MODE,
   assertCrossTenantAccess,
+  assertPathWithinTenant,
   createTenantScopeFromSession,
   resolveRequestTenantSession,
 } from './tenant-workspace.js'
@@ -2063,6 +2070,142 @@ export function apply(ctx, config = {}) {
             const resDel = svc.registry.deleteTemplate(body.name)
             return sendJson(res, 200, { ...resDel, templates: svc.registry.listTemplates() })
           }
+          if (route === '/templates/export' && req.method === 'GET') {
+            const svc = await resolveTenantServices(req, {
+              tenantId: url.searchParams.get('tenantId'),
+              accountId: url.searchParams.get('accountId'),
+            })
+            const key = String(url.searchParams.get('name') || url.searchParams.get('scenarioId') || '').trim()
+            const format = String(url.searchParams.get('format') || 'json').trim()
+            const exported = svc.registry.exportPortableTemplate(key, format)
+            return sendJson(res, 200, {
+              ok: true,
+              format: exported.format,
+              filename: exported.filename,
+              contentType: exported.contentType,
+              content: exported.content,
+              template: exported.template,
+            })
+          }
+          if (route === '/templates/instantiate' && req.method === 'POST') {
+            const body = await readJsonBody(req)
+            const svc = await resolveTenantServices(req, body)
+            const enforceRoot = Boolean(svc.tenantScope?.enforceRoot && svc.tenantScope?.workspacesRoot)
+
+            const assertTenantDir = (rawDir) => {
+              if (!enforceRoot) return path.resolve(String(rawDir || ''))
+              try {
+                return assertPathWithinTenant(svc.tenantScope.workspacesRoot, rawDir)
+              } catch (err) {
+                throw httpError(403, 'path_escape_forbidden', String(err?.message || 'path escape blocked'))
+              }
+            }
+
+            let resolvedTpl = null
+            if (body.template !== undefined && body.template !== null) {
+              const portableIn = typeof body.template === 'string'
+                ? parseTemplateText(body.template, body.format || 'auto')
+                : scenarioToWorkspaceTemplate(body.template)
+              resolvedTpl = svc.registry.normalizeTemplatePayload(
+                portableIn.name || portableIn.id,
+                portableTemplateToRegistryPayload(portableIn, { builtIn: false, source: 'custom' }),
+              )
+            } else {
+              const lookupKey = String(body.templateName || body.scenarioId || '').trim()
+              if (!lookupKey) {
+                throw httpError(400, 'missing_template', 'scenarioId, templateName, or template is required')
+              }
+              resolvedTpl = svc.registry.getTemplate(lookupKey)
+              if (!resolvedTpl) {
+                throw httpError(404, 'template_not_found', `未找到工作空间模板: ${lookupKey}`)
+              }
+            }
+
+            const scenarioId = String(body.scenarioId || resolvedTpl.scenarioId || resolvedTpl.id || slugifyTemplateId(resolvedTpl.name)).trim()
+            const portableTemplate = scenarioToWorkspaceTemplate({ ...resolvedTpl, id: scenarioId, env: {} })
+            const activeSpaces = svc.registry.list({ includeArchived: false })
+            let space = activeSpaces.find((s) => s.scenarioId === scenarioId)
+              || activeSpaces.find((s) => s.templateRef === resolvedTpl.name && resolvedTpl.name === scenarioId)
+              || null
+            let created = false
+
+            if (!space) {
+              const safeSlug = slugifyTemplateId(scenarioId)
+              const targetPrimaryDir = body.primaryDir
+                ? assertTenantDir(body.primaryDir)
+                : assertTenantDir(
+                    enforceRoot
+                      ? path.join(svc.tenantScope.workspacesRoot, `scenario-${safeSlug}`)
+                      : path.join(svc.registry.mainHome, 'workspaces', `scenario-${safeSlug}`),
+                  )
+              const extraDirs = Array.isArray(body.extraDirs)
+                ? body.extraDirs.map((d) => assertTenantDir(d))
+                : []
+              fs.mkdirSync(targetPrimaryDir, { recursive: true })
+              for (const d of extraDirs) fs.mkdirSync(d, { recursive: true })
+
+              const spaceName = String(body.name || portableTemplate.titleZh || resolvedTpl.name || scenarioId).trim()
+              space = svc.registry.create({
+                ...resolvedTpl,
+                name: spaceName,
+                primaryDir: targetPrimaryDir,
+                extraDirs,
+                templateRef: resolvedTpl.name,
+                scenarioId,
+                creationMode: 'template',
+              })
+              created = true
+              try {
+                const gen = generateSpaceProfile({
+                  space,
+                  mainHome: svc.registry.mainHome,
+                  createSnapshot: false,
+                  allSpaces: svc.registry.list({ includeArchived: true }),
+                  installAnchor: config?.installAnchor,
+                })
+                if (gen?.isolatedPortsChanged && gen.isolatedPorts) {
+                  space = svc.registry.update(space.id, { isolatedPorts: gen.isolatedPorts })
+                }
+              } catch (err) {
+                ctx.logger?.warn?.('[%s] instantiate generateSpaceProfile skipped for %s: %s', name, space.id, err?.message || err)
+              }
+            } else if (body.primaryDir && enforceRoot) {
+              // Still enforce tenant root boundary even if reusing an existing space.
+              assertTenantDir(body.primaryDir)
+            }
+
+            try {
+              svc.scenarioCatalog.bindToWorkspace(scenarioId, space)
+            } catch (err) {
+              ctx.logger?.warn?.('[%s] instantiate scenario bind skipped for %s: %s', name, scenarioId, err?.message || err)
+            }
+
+            let started = false
+            let startError = null
+            if (body.autoStart === true) {
+              try {
+                await svc.hostManager.start(space.id)
+                started = true
+              } catch (err) {
+                startError = String(err?.message || err)
+                ctx.logger?.warn?.('[%s] instantiate autoStart failed for %s: %s', name, space.id, startError)
+              }
+            } else {
+              const rt = svc.hostManager.getStatus(space.id)
+              started = ['running', 'keepalive'].includes(rt?.state)
+            }
+
+            return sendJson(res, 200, {
+              ok: true,
+              created,
+              space,
+              template: portableTemplate,
+              started,
+              ...(startError ? { startError } : {}),
+              launchUrl: `/${name}/space-proxy/${encodeURIComponent(space.id)}/`,
+              scenarioPrompt: portableTemplate.promptZh || portableTemplate.promptEn || '',
+            })
+          }
           if (route === '/catalog' && req.method === 'GET') {
             const svc = await resolveTenantServices(req, {
               tenantId: url.searchParams.get('tenantId'),
@@ -2842,15 +2985,35 @@ export function apply(ctx, config = {}) {
             const body = await readJsonBody(req)
             const svc = await resolveTenantServices(req, body)
             const targetMainHome = svc.registry.mainHome
-            const result = svc.registry.importTemplate(body.template, body.createOpts || null)
+            const createOpts = body.createOpts && typeof body.createOpts === 'object' ? { ...body.createOpts } : null
+            if (createOpts && svc.tenantScope?.enforceRoot && svc.tenantScope?.workspacesRoot) {
+              try {
+                if (createOpts.primaryDir) {
+                  assertPathWithinTenant(svc.tenantScope.workspacesRoot, createOpts.primaryDir)
+                }
+                if (Array.isArray(createOpts.extraDirs)) {
+                  for (const extraDir of createOpts.extraDirs) {
+                    assertPathWithinTenant(svc.tenantScope.workspacesRoot, extraDir)
+                  }
+                }
+              } catch (err) {
+                throw httpError(403, 'path_escape_forbidden', String(err?.message || 'path escape blocked'))
+              }
+            }
+            const sourceInput = typeof body.content === 'string' ? body.content : body.template
+            const result = svc.registry.importTemplate(sourceInput, createOpts, body.format || 'auto')
             if (result.createdSpace) {
-              generateSpaceProfile({ space: result.createdSpace, mainHome: targetMainHome, createSnapshot: false })
-              if (result.template?.appSettings) {
-                applyTemplateAppSettings({
-                  mainHome: targetMainHome,
-                  spaceId: result.createdSpace.id,
-                  appSettings: result.template.appSettings,
-                })
+              try {
+                generateSpaceProfile({ space: result.createdSpace, mainHome: targetMainHome, createSnapshot: false })
+                if (result.template?.appSettings) {
+                  applyTemplateAppSettings({
+                    mainHome: targetMainHome,
+                    spaceId: result.createdSpace.id,
+                    appSettings: result.template.appSettings,
+                  })
+                }
+              } catch (err) {
+                ctx.logger?.warn?.('[%s] import-template profile generation skipped: %s', name, err?.message || err)
               }
             }
             return sendJson(res, 200, { ok: true, ...result })

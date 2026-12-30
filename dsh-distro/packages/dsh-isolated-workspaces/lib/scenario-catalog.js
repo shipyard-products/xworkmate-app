@@ -14,6 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureDir, lossless, writeJsonAtomic } from './fs-utils.js'
 import { workspacesDataRoot } from './paths.js'
+import { parseTemplateText, scenarioToWorkspaceTemplate } from './scenario-format.js'
 import { assertPathWithinTenant } from './tenant-workspace.js'
 
 const CATALOG_VERSION = 1
@@ -47,6 +48,15 @@ export function scenarioCatalogFilePath(mainHome, tenantScope = null) {
   return path.join(workspacesDataRoot(mainHome), 'scenarios.json')
 }
 
+const SCENARIO_DOC_SUFFIXES = ['.scenario.yaml', '.scenario.yml', '.scenario.md', '.scenario.json']
+
+function scenarioDocFormatPriority(filename) {
+  for (let i = 0; i < SCENARIO_DOC_SUFFIXES.length; i++) {
+    if (filename.endsWith(SCENARIO_DOC_SUFFIXES[i])) return i
+  }
+  return -1
+}
+
 export function loadCuratedScenarioDocs(docsDir = DEFAULT_DOCS_SCENARIOS_DIR) {
   const resolved = path.resolve(docsDir)
   if (!fs.existsSync(resolved)) return []
@@ -56,25 +66,41 @@ export function loadCuratedScenarioDocs(docsDir = DEFAULT_DOCS_SCENARIOS_DIR) {
   } catch {
     return []
   }
-  entries.sort((a, b) => a.name.localeCompare(b.name))
-  const out = []
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.scenario.json')) continue
+  const candidates = entries
+    .filter((entry) => entry.isFile() && scenarioDocFormatPriority(entry.name) >= 0)
+    .sort((a, b) => {
+      const pa = scenarioDocFormatPriority(a.name)
+      const pb = scenarioDocFormatPriority(b.name)
+      return pa !== pb ? pa - pb : a.name.localeCompare(b.name)
+    })
+  const byId = new Map()
+  for (const entry of candidates) {
     const full = path.join(resolved, entry.name)
     try {
-      const parsed = JSON.parse(fs.readFileSync(full, 'utf8'))
-      if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string' && parsed.id.trim()) {
-        out.push({
-          ...parsed,
-          id: parsed.id.trim(),
-          source: 'curated',
-        })
+      const rawText = fs.readFileSync(full, 'utf8')
+      const formatHint = entry.name.endsWith('.json')
+        ? 'json'
+        : (entry.name.endsWith('.md') ? 'md' : 'yaml')
+      const parsed = parseTemplateText(rawText, formatHint)
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.id !== 'string' || !parsed.id.trim()) {
+        continue
       }
+      const id = parsed.id.trim()
+      if (byId.has(id)) continue
+      const recommendedPlugins = parsed.workspaceTemplate.plugins.map((pid) => ({ id: pid, label: pid }))
+      const requiredSkills = parsed.workspaceTemplate.allowedSkills.map((sid) => ({ id: sid, label: sid }))
+      byId.set(id, {
+        ...parsed,
+        id,
+        recommendedPlugins,
+        requiredSkills,
+        source: 'curated',
+      })
     } catch {
       // Skip malformed doc file instead of breaking tenant startup.
     }
   }
-  return out
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
 }
 
 function normalizeScenarioRecord(raw, tenantScope, sourceFallback = 'custom') {
@@ -86,6 +112,15 @@ function normalizeScenarioRecord(raw, tenantScope, sourceFallback = 'custom') {
     throw new Error(`invalid scenario id: ${String(raw.id || '')}`)
   }
   const now = new Date().toISOString()
+  const canonical = (raw.workspaceTemplate || raw.schemaVersion === 1)
+    ? scenarioToWorkspaceTemplate({ ...raw, id })
+    : null
+  const recommendedPlugins = Array.isArray(raw.recommendedPlugins)
+    ? raw.recommendedPlugins
+    : (canonical ? canonical.workspaceTemplate.plugins.map((pid) => ({ id: pid, label: pid })) : [])
+  const requiredSkills = Array.isArray(raw.requiredSkills)
+    ? raw.requiredSkills
+    : (canonical ? canonical.workspaceTemplate.allowedSkills.map((sid) => ({ id: sid, label: sid })) : [])
   return lossless({
     id,
     category: typeof raw.category === 'string' && raw.category.trim() ? raw.category.trim() : 'engineering',
@@ -98,9 +133,14 @@ function normalizeScenarioRecord(raw, tenantScope, sourceFallback = 'custom') {
     deliverableZh: typeof raw.deliverableZh === 'string' ? raw.deliverableZh : '',
     deliverableEn: typeof raw.deliverableEn === 'string' ? raw.deliverableEn : '',
     hasHumanGate: raw.hasHumanGate === true,
+    ...(canonical ? {
+      schemaVersion: canonical.schemaVersion,
+      workspaceTemplate: canonical.workspaceTemplate,
+      secretRefs: canonical.secretRefs,
+    } : {}),
     roles: Array.isArray(raw.roles) ? raw.roles : [],
-    recommendedPlugins: Array.isArray(raw.recommendedPlugins) ? raw.recommendedPlugins : [],
-    requiredSkills: Array.isArray(raw.requiredSkills) ? raw.requiredSkills : [],
+    recommendedPlugins,
+    requiredSkills,
     workspaces: Array.isArray(raw.workspaces) ? raw.workspaces : [],
     promptZh: typeof raw.promptZh === 'string' ? raw.promptZh : '',
     promptEn: typeof raw.promptEn === 'string' ? raw.promptEn : '',

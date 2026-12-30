@@ -1,0 +1,93 @@
+schemaVersion: 1
+id: web-growth-seo-ads-loop
+name: web-growth-seo-ads-loop
+category: growth
+badgeZh: 增长闭环
+badgeEn: Growth Loop
+titleZh: 官网增长、SEO/GEO 与投放交付闭环
+titleEn: Web Growth, SEO/GEO & Ad-Ready Delivery Loop
+summaryZh: 将多域 SEO/AEO/GEO 与 AI 爬虫治理、向导式官网改版、多平台广告合规与转化归因、以及 GitOps 金丝雀发版串联为可复用的 4-Bot 增长工程闭环。
+summaryEn: Reusable 4-bot growth engineering loop combining multi-domain SEO/AEO/GEO & AI bot governance, guided website redesign, multi-platform ad compliance & attribution, and GitOps Canary delivery.
+deliverableZh: 多域可见度基线报告、交互式改版原型、隔离 worktree PR 与合规/性能测试证据、广告追踪与边缘路由灰度验收清单。
+deliverableEn: Multi-domain visibility baseline report, interactive redesign prototype, isolated worktree PR with compliance & perf verification, and ad-tracking + Canary rollout checklist.
+hasHumanGate: true
+workspaceTemplate:
+  isolationMode: isolated
+  isolationOptions:
+    credentialsPolicy: layered-ro
+  experienceMode: standard
+  keepAlive: false
+  plugins:
+    - "@nanmicoder/dsh-agent-teams"
+    - "@ai-workspace-lab/dsh-connectors"
+    - "@ai-workspace-lab/dsh-browser-use-bundle"
+    - chrome-devtools-mcp
+    - modern-web-guidance-plugin
+    - dsh-deja
+    - dsh-slack
+    - "@ai-workspace-lab/dsh-subagent-antigravity"
+    - whywontai
+    - adspirer-analytics
+    - semrush
+  allowedSkills:
+    - modern-web-guidance
+    - store-and-startup-homepage-spec
+    - gitops-canonical-resource-delivery
+    - network-dns-tls-edge-management
+    - multi-domain-seo-geo-ai-bot-governance
+    - paid-ads-platform-onboarding
+    - geo-seo-audit
+  allowedGroups:
+    - builtin:core
+    - builtin:filesystem
+    - builtin:shell
+    - builtin:subagent
+    - builtin:skills
+    - plugin:dsh-isolated-workspaces
+    - plugin:dsh-ledger-memory
+  allowedLocalTools: []
+  models:
+    allowed: []
+    defaultModel: null
+roles:
+  - id: visibility-ads-auditor
+    labelZh: 可见度与投放审计
+    labelEn: Visibility & Ads Auditor
+  - id: web-product-architect
+    labelZh: 官网架构与向导设计
+    labelEn: Web Product Architect
+  - id: frontend-seo-builder
+    labelZh: 前端与策略实现 (worktree)
+    labelEn: Frontend & SEO Builder (worktree)
+  - id: release-gatekeeper
+    labelZh: 合规验收与灰度闸门
+    labelEn: Release Gatekeeper
+workspaces:
+  - id: portal
+    labelZh: 官网与前端工程仓
+    labelEn: Web Portal Repo
+    pathHint: portal
+    role: worktree
+  - id: knowledge
+    labelZh: 品牌文案与合规知识库
+    labelEn: Docs & Brand Repo
+    pathHint: knowledge
+    role: reference
+  - id: gitops
+    labelZh: 边缘路由与灰度发布仓
+    labelEn: Edge & GitOps Repo
+    pathHint: gitops
+    role: worktree
+secretRefs: []
+promptZh: |-
+  请作为 AgentTeams Captain 启动「官网增长、SEO/GEO 与投放交付闭环」4-Bot 协同 DAG（开源免费能力优先，可选远程 MCP 离线自动降级，写操作停在人工审批闸门）：
+  1. visibility-ads-auditor（只读基线审计）：优先用本地 curl / Googlebot User-Agent 探测、robots.txt/sitemap.xml/llms.txt 解析、Chrome DevTools LCP/A11y/Cookie 审计与 /deja 历史复盘建立多域可见度与广告追踪基线；若已配置 whywontai、adspirer-analytics 或 semrush 远程 MCP 则补充归因与关键词缺口，未鉴权或离线时自动降级为本地探测并标注缺口；
+  2. web-product-architect（向导式架构与原型）：基于基线与品牌合规知识库输出分域定位矩阵、交互式官网改版原型、结构化 Schema/OG/Meta 规范与多平台广告落地页/UTM 隔离方案；
+  3. frontend-seo-builder（worktree 隔离实现）：在独立 worktree 中完成前端改版、robots/sitemap/llms/JSON-LD、GA4/GTM 转化事件与边缘路由声明修改，并执行单测、Chrome DevTools 静态预览性能与合规校验；
+  4. release-gatekeeper（合规验收与灰度闸门）：汇总测试、LCP/A11y 指标、追踪验证与回滚预案，在合并 PR、发布 Cloudflare WAF / AI Bot 规则、切换 DNS 与推进生产 Flagger Canary 前停在人工审批闸门等待放行。
+promptEn: |-
+  Act as AgentTeams Captain and launch the "Web Growth, SEO/GEO & Ad-Ready Delivery Loop" 4-bot DAG (open-source free tooling first, graceful local fallback when optional remote MCPs are offline, human-gated writes):
+  1. visibility-ads-auditor (read-only baseline): run local curl / Googlebot UA probes, robots.txt / sitemap.xml / llms.txt checks, Chrome DevTools LCP/A11y/cookie audits, and /deja recall to establish multi-domain visibility & tracking baselines; enrich with optional whywontai / adspirer-analytics / semrush MCPs when authenticated, or degrade cleanly to local probes and flag gaps;
+  2. web-product-architect (guided redesign & specs): produce domain positioning matrices, interactive redesign prototypes, Schema/OG/Meta contracts, and multi-platform ad landing/UTM isolation specs grounded in docs;
+  3. frontend-seo-builder (isolated worktree): implement frontend redesign, robots/sitemap/llms/JSON-LD, GA4/GTM conversion tracking, and edge routing declarations in isolated worktrees with unit, perf, and compliance checks;
+  4. release-gatekeeper (compliance & rollout gate): compile verification evidence, LCP/A11y metrics, tracking checks, and rollback steps, pausing at the human approval gate before PR merge, Cloudflare WAF/AI bot publish, DNS cutover, or prod Flagger Canary promotion.

@@ -55,7 +55,7 @@
           cardDetailsDesc: '六维总览与管理：台账摘要、白名单、磁盘占用、克隆、归档、模板导出与自愈。',
           quickCreate: '快速创建',
           wizardCreate: '分步向导',
-          importTpl: '导入模板 JSON',
+          importTpl: '导入模板 (JSON/YAML/MD)',
           exportTpl: '导出脱敏模板',
           refresh: '刷新',
           backHall: '← 返回大厅',
@@ -122,7 +122,7 @@
           cardDetailsDesc: 'Review the ledger, allowlists and disk usage. Clone, archive or repair a workspace and export templates.',
           quickCreate: 'Quick Create',
           wizardCreate: 'Guided Wizard',
-          importTpl: 'Import Template JSON',
+          importTpl: 'Import Template (JSON/YAML/MD)',
           exportTpl: 'Export Sanitized Template',
           refresh: 'Refresh',
           backHall: '← Back to Workspace Hall',
@@ -2379,12 +2379,15 @@
       function formatTemplateSummary(tpl) {
         if (!tpl || typeof tpl !== 'object') return ''
         var parts = []
+        var rolesCount = (tpl.roles && tpl.roles.length) || 0
+        if (rolesCount > 0) parts.push(roleText('角色 ', 'Roles: ') + rolesCount)
         parts.push(tpl.experienceMode === 'studio' ? roleText('允许选择角色','Studio') : roleText('简洁模式','Classic'))
-        if (tpl.isolationMode === 'isolated') parts.push(roleText('隔离模式', 'Isolated'))
-        parts.push(roleText('插件 ', 'Plugins: ') + ((tpl.plugins && tpl.plugins.length) || 0))
+        if (tpl.isolationMode === 'isolated' || (tpl.workspaceTemplate && tpl.workspaceTemplate.isolationMode === 'isolated')) parts.push(roleText('隔离模式', 'Isolated'))
+        var pluginCount = (tpl.workspaceTemplate && Array.isArray(tpl.workspaceTemplate.plugins) ? tpl.workspaceTemplate.plugins.length : 0) || ((tpl.plugins && tpl.plugins.length) || 0)
+        parts.push(roleText('插件 ', 'Plugins: ') + pluginCount)
         parts.push(roleText('组 ', 'Tool groups: ') + ((tpl.allowedGroups && tpl.allowedGroups.length) || 0))
         parts.push(roleText('模型 ', 'Models: ') + ((tpl.models && tpl.models.allowed && tpl.models.allowed.length) || 0))
-        var skCount = (tpl.allowedSkills && tpl.allowedSkills.length) || 0
+        var skCount = (tpl.workspaceTemplate && Array.isArray(tpl.workspaceTemplate.allowedSkills) ? tpl.workspaceTemplate.allowedSkills.length : 0) || ((tpl.allowedSkills && tpl.allowedSkills.length) || 0)
         if (skCount > 0) parts.push('Skills ' + skCount)
         var ltCount = (tpl.allowedLocalTools && tpl.allowedLocalTools.length) || 0
         if (ltCount > 0) parts.push(roleText('轻量工具 ', 'Local tools: ') + ltCount)
@@ -2398,6 +2401,90 @@
           parts.push(roleText('含独立App设置', 'Includes workspace app settings'))
         }
         return parts.join(' · ')
+      }
+
+      function triggerTemplateDownload(filename, contentType, content) {
+        try {
+          var blob = new Blob([content], { type: contentType || 'text/plain;charset=utf-8' })
+          var url = URL.createObjectURL(blob)
+          var a = document.createElement('a')
+          a.href = url
+          a.download = filename || 'template.json'
+          document.body.appendChild(a)
+          a.click()
+          document.body.removeChild(a)
+          setTimeout(function () { try { URL.revokeObjectURL(url) } catch (_e) {} }, 1000)
+          return true
+        } catch (_e) {
+          return false
+        }
+      }
+
+      function exportPortableTemplateFile(tpl, format) {
+        var key = (tpl && (tpl.name || tpl.scenarioId || tpl.id)) || ''
+        if (!key) return
+        var qs = '?name=' + encodeURIComponent(key) + '&format=' + encodeURIComponent(format || 'json')
+        void requestJson('/templates/export' + qs).then(function (r) {
+          if (!r || !r.ok) {
+            store.toast((r && r.error) || roleText('导出模板失败', 'Template export failed'), 'error')
+            return
+          }
+          var ok = triggerTemplateDownload(r.filename, r.contentType, r.content)
+          store.toast(ok ? (roleText('已导出模板 ', 'Exported ') + r.filename) : roleText('已生成导出内容', 'Export ready'))
+        })
+      }
+
+      function instantiateScenarioTemplate(tpl, onDone) {
+        if (!tpl) return
+        var scenarioId = tpl.scenarioId || tpl.id || ''
+        var payload = {
+          scenarioId: scenarioId || undefined,
+          templateName: tpl.name || undefined,
+          name: tpl.titleZh || tpl.name || scenarioId || undefined,
+          autoStart: false,
+        }
+        void postJson('/templates/instantiate', payload).then(function (r) {
+          if (!r || !r.ok) {
+            store.toast((r && r.error) || roleText('创建空间失败', 'Failed to create workspace'), 'error')
+            return
+          }
+          store.toast(
+            r.created
+              ? roleText('已基于模板创建工作空间「', 'Created workspace “') + ((r.space && r.space.name) || '') + roleText('」', '”')
+              : roleText('已复用现有场景工作空间「', 'Reused existing workspace “') + ((r.space && r.space.name) || '') + roleText('」', '”'),
+            'info',
+          )
+          if (typeof onDone === 'function') onDone(r)
+        })
+      }
+
+      function openTemplateFilePicker(onSuccess) {
+        try {
+          var input = document.createElement('input')
+          input.type = 'file'
+          input.accept = '.json,.yaml,.yml,.md'
+          input.onchange = function () {
+            var file = input.files && input.files[0]
+            if (!file) return
+            var ext = (file.name || '').toLowerCase()
+            var fmt = ext.endsWith('.json') ? 'json' : (ext.endsWith('.md') ? 'md' : ((ext.endsWith('.yaml') || ext.endsWith('.yml')) ? 'yaml' : 'auto'))
+            file.text().then(function (rawText) {
+              void postJson('/spaces/import-template', {
+                content: rawText,
+                format: fmt,
+                createOpts: null,
+              }).then(function (r) {
+                store.toast(r && r.ok ? roleText('模板已导入并保存', 'Template imported and saved') : ((r && r.error) || roleText('导入失败', 'Import failed')), r && r.ok ? 'info' : 'error')
+                if (r && r.ok && typeof onSuccess === 'function') onSuccess(r)
+              })
+            }).catch(function () {
+              store.toast(roleText('读取模板文件失败', 'Failed to read template file'), 'error')
+            })
+          }
+          input.click()
+        } catch (_e) {
+          store.toast(roleText('当前环境不支持文件选择器', 'File picker unavailable'), 'error')
+        }
       }
 
       // ── 组件 3：创建工作空间（Step 1 直接套用全维度模板 → 一键直建或逐步微调） ──
@@ -9890,17 +9977,16 @@ function MigrationPanel(props) {
         function doImportTemplate() {
           void store.prompt({
             owner: 'hall',
-            title: roleText('导入工作空间模板 JSON', 'Import workspace template JSON'),
-            description: roleText('粘贴从其他空间导出的脱敏模板 JSON，导入后即可在创建工作空间时选用。', 'Paste the sanitized template JSON exported from another workspace. You can use the template when creating a workspace.'),
-            placeholder: '{"schema":"dsh-workspaces/template@v2", ...}',
+            title: roleText('导入工作空间模板 (JSON / YAML / Markdown)', 'Import workspace template (JSON / YAML / Markdown)'),
+            description: roleText('粘贴脱敏模板（JSON / YAML / 带 frontmatter 的 Markdown .md），或使用模板管理中的文件上传（支持 .json/.yaml/.yml/.md）。', 'Paste a sanitized template (JSON / YAML / Markdown .md with frontmatter), or use file upload (.json/.yaml/.yml/.md) in Template Settings.'),
+            placeholder: 'schemaVersion: 1\nid: my-scenario\n...',
             multiline: true,
             confirmText: roleText('导入模板', 'Import template'),
           }).then(function (raw) {
             if (!raw || !raw.trim()) return
-            var parsed
-            try { parsed = JSON.parse(raw) } catch (_e) { store.toast(roleText('JSON 格式无效', 'Invalid JSON'), 'error'); return }
             void postJson('/spaces/import-template', {
-              template: parsed,
+              content: raw,
+              format: 'auto',
               createOpts: null,
             }).then(function (r) {
               store.toast(r.ok ? roleText('模板已导入并保存', 'Template imported and saved') : (r.error || roleText('导入失败', 'Import failed')), r.ok ? 'info' : 'error')
@@ -12251,6 +12337,11 @@ function MigrationPanel(props) {
             h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
               h('strong', null, roleText('我的工作空间模板（', 'My workspace templates (') + ((st.catalog.templates && st.catalog.templates.length) || 0) + roleText('）', ')')),
               h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                h('button', {
+                  type: 'button',
+                  className: 'dshws-btn dshws-btn-sm',
+                  onClick: function () { openTemplateFilePicker(function () { void refreshMainData() }) },
+                }, roleText('导入文件 (.json/.yaml/.md)', 'Import file (.json/.yaml/.md)')),
                 st.spaces.filter(function (s) { return !s.archived }).length > 0 && h('button', {
                   type: 'button',
                   className: 'dshws-btn dshws-btn-sm',
@@ -12311,22 +12402,58 @@ function MigrationPanel(props) {
               ? h('div', { style: { color: 'var(--dsw-alias-label-tertiary,#6b7280)' } }, roleText('暂无模板（可在空间详情页、空间设置或上方「从已有空间存为模板」一键生成，新建空间第一步即可套用）', 'No templates yet. Save one from workspace details, workspace settings or the button above. Apply it in the first step when creating a workspace.'))
               : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
                   st.catalog.templates.map(function (tpl) {
-                    return h('div', { key: tpl.name, style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, background: 'var(--dsw-alias-bg-base,#111318)' } },
-                      h('div', { style: { minWidth: 0 } },
-                        h('strong', { style: { marginRight: 8 } }, tpl.name),
-                        h('span', { style: { color: 'var(--dsw-alias-label-secondary,#9ca3af)', fontSize: 11.5 } }, formatTemplateSummary(tpl))
+                    var isBuiltIn = tpl.builtIn === true
+                    var displayTitle = tpl.titleZh || tpl.name
+                    var roleCount = (tpl.roles && tpl.roles.length) || 0
+                    var pluginCount = (tpl.workspaceTemplate && Array.isArray(tpl.workspaceTemplate.plugins) ? tpl.workspaceTemplate.plugins.length : 0) || ((tpl.plugins && tpl.plugins.length) || 0)
+                    var skillCount = (tpl.workspaceTemplate && Array.isArray(tpl.workspaceTemplate.allowedSkills) ? tpl.workspaceTemplate.allowedSkills.length : 0) || ((tpl.allowedSkills && tpl.allowedSkills.length) || 0)
+                    return h('div', { key: tpl.name, style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 6, background: 'var(--dsw-alias-bg-base,#111318)', flexWrap: 'wrap' } },
+                      h('div', { style: { minWidth: 0, flex: 1 } },
+                        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+                          h('strong', null, displayTitle),
+                          isBuiltIn && h('span', { className: 'dshws-badge', style: { fontSize: 10.5 } }, roleText('内置场景', 'Built-in')),
+                          tpl.hasHumanGate === true && h('span', { className: 'dshws-badge', style: { fontSize: 10.5, borderColor: '#f59e0b', color: '#f59e0b' } }, roleText('人工门禁', 'Human Gate')),
+                          tpl.id && tpl.id !== displayTitle && h('span', { style: { color: 'var(--dsw-alias-label-tertiary,#6b7280)', fontSize: 11 } }, tpl.id)
+                        ),
+                        h('div', { style: { color: 'var(--dsw-alias-label-secondary,#9ca3af)', fontSize: 11.5, marginTop: 2 } },
+                          roleCount > 0
+                            ? (roleText('角色 ', 'Roles: ') + roleCount + ' · ' + roleText('插件 ', 'Plugins: ') + pluginCount + ' · ' + roleText('技能 ', 'Skills: ') + skillCount + (tpl.workspaceTemplate && tpl.workspaceTemplate.isolationMode === 'isolated' ? (' · ' + roleText('隔离模式', 'Isolated')) : ''))
+                            : formatTemplateSummary(tpl)
+                        )
                       ),
-                      h('button', {
-                        type: 'button',
-                        className: 'dshws-btn dshws-btn-sm dshws-btn-danger',
-                        onClick: function () {
-                          if (!window.confirm(roleText('确定删除模板「', 'Delete template “') + tpl.name + roleText('」？', '”?'))) return
-                          void postJson('/templates/delete', { name: tpl.name }).then(function (r) {
-                            store.toast(r.ok ? roleText('已删除模板', 'Template deleted') : r.error)
-                            void refreshMainData()
-                          })
-                        },
-                      }, roleText('删除', 'Delete'))
+                      h('div', { style: { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' } },
+                        h('button', {
+                          type: 'button',
+                          className: 'dshws-btn dshws-btn-sm dshws-btn-primary',
+                          onClick: function () { instantiateScenarioTemplate(tpl, function () { void refreshMainData() }) },
+                        }, roleText('以此模板创建空间', 'Create workspace')),
+                        h('button', {
+                          type: 'button',
+                          className: 'dshws-btn dshws-btn-sm',
+                          onClick: function () { exportPortableTemplateFile(tpl, 'json') },
+                        }, 'JSON'),
+                        h('button', {
+                          type: 'button',
+                          className: 'dshws-btn dshws-btn-sm',
+                          onClick: function () { exportPortableTemplateFile(tpl, 'yaml') },
+                        }, 'YAML'),
+                        h('button', {
+                          type: 'button',
+                          className: 'dshws-btn dshws-btn-sm',
+                          onClick: function () { exportPortableTemplateFile(tpl, 'md') },
+                        }, 'MD'),
+                        !isBuiltIn && h('button', {
+                          type: 'button',
+                          className: 'dshws-btn dshws-btn-sm dshws-btn-danger',
+                          onClick: function () {
+                            if (!window.confirm(roleText('确定删除模板「', 'Delete template “') + tpl.name + roleText('」？', '”?'))) return
+                            void postJson('/templates/delete', { name: tpl.name }).then(function (r) {
+                              store.toast(r.ok ? roleText('已删除模板', 'Template deleted') : r.error)
+                              void refreshMainData()
+                            })
+                          },
+                        }, roleText('删除', 'Delete'))
+                      )
                     )
                   })
                 )

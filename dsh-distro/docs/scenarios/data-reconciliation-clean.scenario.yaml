@@ -1,0 +1,70 @@
+schemaVersion: 1
+id: data-reconciliation-clean
+name: data-reconciliation-clean
+category: data
+badgeZh: 数据对账
+badgeEn: Data Clean
+titleZh: 多格式文件清洗 & 账单/日志对账
+titleEn: Multi-Format File Cleaning & Reconciliation
+summaryZh: 批量解析 CSV/JSON/日志/报表，自动去重、统一字段口径、标出异常差异并生成可复现脚本。
+summaryEn: Parse CSV/JSON/logs in batch, deduplicate and normalize schemas, flag discrepancies, and emit deterministic scripts.
+deliverableZh: 标准化数据集 (CSV/JSON) + 异常差异对账单 + 可复现清洗脚本
+deliverableEn: Normalized Dataset (CSV/JSON) + Discrepancy Report + Cleaning Script
+hasHumanGate: false
+workspaceTemplate:
+  isolationMode: standard
+  isolationOptions:
+    credentialsPolicy: layered-ro
+  experienceMode: standard
+  keepAlive: false
+  plugins:
+    - "@nanmicoder/dsh-agent-teams"
+    - "@linxin666/dsh-client-ui-task-board"
+  allowedSkills:
+    - python-shell
+    - data-autocleaning
+    - postgresql-development
+  allowedGroups:
+    - builtin:core
+    - builtin:filesystem
+    - builtin:shell
+    - builtin:subagent
+    - builtin:skills
+    - plugin:dsh-isolated-workspaces
+    - plugin:dsh-ledger-memory
+  allowedLocalTools: []
+  models:
+    allowed: []
+    defaultModel: null
+roles:
+  - id: parser
+    labelZh: Parser (解析提取)
+    labelEn: Parser (Extract)
+  - id: normalizer
+    labelZh: Normalizer (字段标准化)
+    labelEn: Normalizer (Schema)
+  - id: reconciler
+    labelZh: Reconciler (异常核对)
+    labelEn: Reconciler (Audit)
+workspaces:
+  - id: workspace-data
+    labelZh: 只读原始数据目录
+    labelEn: Read-Only Source Data
+    pathHint: workspace-data
+    role: primary
+  - id: staging-output
+    labelZh: 清洗产物输出目录
+    labelEn: Normalized Output
+    pathHint: staging-output
+    role: worktree
+secretRefs: []
+promptZh: |-
+  请启动「多格式文件清洗 & 账单/日志对账」AgentTeams 团队（非破坏性处理，禁止原地覆盖源文件）：
+  1. Parser：扫描用户指定目录中的 CSV/JSON/日志样本，归纳字段结构、编码与缺失模式；
+  2. Normalizer：编写幂等清洗脚本，统一时间戳/货币/ID 口径并输出标准化结果文件；
+  3. Reconciler：交叉核对来源与汇总口径，列出重复记录、金额/计数偏差与修复建议清单。
+promptEn: |-
+  Launch the "Multi-Format File Cleaning & Reconciliation" AgentTeams workflow (non-destructive; never overwrite input files):
+  1. Parser: inspect target CSV/JSON/log samples and document schema variations and missing values;
+  2. Normalizer: produce an idempotent cleaning script and normalized output artifacts;
+  3. Reconciler: cross-check totals, flag duplicates and anomalies, and emit a structured reconciliation report.
