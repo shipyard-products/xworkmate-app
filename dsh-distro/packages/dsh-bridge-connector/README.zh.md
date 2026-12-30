@@ -8,7 +8,9 @@
 
 ## 插件展示截图
 
-[未连接状态与健康检查](./docs/screenshots/README.md) · NEED_SCREENSHOT
+![插件管理器中的 Bridge Connector](./docs/screenshots/overview.png)
+
+XWorkmate.app 内置运行时 · Desktop · 隔离演示环境
 
 ## 插件特性
 
@@ -20,7 +22,7 @@
 
 先检查当前 XWorkmate 配置，已内置的组件无需重复注册。
 
-需配套的 XWorkmate 账户工作区包。
+登录状态由宿主的 XWorkmate 账户服务提供。连接器仅内置所需的地址校验与脱敏逻辑。
 
 ```sh
 dsh plugin add @ai-workspace-lab/dsh-bridge-connector

@@ -1,5 +1,5 @@
-import { ServiceUrlValidationError } from '@ai-workspace-lab/dsh-xworkmate-account'
 import { describe, expect, it } from 'vitest'
+import { ServiceUrlValidationError } from '../src/account-contract.js'
 import {
   BridgeEndpointError,
   isDisallowedBridgeMappingPath,

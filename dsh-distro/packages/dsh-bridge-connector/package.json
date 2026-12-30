@@ -19,6 +19,7 @@
     "cordis.patch.yml",
     "README.md",
     "README.zh.md",
+    "docs/screenshots/overview.png",
     "LICENSE",
     "LICENSE-MITNC-1.0"
   ],
@@ -43,11 +44,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-workspace-lab/dsh-xworkmate-account": "workspace:*",
     "@deepseek-ai/schemastery": "~3.21.0"
   },
   "peerDependencies": {
-    "@ai-workspace-lab/dsh-xworkmate-account": "workspace:*",
     "@deepseek-ai/cordis": "~4.1.0 || ~4.2.0 || ~4.3.0",
     "@deepseek-ai/schemastery": "~3.19.0 || ~3.20.0 || ~3.21.0"
   },

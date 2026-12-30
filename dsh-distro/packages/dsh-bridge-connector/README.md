@@ -8,7 +8,9 @@ Check the managed bridge connection using the active XWorkmate account.
 
 ## Showcase
 
-[Disconnected and health states](./docs/screenshots/README.md) · NEED_SCREENSHOT
+![Bridge Connector in the plugin manager](./docs/screenshots/overview.png)
+
+XWorkmate.app runtime · Desktop · isolated demo profile
 
 ## Features
 
@@ -20,7 +22,7 @@ Check the managed bridge connection using the active XWorkmate account.
 
 Check the active XWorkmate profile first. Do not register a bundled component twice.
 
-Requires the matching XWorkmate account workspace package.
+The host supplies the signed-in XWorkmate account service. The connector bundles the URL checks and redaction helpers it needs.
 
 ```sh
 dsh plugin add @ai-workspace-lab/dsh-bridge-connector
