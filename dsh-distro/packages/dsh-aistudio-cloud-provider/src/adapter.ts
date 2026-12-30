@@ -139,12 +139,18 @@ function buildVertexExpressBody(body: Record<string, unknown>): Record<string, u
   for (const msg of messages) {
     const role = typeof msg?.role === 'string' ? msg.role : 'user'
     const text = extractMessageText(msg?.content)
-    if (role === 'system') {
+    if (role === 'system' || role === 'developer') {
       if (text !== '') systemParts.push({ text })
       continue
     }
+    if (text === '') continue
     const vertexRole: 'user' | 'model' = role === 'assistant' ? 'model' : 'user'
-    contents.push({ role: vertexRole, parts: [{ text }] })
+    const prev = contents[contents.length - 1]
+    if (prev !== undefined && prev.role === vertexRole) {
+      prev.parts.push({ text })
+    } else {
+      contents.push({ role: vertexRole, parts: [{ text }] })
+    }
   }
 
   const generationConfig: Record<string, unknown> = {}
@@ -765,8 +771,8 @@ export class OllamaCloudAdapter extends LlmAdapter {
     signal: AbortSignal | undefined,
   ): Promise<Response> {
     let targetUrl = url
-    let requestBody: Record<string, unknown> = body
-    let wrapVertexStream = false
+    const requestBody: Record<string, unknown> = body
+    let allowVertexFallback = false
     const headers: Record<string, string> = {
       ...attributionHeaders(),
       ...(key === '' ? {} : { authorization: `Bearer ${key}` }),
@@ -784,12 +790,9 @@ export class OllamaCloudAdapter extends LlmAdapter {
         headers.authorization = `Bearer ${gatewayKey}`
         headers.accept = 'text/event-stream'
       } else {
-        // Path B: direct Vertex AI Express Mode SSE endpoint + OpenAI chunk wrapper
-        targetUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model.id)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key.trim())}`
-        delete headers.authorization
-        headers.accept = 'text/event-stream'
-        requestBody = buildVertexExpressBody(body)
-        wrapVertexStream = true
+        // Path B: Google now issues AQ.-prefixed keys for standard Google AI Studio too.
+        // Try generativelanguage.googleapis.com first; only fall back to Vertex Express SSE on 401.
+        allowVertexFallback = true
       }
     }
 
@@ -817,12 +820,25 @@ export class OllamaCloudAdapter extends LlmAdapter {
           body: JSON.stringify(requestBody),
           signal: controller.signal,
         })
+        if (allowVertexFallback && response.status === 401) {
+          await response.body?.cancel()
+          const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model.id)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key.trim())}`
+          const vertexHeaders: Record<string, string> = { ...headers, accept: 'text/event-stream' }
+          delete vertexHeaders.authorization
+          const fallbackRes = await this.fetchImpl(vertexUrl, {
+            method: 'POST',
+            headers: vertexHeaders,
+            body: JSON.stringify(buildVertexExpressBody(body)),
+            signal: controller.signal,
+          })
+          return fallbackRes.ok ? wrapVertexSseAsOpenAi(fallbackRes) : fallbackRes
+        }
         if (attempt < policy.maxRetries && isRetryableStatus(response.status)) {
           await response.body?.cancel()
           await wait(attempt)
           continue
         }
-        return wrapVertexStream && response.ok ? wrapVertexSseAsOpenAi(response) : response
+        return response
       } catch (error) {
         if (signal?.aborted === true) throw signal.reason ?? error
         if (timedOut) {

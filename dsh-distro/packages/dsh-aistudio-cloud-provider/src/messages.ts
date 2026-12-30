@@ -72,6 +72,18 @@ function toolArguments(raw: string): Record<string, unknown> {
   }
 }
 
+function normalizedToolArgumentsJson(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return raw
+    }
+  } catch {
+    // Fall through to empty JSON object so Gemini OpenAI-compat does not reject with 400 INVALID_ARGUMENT.
+  }
+  return '{}'
+}
+
 const normalizedParameterCache = new WeakMap<object, { value: unknown }>()
 
 function normalizedParameters(parameters: unknown): unknown {
@@ -265,8 +277,8 @@ export function buildChatMessages(options: GenerateOptions, images?: ImageMap): 
           calls.push({
             id: block.id,
             type: 'function',
-            function: { name: block.name, arguments: block.arguments },
-            ...(extra === undefined ? {} : { extra_content: extra }),
+            function: { name: block.name, arguments: normalizedToolArgumentsJson(block.arguments) },
+            extra_content: extra ?? { google: { thought_signature: 'skip_thought_signature_validator' } },
           })
         }
         const text = textOnly(message.content)

@@ -185,3 +185,34 @@ test('preserves and replays Google thought_signature extra_content on multi-turn
     google: { thought_signature: sig },
   })
 })
+
+test('normalizes malformed/empty tool_call arguments to {} and attaches skip_thought_signature_validator when signature is missing', () => {
+  clearThoughtSignatures()
+  const messages = buildChatMessages({
+    provider: 'google-aistudio',
+    model: 'gemini-helium',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'run tools' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool-call', id: 'call_bad_json', name: 'ping', arguments: '{broken' },
+          { type: 'tool-call', id: 'call_empty', name: 'ping', arguments: '' },
+          { type: 'tool-call', id: 'call_array', name: 'ping', arguments: '[1,2]' },
+          { type: 'tool-call', id: 'call_valid', name: 'ping', arguments: '{"k":"v"}' },
+        ],
+      },
+    ] as never,
+  })
+
+  const assistant = messages.find((m) => m.role === 'assistant')
+  assert.equal(assistant?.tool_calls?.[0]?.function.arguments, '{}')
+  assert.equal(assistant?.tool_calls?.[1]?.function.arguments, '{}')
+  assert.equal(assistant?.tool_calls?.[2]?.function.arguments, '{}')
+  assert.equal(assistant?.tool_calls?.[3]?.function.arguments, '{"k":"v"}')
+  for (const tc of assistant?.tool_calls ?? []) {
+    assert.deepEqual(tc.extra_content, {
+      google: { thought_signature: 'skip_thought_signature_validator' },
+    })
+  }
+})

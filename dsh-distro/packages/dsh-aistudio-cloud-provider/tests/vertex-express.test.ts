@@ -108,7 +108,64 @@ test('AQ.A... key routes through LiteLLM gateway (Path A) when gateway URL & key
   }
 })
 
-test('AQ.A... key routes directly to Vertex AI Express Mode (Path B) and translates SSE to OpenAI chunks when no gateway is set', async () => {
+test('AQ.A... key tries generativelanguage.googleapis.com first and succeeds without hitting aiplatform.googleapis.com', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aistudio-vertex-path-b-direct-'))
+  const prevUrl = process.env.LITELLM_BASE_URL
+  const prevGwUrl = process.env.XWORKMATE_LLM_GATEWAY_URL
+  const prevKey = process.env.DSH_LITELLM_KEY
+  const prevTenantKey = process.env.XWORKMATE_TENANT_VIRTUAL_KEY
+  delete process.env.LITELLM_BASE_URL
+  delete process.env.XWORKMATE_LLM_GATEWAY_URL
+  delete process.env.DSH_LITELLM_KEY
+  delete process.env.XWORKMATE_TENANT_VIRTUAL_KEY
+
+  const captured: Array<{ url: string; auth: string | null }> = []
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    captured.push({ url: String(input), auth: headers.get('authorization') })
+    return sseResponse([
+      'data: {"choices":[{"index":0,"delta":{"content":"Hello AI Studio AQ"}}]}\n\n',
+      'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n',
+    ])
+  }) as typeof fetch
+
+  try {
+    const adapter = new OllamaCloudAdapter({
+      config: () => resolveConfig({ transport: 'openai-chat' }),
+      resolveKey: async () => ({ key: 'AQ.Ab8RN6-mock-aistudio-key', source: 'env', label: 'default' }),
+      fetchImpl: fakeFetch,
+      recordRequest: () => {},
+      cooldownPath: join(dir, 'cooldowns.json'),
+      stickyPath: join(dir, 'sticky.json'),
+      quotaPath: join(dir, 'quotas.json'),
+    })
+
+    const chunks = await collectChunks(adapter.stream({
+      provider: 'google-aistudio',
+      model: 'gemini-helium',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
+    } as unknown as GenerateOptions))
+
+    assert.equal(captured.length, 1)
+    assert.ok(captured[0]?.url.includes('generativelanguage.googleapis.com'))
+    assert.equal(captured[0]?.auth, 'Bearer AQ.Ab8RN6-mock-aistudio-key')
+    const textDeltas = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+    assert.equal(textDeltas, 'Hello AI Studio AQ')
+  } finally {
+    if (prevUrl === undefined) delete process.env.LITELLM_BASE_URL
+    else process.env.LITELLM_BASE_URL = prevUrl
+    if (prevGwUrl === undefined) delete process.env.XWORKMATE_LLM_GATEWAY_URL
+    else process.env.XWORKMATE_LLM_GATEWAY_URL = prevGwUrl
+    if (prevKey === undefined) delete process.env.DSH_LITELLM_KEY
+    else process.env.DSH_LITELLM_KEY = prevKey
+    if (prevTenantKey === undefined) delete process.env.XWORKMATE_TENANT_VIRTUAL_KEY
+    else process.env.XWORKMATE_TENANT_VIRTUAL_KEY = prevTenantKey
+    await removeTempDir(dir)
+  }
+})
+
+test('AQ.A... key falls back to Vertex AI Express Mode SSE only when generativelanguage.googleapis.com returns 401', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aistudio-vertex-path-b-'))
   const prevUrl = process.env.LITELLM_BASE_URL
   const prevGwUrl = process.env.XWORKMATE_LLM_GATEWAY_URL
@@ -121,12 +178,16 @@ test('AQ.A... key routes directly to Vertex AI Express Mode (Path B) and transla
 
   const captured: Array<{ url: string; auth: string | null; body: Record<string, unknown> }> = []
   const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
     const headers = new Headers(init?.headers)
     captured.push({
-      url: String(input),
+      url,
       auth: headers.get('authorization'),
       body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
     })
+    if (url.includes('generativelanguage.googleapis.com')) {
+      return new Response('{"error":{"code":401,"message":"API keys not supported"}}', { status: 401 })
+    }
     return sseResponse([
       'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Hello "}]}}]}\n\n',
       'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Vertex Express!"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":4,"totalTokenCount":14}}\n\n',
@@ -149,22 +210,27 @@ test('AQ.A... key routes directly to Vertex AI Express Mode (Path B) and transla
       model: 'gemini-2.5-flash',
       messages: [
         { role: 'system', content: [{ type: 'text', text: 'Be concise.' }] },
+        { role: 'developer', content: [{ type: 'text', text: 'Use JSON.' }] },
+        { role: 'user', content: [{ type: 'text', text: '' }] },
         { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+        { role: 'user', content: [{ type: 'text', text: 'There' }] },
         { role: 'assistant', content: [{ type: 'text', text: 'Hello' }] },
         { role: 'user', content: [{ type: 'text', text: 'Next' }] },
       ],
     } as unknown as GenerateOptions
 
     const chunks = await collectChunks(adapter.stream(options))
-    assert.equal(captured.length, 1)
+    assert.equal(captured.length, 2)
+    assert.ok(captured[0]?.url.includes('generativelanguage.googleapis.com'))
+    assert.equal(captured[0]?.auth, 'Bearer AQ.Ab8RN6-mock-vertex-key')
     assert.equal(
-      captured[0]?.url,
+      captured[1]?.url,
       'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=AQ.Ab8RN6-mock-vertex-key',
     )
-    assert.equal(captured[0]?.auth, null)
-    assert.deepEqual(captured[0]?.body.systemInstruction, { parts: [{ text: 'Be concise.' }] })
-    assert.deepEqual(captured[0]?.body.contents, [
-      { role: 'user', parts: [{ text: 'Hi' }] },
+    assert.equal(captured[1]?.auth, null)
+    assert.deepEqual(captured[1]?.body.systemInstruction, { parts: [{ text: 'Be concise.\n\nUse JSON.' }] })
+    assert.deepEqual(captured[1]?.body.contents, [
+      { role: 'user', parts: [{ text: 'Hi' }, { text: 'There' }] },
       { role: 'model', parts: [{ text: 'Hello' }] },
       { role: 'user', parts: [{ text: 'Next' }] },
     ])
