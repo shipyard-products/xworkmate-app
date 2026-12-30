@@ -204,6 +204,15 @@ function computeSpaceCookiePrefix(spaceId, tenantScope) {
     : `__dshws_${safeSpaceId}__`
 }
 
+function parseCookiePair(rawPair) {
+  const str = String(rawPair || '')
+  const eqIdx = str.indexOf('=')
+  if (eqIdx <= 0) return null
+  const name = str.slice(0, eqIdx).trim()
+  const value = str.slice(eqIdx + 1).trim()
+  return name ? { name, value } : null
+}
+
 function extractChildCookies(cookieHeader, cookiePrefix) {
   const childCookies = []
   if (typeof cookieHeader === 'string' && cookiePrefix) {
@@ -1964,7 +1973,14 @@ export function apply(ctx, config = {}) {
           }
           const childOrigin = `http://127.0.0.1:${inst.port}`
           const cookiePrefix = computeSpaceCookiePrefix(spaceId, svc.tenantScope)
-          const childCookies = extractChildCookies(req.headers?.cookie, cookiePrefix)
+          const rawChildCookies = extractChildCookies(req.headers?.cookie, cookiePrefix)
+          const issuedCookies = inst._issuedCookies instanceof Map ? inst._issuedCookies : null
+          const childCookies = issuedCookies && issuedCookies.size > 0
+            ? rawChildCookies.filter((pair) => {
+              const parsed = parseCookiePair(pair)
+              return Boolean(parsed && issuedCookies.has(parsed.name))
+            })
+            : rawChildCookies
           let reqUrl
           try {
             reqUrl = new URL(req.url || upgradePath, 'http://localhost')
@@ -2074,18 +2090,42 @@ export function apply(ctx, config = {}) {
             }
             ensureSpaceUpgradeRoute(spaceId)
             const prefix = `/${name}/space-proxy/${encodeURIComponent(spaceId)}`
+            if (!m[2]) {
+              res.writeHead(302, {
+                location: `${prefix}/${url.search || ''}`,
+                'cache-control': 'no-store',
+              })
+              res.end()
+              return
+            }
             const cookiePrefix = computeSpaceCookiePrefix(spaceId, svc.tenantScope)
+            if (!(inst._issuedCookies instanceof Map)) inst._issuedCookies = new Map()
+            const issuedCookies = inst._issuedCookies
             const childCookies = extractChildCookies(req.headers.cookie, cookiePrefix)
             let upstreamPath = `${subPath}${url.search || ''}`
-            const hasChildAuth = childCookies.length > 0
-            if (req.method === 'GET' && subPath === '/' && !url.searchParams.has('token') && !hasChildAuth && inst.launchUrl) {
+            let forwardChildCookies = childCookies
+            let staleCookieNamesToExpire = []
+            const hasCurrentChildAuth = childCookies.some((pair) => {
+              const parsed = parseCookiePair(pair)
+              return Boolean(parsed && parsed.value && issuedCookies.get(parsed.name) === parsed.value)
+            })
+            if (req.method === 'GET' && subPath === '/' && !url.searchParams.has('token') && !hasCurrentChildAuth && inst.launchUrl) {
               try {
                 const launchTok = new URL(inst.launchUrl).searchParams.get('token')
                 if (launchTok) {
                   const sep = upstreamPath.includes('?') ? '&' : '?'
                   upstreamPath = `${upstreamPath}${sep}token=${encodeURIComponent(launchTok)}`
+                  forwardChildCookies = []
+                  staleCookieNamesToExpire = [...new Set(
+                    childCookies.map((pair) => parseCookiePair(pair)?.name).filter(Boolean),
+                  )]
                 }
               } catch {}
+            } else if (issuedCookies.size > 0) {
+              forwardChildCookies = childCookies.filter((pair) => {
+                const parsed = parseCookiePair(pair)
+                return Boolean(parsed && issuedCookies.has(parsed.name))
+              })
             }
             const childOrigin = `http://127.0.0.1:${inst.port}`
             const forwardHeaders = { ...req.headers }
@@ -2100,7 +2140,7 @@ export function apply(ctx, config = {}) {
             }
             forwardHeaders['accept-encoding'] = 'identity'
             delete forwardHeaders['content-length']
-            if (childCookies.length > 0) forwardHeaders.cookie = childCookies.join('; ')
+            if (forwardChildCookies.length > 0) forwardHeaders.cookie = forwardChildCookies.join('; ')
             else delete forwardHeaders.cookie
             await new Promise((resolveProxy) => {
               const proxyReq = http.request({
@@ -2123,16 +2163,41 @@ export function apply(ctx, config = {}) {
                     outHeaders.location = `${prefix}${loc}`
                   }
                 }
+                const mintedCookieNames = new Set()
+                const rewrittenSetCookies = []
                 if (outHeaders['set-cookie']) {
                   const cookies = Array.isArray(outHeaders['set-cookie']) ? outHeaders['set-cookie'] : [outHeaders['set-cookie']]
-                  outHeaders['set-cookie'] = cookies.map((c) => {
-                    let next = String(c).replace(/^\s*([^=;]+)=/, `${cookiePrefix}$1=`)
+                  for (const c of cookies) {
+                    const str = String(c)
+                    const parsed = parseCookiePair(str.split(';', 1)[0])
+                    const isClearing = !parsed?.value || /;\s*max-age\s*=\s*0(?:\s*;|$)/i.test(str)
+                    if (parsed) {
+                      if (isClearing) {
+                        issuedCookies.delete(parsed.name)
+                      } else {
+                        issuedCookies.set(parsed.name, parsed.value)
+                        mintedCookieNames.add(parsed.name)
+                      }
+                    }
+                    let next = str.replace(/^\s*([^=;]+)=/, `${cookiePrefix}$1=`)
                     next = next.replace(/;\s*domain=[^;]*/gi, '')
                     if (/;\s*path=/i.test(next)) next = next.replace(/;\s*path=[^;]*/i, `; Path=${prefix}/`)
                     else next += `; Path=${prefix}/`
                     if (!/;\s*samesite=/i.test(next)) next += '; SameSite=Lax'
-                    return next
-                  })
+                    rewrittenSetCookies.push(next)
+                  }
+                }
+                if (staleCookieNamesToExpire.length > 0) {
+                  for (const staleName of staleCookieNamesToExpire) {
+                    if (!mintedCookieNames.has(staleName)) {
+                      rewrittenSetCookies.push(
+                        `${cookiePrefix}${staleName}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=${prefix}/; HttpOnly; SameSite=Lax`,
+                      )
+                    }
+                  }
+                }
+                if (rewrittenSetCookies.length > 0) {
+                  outHeaders['set-cookie'] = rewrittenSetCookies
                 }
                 const ctype = String(outHeaders['content-type'] || '').toLowerCase()
                 if (ctype.includes('text/html')) {

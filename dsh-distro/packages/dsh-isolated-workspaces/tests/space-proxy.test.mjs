@@ -430,3 +430,132 @@ test('space-proxy rewrites DeepSeek Harness title and proxies WebSocket upgrades
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('space-proxy re-authenticates stale child cookies after restart, expires stale cookies, and normalizes missing trailing slash', async () => {
+  const { root, workspacesRoot, mainHome } = createTempEnv()
+  const prevEdition = process.env.XWORKMATE_RUNTIME_EDITION
+  const prevRoot = process.env.XWORKMATE_WORKSPACES_ROOT
+  process.env.XWORKMATE_RUNTIME_EDITION = 'desktop'
+  process.env.XWORKMATE_WORKSPACES_ROOT = workspacesRoot
+
+  const receivedRequests = []
+  const upstream = http.createServer((req, res) => {
+    receivedRequests.push({
+      method: req.method,
+      url: req.url,
+      cookie: req.headers.cookie || '',
+    })
+    if (req.url === '/?token=new-tok') {
+      res.writeHead(303, {
+        Location: '/',
+        'Set-Cookie': 'dsh-auth-newport=fresh-val; Path=/; HttpOnly',
+      })
+      res.end()
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end('<!doctype html><html><head><title>XWorkmate</title></head><body>ok</body></html>')
+  })
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  const { port } = upstream.address()
+
+  let routeHandler = null
+  let manager = null
+  const mockCtx = {
+    webServer: {
+      register(spec) {
+        routeHandler = spec.handler
+        return () => {}
+      },
+    },
+    tools: { register() { return () => {} } },
+    get(key) {
+      if (key === 'profileContext') return { home: mainHome }
+      return undefined
+    },
+    provide(name, value) {
+      if (name === 'workspacesManager') manager = value
+    },
+    on() { return () => {} },
+    emit() {},
+    logger: { info() {}, warn() {}, error() {} },
+  }
+
+  const dispose = apply(mockCtx, { autoStartKeepAlive: false })
+  try {
+    const spaceDir = join(workspacesRoot, 'default-workspace')
+    mkdirSync(spaceDir, { recursive: true })
+    manager.registry.create({
+      id: 'default-workspace',
+      name: '默认工作空间',
+      primaryDir: spaceDir,
+    })
+    manager.hostManager.instances.set('default-workspace', {
+      spaceId: 'default-workspace',
+      port,
+      launchUrl: `http://127.0.0.1:${port}/?token=new-tok`,
+    })
+
+    // Request 1: stale cookie from previous child port triggers fresh ?token= exchange without forwarding stale cookie
+    const req1 = await invokeHandler(routeHandler, {
+      url: '/dsh-isolated-workspaces/space-proxy/default-workspace/',
+      headers: {
+        cookie: '__dshws_default-workspace__dsh-auth-oldport=stale-val; dsh-auth-parent=keep-parent',
+      },
+    })
+    assert.equal(req1.status, 303)
+    assert.equal(req1.headers.location, '/dsh-isolated-workspaces/space-proxy/default-workspace/')
+    assert.equal(receivedRequests[0].url, '/?token=new-tok')
+    assert.equal(receivedRequests[0].cookie, '', 'stale child cookie must not be forwarded during token exchange')
+    const setCookies1 = req1.headers['set-cookie']
+    assert.ok(Array.isArray(setCookies1), 'set-cookie header must be an array')
+    assert.ok(
+      setCookies1.some((c) => /^__dshws_default-workspace__dsh-auth-newport=fresh-val\b/.test(c)),
+      'proxy must rewrite and return newly minted cookie',
+    )
+    assert.ok(
+      setCookies1.some(
+        (c) => /^__dshws_default-workspace__dsh-auth-oldport=;\s*Max-Age=0;\s*Expires=Thu, 01 Jan 1970 00:00:00 GMT;\s*Path=\/dsh-isolated-workspaces\/space-proxy\/default-workspace\/;\s*HttpOnly;\s*SameSite=Lax$/.test(c),
+      ),
+      'proxy must expire stale child cookie',
+    )
+
+    // Request 2: fresh minted cookie is accepted without ?token= (no redirect loop)
+    const req2 = await invokeHandler(routeHandler, {
+      url: '/dsh-isolated-workspaces/space-proxy/default-workspace/',
+      headers: {
+        cookie: '__dshws_default-workspace__dsh-auth-newport=fresh-val',
+      },
+    })
+    assert.equal(req2.status, 200)
+    assert.equal(receivedRequests[1].url, '/')
+    assert.equal(receivedRequests[1].cookie, 'dsh-auth-newport=fresh-val')
+
+    // Request 2b: stale cookie sent alongside fresh cookie on non-root request is filtered out
+    const req2b = await invokeHandler(routeHandler, {
+      url: '/dsh-isolated-workspaces/space-proxy/default-workspace/assets/app.js',
+      headers: {
+        cookie: '__dshws_default-workspace__dsh-auth-oldport=stale-val; __dshws_default-workspace__dsh-auth-newport=fresh-val',
+      },
+    })
+    assert.equal(req2b.status, 200)
+    assert.equal(receivedRequests[2].cookie, 'dsh-auth-newport=fresh-val')
+
+    // Request 3: missing trailing slash redirects 302 to trailing slash path with no-store
+    const req3 = await invokeHandler(routeHandler, {
+      url: '/dsh-isolated-workspaces/space-proxy/default-workspace',
+    })
+    assert.equal(req3.status, 302)
+    assert.equal(req3.headers.location, '/dsh-isolated-workspaces/space-proxy/default-workspace/')
+    assert.equal(req3.headers['cache-control'], 'no-store')
+  } finally {
+    if (typeof dispose === 'function') dispose()
+    upstream.closeAllConnections?.()
+    await new Promise((resolve) => upstream.close(resolve))
+    if (prevEdition === undefined) delete process.env.XWORKMATE_RUNTIME_EDITION
+    else process.env.XWORKMATE_RUNTIME_EDITION = prevEdition
+    if (prevRoot === undefined) delete process.env.XWORKMATE_WORKSPACES_ROOT
+    else process.env.XWORKMATE_WORKSPACES_ROOT = prevRoot
+    rmSync(root, { recursive: true, force: true })
+  }
+})
