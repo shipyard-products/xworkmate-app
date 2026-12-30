@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -564,6 +564,299 @@ test('HTTP API: export, import-template (object & raw YAML/MD), instantiate idem
     assert.ok(bFirst.json.space.primaryDir.includes(join('tenant-b', 'user-b')))
   } finally {
     await dispose()
+    if (prevRoot === undefined) delete process.env.XWORKMATE_WORKSPACES_ROOT
+    else process.env.XWORKMATE_WORKSPACES_ROOT = prevRoot
+    if (prevEdition === undefined) delete process.env.XWORKMATE_RUNTIME_EDITION
+    else process.env.XWORKMATE_RUNTIME_EDITION = prevEdition
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('POST /templates/instantiate: Cloud-Web nested createOpts & extraDirs escape, adversarial vectors, precedence, reuse gating, and input validation', async () => {
+  const { root, workspacesRoot, mainHome } = createTempEnv()
+  const prevRoot = process.env.XWORKMATE_WORKSPACES_ROOT
+  const prevEdition = process.env.XWORKMATE_RUNTIME_EDITION
+  process.env.XWORKMATE_WORKSPACES_ROOT = workspacesRoot
+  process.env.XWORKMATE_RUNTIME_EDITION = 'cloud-web'
+
+  const { ctx, getHandler } = createMockCtx(mainHome, { edition: 'cloud-web', authenticated: false })
+  const dispose = apply(ctx, { mainHome, autoStartKeepAlive: false })
+  try {
+    const handler = getHandler()
+    assert.ok(handler, 'webServer route handler should be registered')
+
+    const ssoA = { authenticated: true, tenantId: 'tenant-a', userId: 'user-a', edition: 'cloud-web' }
+    const tenantWorkspacesRoot = resolve(workspacesRoot, 'tenants', 'tenant-a', 'user-a', 'workspaces')
+    const validTenantDir = join(tenantWorkspacesRoot, 'valid-primary')
+    const validTenantDir2 = join(tenantWorkspacesRoot, 'valid-secondary')
+    const validExtraDir = join(tenantWorkspacesRoot, 'valid-extra')
+    const escapeDir = resolve(workspacesRoot, 'tenants', 'tenant-b', 'user-b', 'workspaces', 'escaped')
+    mkdirSync(tenantWorkspacesRoot, { recursive: true })
+    const symlinkOut = join(tenantWorkspacesRoot, 'link-out')
+    symlinkSync('/etc', symlinkOut)
+
+    const instantiate = (body) => invokeHandler(handler, {
+      method: 'POST',
+      url: '/dsh-isolated-workspaces/templates/instantiate',
+      ssoSession: ssoA,
+      body,
+    })
+
+    const assertEscape = async (body, label) => {
+      const res = await instantiate(body)
+      assert.equal(res.status, 403, `${label}: expected 403, got ${res.status} (${JSON.stringify(res.json)})`)
+      assert.equal(res.json?.code, 'path_escape_forbidden', `${label}: expected path_escape_forbidden`)
+    }
+
+    const assertInvalidInput = async (body, label) => {
+      const res = await instantiate(body)
+      assert.equal(res.status, 400, `${label}: expected 400, got ${res.status} (${JSON.stringify(res.json)})`)
+      assert.equal(res.json?.ok, false, `${label}: expected ok=false`)
+    }
+
+    // 1. Cloud-Web nested createOpts & extraDirs escape rejection (403 path_escape_forbidden).
+    const escapeCases = [
+      ['createOpts.primaryDir -> other tenant', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: escapeDir } }],
+      ['createOpts.primaryDir -> /etc/passwd', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: '/etc/passwd' } }],
+      ['createOpts.extraDirs with valid primaryDir', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: validTenantDir, extraDirs: [escapeDir] } }],
+      ['createOpts.extraDirs -> /etc/passwd (no primaryDir)', { scenarioId: 'sre-closed-loop', createOpts: { extraDirs: ['/etc/passwd'] } }],
+      ['createOpts.extraDirs -> other tenant (no primaryDir)', { scenarioId: 'sre-closed-loop', createOpts: { extraDirs: [escapeDir] } }],
+      ['top-level extraDirs -> other tenant', { scenarioId: 'sre-closed-loop', extraDirs: [escapeDir] }],
+      ['top-level extraDirs -> /etc/passwd', { scenarioId: 'sre-closed-loop', extraDirs: ['/etc/passwd'] }],
+    ]
+    for (const [label, payload] of escapeCases) {
+      await assertEscape(payload, label)
+    }
+
+    // 2. Adversarial escape vectors (relative traversal & symlink escape).
+    const adversarialCases = [
+      ['relative traversal ../../etc/passwd in createOpts.primaryDir', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: '../../etc/passwd' } }],
+      ['relative traversal sub/../../../etc/passwd in createOpts.primaryDir', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: 'sub/../../../etc/passwd' } }],
+      ['relative traversal ../../etc/passwd in createOpts.extraDirs', { scenarioId: 'sre-closed-loop', createOpts: { extraDirs: ['../../etc/passwd'] } }],
+      ['relative traversal sub/../../../etc/passwd in createOpts.extraDirs', { scenarioId: 'sre-closed-loop', createOpts: { extraDirs: ['sub/../../../etc/passwd'] } }],
+      ['symlink escape in createOpts.primaryDir', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: symlinkOut } }],
+      ['symlink child escape in createOpts.primaryDir', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: join(symlinkOut, 'passwd') } }],
+      ['symlink escape in createOpts.extraDirs', { scenarioId: 'sre-closed-loop', createOpts: { extraDirs: [symlinkOut] } }],
+      ['NUL byte in createOpts.primaryDir', { scenarioId: 'sre-closed-loop', createOpts: { primaryDir: '/etc/passwd\0' } }],
+    ]
+    for (const [label, payload] of adversarialCases) {
+      await assertEscape(payload, label)
+    }
+
+    // Zero filesystem side effects on rejected requests.
+    assert.equal(existsSync(escapeDir), false)
+    assert.equal(existsSync(validTenantDir), false)
+    assert.deepEqual(readdirSync(tenantWorkspacesRoot), ['link-out'])
+
+    // 3. Dual-supplied precedence & mixed-input rejection.
+    await assertEscape(
+      { scenarioId: 'daily-briefing-cron', primaryDir: validTenantDir, createOpts: { primaryDir: escapeDir } },
+      'valid body.primaryDir + escaping createOpts.primaryDir',
+    )
+    await assertEscape(
+      { scenarioId: 'daily-briefing-cron', primaryDir: escapeDir, createOpts: { primaryDir: validTenantDir } },
+      'escaping body.primaryDir + valid createOpts.primaryDir',
+    )
+    await assertEscape(
+      { scenarioId: 'daily-briefing-cron', extraDirs: [validExtraDir], createOpts: { extraDirs: [escapeDir] } },
+      'valid body.extraDirs + escaping createOpts.extraDirs',
+    )
+    assert.equal(existsSync(validTenantDir), false)
+    assert.equal(existsSync(validExtraDir), false)
+
+    const bothValid = await instantiate({
+      scenarioId: 'daily-briefing-cron',
+      autoStart: false,
+      primaryDir: validTenantDir,
+      createOpts: { primaryDir: validTenantDir2 },
+    })
+    assert.equal(bothValid.status, 200)
+    assert.equal(bothValid.json.ok, true)
+    assert.equal(bothValid.json.created, true)
+    assert.equal(realpathSync.native(bothValid.json.space.primaryDir), realpathSync.native(validTenantDir))
+
+    // 4. Existing-space reuse gating (403 path_escape_forbidden on subsequent instantiate).
+    const reuseEscapeCases = [
+      ['reuse with escaping createOpts.primaryDir', { scenarioId: 'daily-briefing-cron', createOpts: { primaryDir: escapeDir } }],
+      ['reuse with escaping createOpts.extraDirs', { scenarioId: 'daily-briefing-cron', createOpts: { extraDirs: [escapeDir] } }],
+      ['reuse with escaping top-level extraDirs', { scenarioId: 'daily-briefing-cron', extraDirs: ['/etc/passwd'] }],
+      ['reuse with escaping top-level primaryDir', { scenarioId: 'daily-briefing-cron', primaryDir: escapeDir }],
+    ]
+    for (const [label, payload] of reuseEscapeCases) {
+      await assertEscape(payload, label)
+    }
+
+    const validReuse = await instantiate({ scenarioId: 'daily-briefing-cron', autoStart: false })
+    assert.equal(validReuse.status, 200)
+    assert.equal(validReuse.json.created, false)
+    assert.equal(validReuse.json.space.id, bothValid.json.space.id)
+
+    // 5. Valid createOpts creation on Cloud-Web without top-level primaryDir/extraDirs.
+    const validCreateOpts = await instantiate({
+      scenarioId: 'multi-repo-pr-review',
+      autoStart: false,
+      createOpts: { primaryDir: validTenantDir2, extraDirs: [validExtraDir] },
+    })
+    assert.equal(validCreateOpts.status, 200)
+    assert.equal(validCreateOpts.json.ok, true)
+    assert.equal(validCreateOpts.json.created, true)
+    assert.equal(realpathSync.native(validCreateOpts.json.space.primaryDir), realpathSync.native(validTenantDir2))
+    assert.deepEqual(
+      validCreateOpts.json.space.extraDirs.map((d) => realpathSync.native(d)),
+      [realpathSync.native(validExtraDir)],
+    )
+
+    // 6. Malformed / non-string / blank inputs (400) vs omitted null / "" compatibility (200).
+    const malformedCases = [
+      ['createOpts as array', { scenarioId: 'finops-cost-governance', createOpts: [] }],
+      ['createOpts as string', { scenarioId: 'finops-cost-governance', createOpts: 'bad' }],
+      ['createOpts as number', { scenarioId: 'finops-cost-governance', createOpts: 123 }],
+      ['createOpts as boolean', { scenarioId: 'finops-cost-governance', createOpts: true }],
+      ['whitespace-only body.primaryDir', { scenarioId: 'finops-cost-governance', primaryDir: '   ' }],
+      ['whitespace-only createOpts.primaryDir', { scenarioId: 'finops-cost-governance', createOpts: { primaryDir: '   ' } }],
+      ['non-string body.primaryDir', { scenarioId: 'finops-cost-governance', primaryDir: 123 }],
+      ['non-string createOpts.primaryDir', { scenarioId: 'finops-cost-governance', createOpts: { primaryDir: 123 } }],
+      ['non-array body.extraDirs', { scenarioId: 'finops-cost-governance', extraDirs: '/etc/passwd' }],
+      ['non-array createOpts.extraDirs', { scenarioId: 'finops-cost-governance', createOpts: { extraDirs: '/etc/passwd' } }],
+      ['blank string in body.extraDirs', { scenarioId: 'finops-cost-governance', extraDirs: [''] }],
+      ['whitespace string in body.extraDirs', { scenarioId: 'finops-cost-governance', extraDirs: ['   '] }],
+      ['null element in body.extraDirs', { scenarioId: 'finops-cost-governance', extraDirs: [null] }],
+      ['number element in body.extraDirs', { scenarioId: 'finops-cost-governance', extraDirs: [123] }],
+      ['blank string in createOpts.extraDirs', { scenarioId: 'finops-cost-governance', createOpts: { extraDirs: [''] } }],
+      ['whitespace string in createOpts.extraDirs', { scenarioId: 'finops-cost-governance', createOpts: { extraDirs: ['   '] } }],
+      ['null element in createOpts.extraDirs', { scenarioId: 'finops-cost-governance', createOpts: { extraDirs: [null] } }],
+      ['number element in createOpts.extraDirs', { scenarioId: 'finops-cost-governance', createOpts: { extraDirs: [123] } }],
+    ]
+    for (const [label, payload] of malformedCases) {
+      await assertInvalidInput(payload, label)
+    }
+
+    // URL-scheme strings must be rejected with 400 invalid_path and zero disk side effects.
+    const urlSchemeCases = [
+      ['URL scheme in createOpts.primaryDir', { scenarioId: 'finops-cost-governance', createOpts: { primaryDir: 'file:///etc/passwd' } }],
+      ['URL scheme in createOpts.extraDirs', { scenarioId: 'finops-cost-governance', createOpts: { extraDirs: ['file:///etc/passwd'] } }],
+    ]
+    for (const [label, payload] of urlSchemeCases) {
+      const res = await instantiate(payload)
+      assert.equal(res.status, 400, `${label}: expected 400, got ${res.status} (${JSON.stringify(res.json)})`)
+      assert.equal(res.json?.ok, false, `${label}: expected ok=false`)
+      assert.equal(res.json?.code, 'invalid_path', `${label}: expected invalid_path`)
+    }
+    assert.equal(existsSync(join(tenantWorkspacesRoot, 'scenario-finops-cost-governance')), false)
+
+    const omittedTopNulls = await instantiate({
+      scenarioId: 'finops-cost-governance',
+      autoStart: false,
+      createOpts: null,
+      primaryDir: '',
+      extraDirs: null,
+    })
+    assert.equal(omittedTopNulls.status, 200)
+    assert.equal(omittedTopNulls.json.ok, true)
+    assert.equal(omittedTopNulls.json.created, true)
+
+    const omittedNestedNulls = await instantiate({
+      scenarioId: 'chaos-mesh-resilience-drill',
+      autoStart: false,
+      createOpts: { primaryDir: '', extraDirs: null },
+    })
+    assert.equal(omittedNestedNulls.status, 200)
+    assert.equal(omittedNestedNulls.json.ok, true)
+    assert.equal(omittedNestedNulls.json.created, true)
+  } finally {
+    await dispose()
+    if (prevRoot === undefined) delete process.env.XWORKMATE_WORKSPACES_ROOT
+    else process.env.XWORKMATE_WORKSPACES_ROOT = prevRoot
+    if (prevEdition === undefined) delete process.env.XWORKMATE_RUNTIME_EDITION
+    else process.env.XWORKMATE_RUNTIME_EDITION = prevEdition
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('POST /templates/instantiate: Desktop mode (enforceRoot === false) allows arbitrary local paths in createOpts', async () => {
+  const { root, mainHome } = createTempEnv()
+  const prevTenantId = process.env.XWORKMATE_TENANT_ID
+  const prevAccountId = process.env.XWORKMATE_ACCOUNT_ID
+  const prevRoot = process.env.XWORKMATE_WORKSPACES_ROOT
+  const prevEdition = process.env.XWORKMATE_RUNTIME_EDITION
+
+  delete process.env.XWORKMATE_TENANT_ID
+  delete process.env.XWORKMATE_ACCOUNT_ID
+  delete process.env.XWORKMATE_WORKSPACES_ROOT
+  process.env.XWORKMATE_RUNTIME_EDITION = 'desktop'
+
+  const { ctx, getHandler } = createMockCtx(mainHome, { edition: 'desktop', authenticated: false })
+  const dispose = apply(ctx, { mainHome, autoStartKeepAlive: false })
+  try {
+    const handler = getHandler()
+    assert.ok(handler, 'webServer route handler should be registered')
+
+    const arbitraryLocalDir = join(root, 'arbitrary-local', 'project-main')
+    const arbitraryExtraDir = join(root, 'arbitrary-local', 'project-extra')
+
+    const res = await invokeHandler(handler, {
+      method: 'POST',
+      url: '/dsh-isolated-workspaces/templates/instantiate',
+      body: {
+        scenarioId: 'sre-closed-loop',
+        autoStart: false,
+        createOpts: {
+          primaryDir: arbitraryLocalDir,
+          extraDirs: [arbitraryExtraDir],
+        },
+      },
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.json.ok, true)
+    assert.equal(res.json.created, true)
+    assert.equal(realpathSync.native(res.json.space.primaryDir), realpathSync.native(arbitraryLocalDir))
+    assert.deepEqual(
+      res.json.space.extraDirs.map((d) => realpathSync.native(d)),
+      [realpathSync.native(arbitraryExtraDir)],
+    )
+
+    // Malformed path inputs still reject with 400 in Desktop mode.
+    const badDesktop = await invokeHandler(handler, {
+      method: 'POST',
+      url: '/dsh-isolated-workspaces/templates/instantiate',
+      body: {
+        scenarioId: 'daily-briefing-cron',
+        createOpts: { primaryDir: '   ' },
+      },
+    })
+    assert.equal(badDesktop.status, 400)
+    assert.equal(badDesktop.json.ok, false)
+
+    // Desktop mode NUL byte paths must be rejected with 400 invalid_path and zero disk side effects.
+    const desktopRoot = join(root, 'desktop-nul-check')
+    const desktopNulCases = [
+      ['Desktop NUL byte in createOpts.primaryDir', { scenarioId: 'daily-briefing-cron', createOpts: { primaryDir: join(desktopRoot, 'bad\0dir') } }],
+      ['Desktop NUL byte in createOpts.extraDirs', { scenarioId: 'daily-briefing-cron', createOpts: { extraDirs: [join(desktopRoot, 'bad\0dir')] } }],
+    ]
+    for (const [label, payload] of desktopNulCases) {
+      const nulRes = await invokeHandler(handler, {
+        method: 'POST',
+        url: '/dsh-isolated-workspaces/templates/instantiate',
+        body: payload,
+      })
+      assert.equal(nulRes.status, 400, `${label}: expected 400, got ${nulRes.status} (${JSON.stringify(nulRes.json)})`)
+      assert.equal(nulRes.json?.ok, false, `${label}: expected ok=false`)
+      assert.equal(nulRes.json?.code, 'invalid_path', `${label}: expected invalid_path`)
+    }
+    assert.equal(existsSync(desktopRoot), false)
+    const spacesAfterDesktop = await invokeHandler(handler, {
+      method: 'GET',
+      url: '/dsh-isolated-workspaces/spaces',
+    })
+    assert.equal(spacesAfterDesktop.status, 200)
+    assert.equal(spacesAfterDesktop.json.spaces.length, 1)
+    assert.equal(spacesAfterDesktop.json.spaces[0].scenarioId, 'sre-closed-loop')
+  } finally {
+    await dispose()
+    if (prevTenantId === undefined) delete process.env.XWORKMATE_TENANT_ID
+    else process.env.XWORKMATE_TENANT_ID = prevTenantId
+    if (prevAccountId === undefined) delete process.env.XWORKMATE_ACCOUNT_ID
+    else process.env.XWORKMATE_ACCOUNT_ID = prevAccountId
     if (prevRoot === undefined) delete process.env.XWORKMATE_WORKSPACES_ROOT
     else process.env.XWORKMATE_WORKSPACES_ROOT = prevRoot
     if (prevEdition === undefined) delete process.env.XWORKMATE_RUNTIME_EDITION

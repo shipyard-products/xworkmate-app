@@ -2121,6 +2121,76 @@ export function apply(ctx, config = {}) {
               }
             }
 
+            const isPlainObject = (val) => {
+              if (val === null || typeof val !== 'object' || Array.isArray(val)) return false
+              const proto = Object.getPrototypeOf(val)
+              return proto === Object.prototype || proto === null
+            }
+
+            const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//
+
+            const validateDirString = (val, fieldName) => {
+              if (typeof val !== 'string' || val.trim() === '') {
+                throw httpError(400, 'invalid_path', `${fieldName} must be a non-empty string`)
+              }
+              if (URL_SCHEME_RE.test(val.trim())) {
+                throw httpError(400, 'invalid_path', `${fieldName} must not be a URL`)
+              }
+              return val
+            }
+
+            const validateOptionalDir = (val, fieldName) => {
+              if (val === undefined || val === null || val === '') return ''
+              return validateDirString(val, fieldName)
+            }
+
+            const validateOptionalExtraDirs = (val, fieldName) => {
+              if (val === undefined || val === null) return null
+              if (!Array.isArray(val)) {
+                throw httpError(400, 'invalid_path', `${fieldName} must be an array of non-empty strings`)
+              }
+              for (const elem of val) {
+                validateDirString(elem, `${fieldName} entries`)
+              }
+              return val
+            }
+
+            const assertSafeDesktopDir = (rawDir, fieldName) => {
+              if (rawDir.includes('\0')) {
+                throw httpError(400, 'invalid_path', `${fieldName} must not contain NUL bytes`)
+              }
+            }
+
+            if (body.createOpts !== undefined && body.createOpts !== null && !isPlainObject(body.createOpts)) {
+              throw httpError(400, 'invalid_input', 'createOpts must be a plain object')
+            }
+            const createOpts = body.createOpts ?? null
+
+            const topPrimaryDir = validateOptionalDir(body.primaryDir, 'primaryDir')
+            const topExtraDirs = validateOptionalExtraDirs(body.extraDirs, 'extraDirs')
+            const nestedPrimaryDir = validateOptionalDir(createOpts?.primaryDir, 'createOpts.primaryDir')
+            const nestedExtraDirs = validateOptionalExtraDirs(createOpts?.extraDirs, 'createOpts.extraDirs')
+
+            if (enforceRoot) {
+              if (topPrimaryDir) assertTenantDir(topPrimaryDir)
+              if (topExtraDirs) {
+                for (const d of topExtraDirs) assertTenantDir(d)
+              }
+              if (nestedPrimaryDir) assertTenantDir(nestedPrimaryDir)
+              if (nestedExtraDirs) {
+                for (const d of nestedExtraDirs) assertTenantDir(d)
+              }
+            } else {
+              if (topPrimaryDir) assertSafeDesktopDir(topPrimaryDir, 'primaryDir')
+              if (topExtraDirs) {
+                for (const d of topExtraDirs) assertSafeDesktopDir(d, 'extraDirs')
+              }
+              if (nestedPrimaryDir) assertSafeDesktopDir(nestedPrimaryDir, 'createOpts.primaryDir')
+              if (nestedExtraDirs) {
+                for (const d of nestedExtraDirs) assertSafeDesktopDir(d, 'createOpts.extraDirs')
+              }
+            }
+
             const scenarioId = String(body.scenarioId || resolvedTpl.scenarioId || resolvedTpl.id || slugifyTemplateId(resolvedTpl.name)).trim()
             const portableTemplate = scenarioToWorkspaceTemplate({ ...resolvedTpl, id: scenarioId, env: {} })
             const activeSpaces = svc.registry.list({ includeArchived: false })
@@ -2131,16 +2201,16 @@ export function apply(ctx, config = {}) {
 
             if (!space) {
               const safeSlug = slugifyTemplateId(scenarioId)
-              const targetPrimaryDir = body.primaryDir
-                ? assertTenantDir(body.primaryDir)
+              const requestedPrimaryDir = topPrimaryDir || nestedPrimaryDir || ''
+              const targetPrimaryDir = requestedPrimaryDir
+                ? assertTenantDir(requestedPrimaryDir)
                 : assertTenantDir(
                     enforceRoot
                       ? path.join(svc.tenantScope.workspacesRoot, `scenario-${safeSlug}`)
                       : path.join(svc.registry.mainHome, 'workspaces', `scenario-${safeSlug}`),
                   )
-              const extraDirs = Array.isArray(body.extraDirs)
-                ? body.extraDirs.map((d) => assertTenantDir(d))
-                : []
+              const requestedExtraDirs = topExtraDirs ?? nestedExtraDirs ?? []
+              const extraDirs = requestedExtraDirs.map((d) => assertTenantDir(d))
               fs.mkdirSync(targetPrimaryDir, { recursive: true })
               for (const d of extraDirs) fs.mkdirSync(d, { recursive: true })
 
@@ -2169,9 +2239,6 @@ export function apply(ctx, config = {}) {
               } catch (err) {
                 ctx.logger?.warn?.('[%s] instantiate generateSpaceProfile skipped for %s: %s', name, space.id, err?.message || err)
               }
-            } else if (body.primaryDir && enforceRoot) {
-              // Still enforce tenant root boundary even if reusing an existing space.
-              assertTenantDir(body.primaryDir)
             }
 
             try {
