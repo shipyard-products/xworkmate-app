@@ -1,0 +1,17 @@
+{
+  "name": "@ai-workspace-lab/dsh-browser-use-bundle",
+  "repo": "https://github.com/shipyard-products/xworkmate-app",
+  "category": "Workbench",
+  "edition": "Desktop + Cloud-Web",
+  "dshVersion": "0.4.0-rc.1",
+  "distro": "XWorkmate v1.2.7",
+  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "compliance": [
+    "No-Anthropic"
+  ],
+  "homepage": "https://xworktech.com/products/xworkmate/",
+  "screenshots": [
+    "https://raw.githubusercontent.com/shipyard-products/xworkmate-app/main/dsh-distro/packages/dsh-browser-use-bundle/docs/screenshots/overview.png"
+  ],
+  "directory": "dsh-distro/packages/dsh-browser-use-bundle"
+}
