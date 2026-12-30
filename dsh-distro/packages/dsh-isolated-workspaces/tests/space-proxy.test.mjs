@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import http from 'node:http'
+import net from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -216,6 +217,211 @@ test('space-proxy enforces existence/running checks, exchanges child launch toke
     assert.equal(redirRes.headers.location, '/dsh-isolated-workspaces/space-proxy/default-workspace/dashboard?tab=1')
   } finally {
     if (typeof dispose === 'function') dispose()
+    upstream.closeAllConnections?.()
+    await new Promise((resolve) => upstream.close(resolve))
+    if (prevEdition === undefined) delete process.env.XWORKMATE_RUNTIME_EDITION
+    else process.env.XWORKMATE_RUNTIME_EDITION = prevEdition
+    if (prevRoot === undefined) delete process.env.XWORKMATE_WORKSPACES_ROOT
+    else process.env.XWORKMATE_WORKSPACES_ROOT = prevRoot
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('space-proxy rewrites DeepSeek Harness title and proxies WebSocket upgrades with header/cookie isolation', async () => {
+  const { root, workspacesRoot, mainHome } = createTempEnv()
+  const prevEdition = process.env.XWORKMATE_RUNTIME_EDITION
+  const prevRoot = process.env.XWORKMATE_WORKSPACES_ROOT
+  process.env.XWORKMATE_RUNTIME_EDITION = 'desktop'
+  process.env.XWORKMATE_WORKSPACES_ROOT = workspacesRoot
+
+  const receivedUpgrades = []
+  const upstreamSockets = new Set()
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    res.end('<!doctype html><html><head><title>DeepSeek Harness</title></head><body>ok</body></html>')
+  })
+  upstream.on('upgrade', (req, socket) => {
+    upstreamSockets.add(socket)
+    socket.on('close', () => upstreamSockets.delete(socket))
+    receivedUpgrades.push({
+      url: req.url,
+      host: req.headers.host || '',
+      origin: req.headers.origin || '',
+      referer: req.headers.referer || '',
+      cookie: req.headers.cookie || '',
+      upgrade: req.headers.upgrade || '',
+      connection: req.headers.connection || '',
+      wsKey: req.headers['sec-websocket-key'] || '',
+      wsVersion: req.headers['sec-websocket-version'] || '',
+      wsProto: req.headers['sec-websocket-protocol'] || '',
+    })
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n'
+      + 'Upgrade: websocket\r\n'
+      + 'Connection: Upgrade\r\n'
+      + 'Sec-WebSocket-Accept: test-accept\r\n'
+      + '\r\n',
+    )
+    socket.on('data', (chunk) => socket.write(chunk))
+    socket.on('end', () => socket.end())
+  })
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  const { port } = upstream.address()
+
+  let routeHandler = null
+  const upgradeRoutes = new Map()
+  let manager = null
+  const mockCtx = {
+    webServer: {
+      register(spec) {
+        routeHandler = spec.handler
+        return () => {}
+      },
+      registerUpgrade(spec) {
+        assert.equal(spec.auth, 'required')
+        upgradeRoutes.set(spec.path, spec.handler)
+        return () => { upgradeRoutes.delete(spec.path) }
+      },
+    },
+    tools: { register() { return () => {} } },
+    get(key) {
+      if (key === 'profileContext') return { home: mainHome }
+      return undefined
+    },
+    provide(name, value) {
+      if (name === 'workspacesManager') manager = value
+    },
+    on() { return () => {} },
+    emit() {},
+    logger: { info() {}, warn() {}, error() {} },
+  }
+
+  const dispose = apply(mockCtx, { autoStartKeepAlive: false })
+  let clientServer = null
+  const clientSockets = new Set()
+  try {
+    const spaceDir = join(workspacesRoot, 'default-workspace')
+    mkdirSync(spaceDir, { recursive: true })
+    manager.registry.create({
+      id: 'default-workspace',
+      name: '默认工作空间',
+      primaryDir: spaceDir,
+    })
+    manager.hostManager.instances.set('default-workspace', {
+      spaceId: 'default-workspace',
+      port,
+      launchUrl: `http://127.0.0.1:${port}/?token=test-tok`,
+    })
+
+    // 1. HTML title rewritten from DeepSeek Harness to XWorkmate
+    const htmlRes = await invokeHandler(routeHandler, {
+      url: '/dsh-isolated-workspaces/space-proxy/default-workspace/',
+    })
+    assert.equal(htmlRes.status, 200)
+    assert.ok(htmlRes.text.includes('<title>XWorkmate</title>'))
+    assert.ok(!htmlRes.text.includes('DeepSeek Harness'))
+
+    const wsPath = '/dsh-isolated-workspaces/space-proxy/default-workspace/api/remote.mux'
+    const upgradeHandler = upgradeRoutes.get(wsPath)
+    assert.equal(typeof upgradeHandler, 'function', 'WS upgrade route must be registered')
+
+    // 2. Real TCP loopback socket pair tests 101 handshake, header/cookie rewrite, and bidirectional echo
+    clientServer = http.createServer()
+    clientServer.on('upgrade', (req, socket, head) => {
+      clientSockets.add(socket)
+      socket.on('close', () => clientSockets.delete(socket))
+      void upgradeHandler(req, socket, head)
+    })
+    await new Promise((resolve) => clientServer.listen(0, '127.0.0.1', resolve))
+    const proxyPort = clientServer.address().port
+
+    // 2a. Cross-site upgrade attempt must be rejected with 403
+    const crossSiteResp = await new Promise((resolve, reject) => {
+      const sock = net.connect(proxyPort, '127.0.0.1', () => {
+        sock.write(
+          `GET ${wsPath} HTTP/1.1\r\n`
+          + 'Host: xworkmate-cloud.svc.plus\r\n'
+          + 'Origin: https://evil.example\r\n'
+          + 'Sec-Fetch-Site: cross-site\r\n'
+          + 'Upgrade: websocket\r\n'
+          + 'Connection: Upgrade\r\n'
+          + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+          + 'Sec-WebSocket-Version: 13\r\n\r\n',
+        )
+      })
+      const chunks = []
+      sock.on('data', (c) => chunks.push(c))
+      sock.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+      sock.on('error', reject)
+    })
+    assert.match(crossSiteResp, /^HTTP\/1\.1 403 Forbidden\r\n/)
+    assert.equal(receivedUpgrades.length, 0)
+
+    // 2b. Same-origin upgrade succeeds with 101, child-only cookie, rewritten Host/Origin/Referer, and echoes data
+    const echoResult = await new Promise((resolve, reject) => {
+      const sock = net.connect(proxyPort, '127.0.0.1', () => {
+        sock.write(
+          `GET ${wsPath}?v=1 HTTP/1.1\r\n`
+          + 'Host: xworkmate-cloud.svc.plus\r\n'
+          + 'Origin: https://xworkmate-cloud.svc.plus\r\n'
+          + 'Referer: https://xworkmate-cloud.svc.plus/dsh-isolated-workspaces/space-proxy/default-workspace/chat?a=1\r\n'
+          + 'Cookie: dsh-auth-4312=parent-session; xc_session=parent-sso; __dshws_default-workspace__dsh-auth-4312=child-session\r\n'
+          + 'Upgrade: websocket\r\n'
+          + 'Connection: Upgrade\r\n'
+          + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+          + 'Sec-WebSocket-Version: 13\r\n'
+          + 'Sec-WebSocket-Protocol: mux-v1\r\n\r\n',
+        )
+      })
+      let headerBuf = ''
+      let upgraded = false
+      let echoed = ''
+      sock.on('data', (chunk) => {
+        if (!upgraded) {
+          headerBuf += chunk.toString('utf8')
+          const idx = headerBuf.indexOf('\r\n\r\n')
+          if (idx >= 0) {
+            upgraded = true
+            const headLine = headerBuf.slice(0, idx)
+            const rest = headerBuf.slice(idx + 4)
+            if (rest) echoed += rest
+            sock.write('ping-mux')
+            headerBuf = headLine
+          }
+        } else {
+          echoed += chunk.toString('utf8')
+          if (echoed.includes('ping-mux')) {
+            sock.destroy()
+            resolve({ headers: headerBuf, echoed })
+          }
+        }
+      })
+      sock.on('error', reject)
+    })
+
+    assert.match(echoResult.headers, /^HTTP\/1\.1 101 Switching Protocols\r\n/)
+    assert.equal(echoResult.echoed, 'ping-mux')
+    assert.equal(receivedUpgrades.length, 1)
+    assert.equal(receivedUpgrades[0].url, '/api/remote.mux?v=1')
+    assert.equal(receivedUpgrades[0].host, `127.0.0.1:${port}`)
+    assert.equal(receivedUpgrades[0].origin, `http://127.0.0.1:${port}`)
+    assert.equal(receivedUpgrades[0].referer, `http://127.0.0.1:${port}/chat?a=1`)
+    assert.equal(receivedUpgrades[0].cookie, 'dsh-auth-4312=child-session', 'parent cookies must never leak on WS upgrade')
+    assert.equal(receivedUpgrades[0].wsKey, 'dGhlIHNhbXBsZSBub25jZQ==')
+    assert.equal(receivedUpgrades[0].wsVersion, '13')
+    assert.equal(receivedUpgrades[0].wsProto, 'mux-v1')
+
+    // Dispose removes registered upgrade routes
+    if (typeof dispose === 'function') dispose()
+    assert.equal(upgradeRoutes.size, 0)
+  } finally {
+    for (const s of clientSockets) s.destroy()
+    for (const s of upstreamSockets) s.destroy()
+    if (clientServer) {
+      clientServer.closeAllConnections?.()
+      await new Promise((resolve) => clientServer.close(resolve))
+    }
+    upstream.closeAllConnections?.()
     await new Promise((resolve) => upstream.close(resolve))
     if (prevEdition === undefined) delete process.env.XWORKMATE_RUNTIME_EDITION
     else process.env.XWORKMATE_RUNTIME_EDITION = prevEdition

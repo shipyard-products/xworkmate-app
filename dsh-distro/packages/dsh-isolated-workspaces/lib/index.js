@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -193,6 +194,55 @@ function sendJson(res, status, payload) {
     'cache-control': 'no-store',
   })
   res.end(body)
+}
+
+function computeSpaceCookiePrefix(spaceId, tenantScope) {
+  const safeSpaceId = String(spaceId || '').replace(/[^a-zA-Z0-9_-]/g, '_')
+  const scopeKey = tenantScope?.scopeKey
+  return (tenantScope?.enforceRoot || scopeKey) && scopeKey
+    ? `__dshws_${createHash('sha256').update(String(scopeKey)).digest('hex').slice(0, 12)}_${safeSpaceId}__`
+    : `__dshws_${safeSpaceId}__`
+}
+
+function extractChildCookies(cookieHeader, cookiePrefix) {
+  const childCookies = []
+  if (typeof cookieHeader === 'string' && cookiePrefix) {
+    for (const part of cookieHeader.split(';')) {
+      const trimmed = part.trim()
+      if (trimmed.startsWith(cookiePrefix)) {
+        childCookies.push(trimmed.slice(cookiePrefix.length))
+      }
+    }
+  }
+  return childCookies
+}
+
+function rewriteSpaceReferer(referer, prefix, childOrigin) {
+  if (typeof referer !== 'string') return undefined
+  try {
+    const refUrl = new URL(referer)
+    const refPath = refUrl.pathname.startsWith(prefix)
+      ? (refUrl.pathname.slice(prefix.length) || '/')
+      : '/'
+    return `${childOrigin}${refPath}${refUrl.search || ''}`
+  } catch {
+    return undefined
+  }
+}
+
+function sanitizeHeaderValue(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, '').trim()
+}
+
+function writeUpgradeHttpError(socket, status, reason) {
+  if (!socket || socket.destroyed || socket.writableEnded) return
+  const body = String(reason || 'Error').toLowerCase()
+  const resp = `HTTP/1.1 ${String(status)} ${reason}\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${String(Buffer.byteLength(body))}\r\n\r\n${body}`
+  try {
+    socket.end(resp)
+  } catch {
+    try { socket.destroy() } catch {}
+  }
 }
 
 /**
@@ -1871,6 +1921,126 @@ export function apply(ctx, config = {}) {
       })
     })
 
+    const spaceUpgradeDisposers = new Map()
+    disposers.push(() => {
+      for (const off of spaceUpgradeDisposers.values()) {
+        try { off() } catch {}
+      }
+      spaceUpgradeDisposers.clear()
+    })
+
+    function ensureSpaceUpgradeRoute(spaceId) {
+      if (!spaceId || typeof ctx.webServer?.registerUpgrade !== 'function') return
+      const prefix = `/${name}/space-proxy/${encodeURIComponent(spaceId)}`
+      const upgradePath = `${prefix}/api/remote.mux`
+      if (spaceUpgradeDisposers.has(upgradePath)) return
+      const off = ctx.webServer.registerUpgrade({
+        path: upgradePath,
+        auth: 'required',
+        handler: async (req, socket, head) => {
+          if (req.headers?.['sec-fetch-site'] === 'cross-site') {
+            writeUpgradeHttpError(socket, 403, 'Forbidden')
+            return
+          }
+          let svc
+          try {
+            svc = await resolveTenantServices(req)
+          } catch (err) {
+            const status = err?.statusCode ?? err?.status
+            if (status === 401) writeUpgradeHttpError(socket, 401, 'Unauthorized')
+            else if (status === 403) writeUpgradeHttpError(socket, 403, 'Forbidden')
+            else writeUpgradeHttpError(socket, 500, 'Internal Server Error')
+            return
+          }
+          const sp = svc.registry.get(spaceId)
+          if (!sp || sp.archived) {
+            writeUpgradeHttpError(socket, 404, 'Not Found')
+            return
+          }
+          const inst = svc.hostManager.instances.get(spaceId)
+          if (!inst || !inst.port) {
+            writeUpgradeHttpError(socket, 503, 'Service Unavailable')
+            return
+          }
+          const childOrigin = `http://127.0.0.1:${inst.port}`
+          const cookiePrefix = computeSpaceCookiePrefix(spaceId, svc.tenantScope)
+          const childCookies = extractChildCookies(req.headers?.cookie, cookiePrefix)
+          let reqUrl
+          try {
+            reqUrl = new URL(req.url || upgradePath, 'http://localhost')
+          } catch {
+            writeUpgradeHttpError(socket, 400, 'Bad Request')
+            return
+          }
+          const upstreamTarget = `/api/remote.mux${reqUrl.search || ''}`
+          const lines = [
+            `GET ${upstreamTarget} HTTP/1.1`,
+            `Host: 127.0.0.1:${inst.port}`,
+            `Origin: ${childOrigin}`,
+            `Upgrade: ${sanitizeHeaderValue(req.headers?.upgrade || 'websocket')}`,
+            'Connection: Upgrade',
+          ]
+          const rewrittenReferer = rewriteSpaceReferer(req.headers?.referer, prefix, childOrigin)
+          if (rewrittenReferer) lines.push(`Referer: ${sanitizeHeaderValue(rewrittenReferer)}`)
+          for (const [hdrName, label] of [
+            ['sec-websocket-key', 'Sec-WebSocket-Key'],
+            ['sec-websocket-version', 'Sec-WebSocket-Version'],
+            ['sec-websocket-protocol', 'Sec-WebSocket-Protocol'],
+            ['sec-websocket-extensions', 'Sec-WebSocket-Extensions'],
+            ['user-agent', 'User-Agent'],
+          ]) {
+            const val = req.headers?.[hdrName]
+            if (val !== undefined && val !== '') {
+              lines.push(`${label}: ${sanitizeHeaderValue(Array.isArray(val) ? val.join(', ') : val)}`)
+            }
+          }
+          if (childCookies.length > 0) {
+            lines.push(`Cookie: ${sanitizeHeaderValue(childCookies.join('; '))}`)
+          }
+
+          const upstream = net.connect({ host: '127.0.0.1', port: inst.port })
+          let connected = false
+          const cleanupBoth = () => {
+            if (!upstream.destroyed) upstream.destroy()
+            if (!socket.destroyed) socket.destroy()
+          }
+          upstream.once('connect', () => {
+            connected = true
+            if (socket.destroyed) {
+              upstream.destroy()
+              return
+            }
+            upstream.write(`${lines.join('\r\n')}\r\n\r\n`)
+            if (head && head.length > 0) upstream.write(head)
+            upstream.pipe(socket)
+            socket.pipe(upstream)
+          })
+          upstream.on('error', () => {
+            if (!connected) writeUpgradeHttpError(socket, 502, 'Bad Gateway')
+            else if (!socket.destroyed) socket.destroy()
+          })
+          upstream.on('close', () => {
+            if (!socket.destroyed) socket.destroy()
+          })
+          socket.on('error', () => {
+            if (!upstream.destroyed) upstream.destroy()
+          })
+          socket.on('close', () => {
+            if (!upstream.destroyed) upstream.destroy()
+          })
+          if (socket.destroyed) cleanupBoth()
+        },
+      })
+      if (typeof off === 'function') spaceUpgradeDisposers.set(upgradePath, off)
+    }
+
+    try {
+      ensureSpaceUpgradeRoute('default-workspace')
+      for (const sp of registry.list({ includeArchived: false })) {
+        if (sp?.id) ensureSpaceUpgradeRoute(sp.id)
+      }
+    } catch {}
+
     attempt('注册主控 HTTP 路由', () => ctx.webServer.register({
       kind: 'prefix',
       auth: 'required',
@@ -1902,21 +2072,10 @@ export function apply(ctx, config = {}) {
             if (!inst || !inst.port) {
               return sendJson(res, 503, { ok: false, error: '工作空间尚未启动，请返回重新启动' })
             }
+            ensureSpaceUpgradeRoute(spaceId)
             const prefix = `/${name}/space-proxy/${encodeURIComponent(spaceId)}`
-            const safeSpaceId = spaceId.replace(/[^a-zA-Z0-9_-]/g, '_')
-            const scopeKey = svc.tenantScope?.scopeKey
-            const cookiePrefix = (svc.tenantScope?.enforceRoot || scopeKey) && scopeKey
-              ? `__dshws_${createHash('sha256').update(String(scopeKey)).digest('hex').slice(0, 12)}_${safeSpaceId}__`
-              : `__dshws_${safeSpaceId}__`
-            const childCookies = []
-            if (typeof req.headers.cookie === 'string') {
-              for (const part of req.headers.cookie.split(';')) {
-                const trimmed = part.trim()
-                if (trimmed.startsWith(cookiePrefix)) {
-                  childCookies.push(trimmed.slice(cookiePrefix.length))
-                }
-              }
-            }
+            const cookiePrefix = computeSpaceCookiePrefix(spaceId, svc.tenantScope)
+            const childCookies = extractChildCookies(req.headers.cookie, cookiePrefix)
             let upstreamPath = `${subPath}${url.search || ''}`
             const hasChildAuth = childCookies.length > 0
             if (req.method === 'GET' && subPath === '/' && !url.searchParams.has('token') && !hasChildAuth && inst.launchUrl) {
@@ -1935,15 +2094,9 @@ export function apply(ctx, config = {}) {
               forwardHeaders.origin = childOrigin
             }
             if (typeof forwardHeaders.referer === 'string') {
-              try {
-                const refUrl = new URL(forwardHeaders.referer)
-                const refPath = refUrl.pathname.startsWith(prefix)
-                  ? (refUrl.pathname.slice(prefix.length) || '/')
-                  : '/'
-                forwardHeaders.referer = `${childOrigin}${refPath}${refUrl.search || ''}`
-              } catch {
-                delete forwardHeaders.referer
-              }
+              const rewrittenRef = rewriteSpaceReferer(forwardHeaders.referer, prefix, childOrigin)
+              if (rewrittenRef) forwardHeaders.referer = rewrittenRef
+              else delete forwardHeaders.referer
             }
             forwardHeaders['accept-encoding'] = 'identity'
             delete forwardHeaders['content-length']
@@ -1990,6 +2143,7 @@ export function apply(ctx, config = {}) {
                     const escapedPrefix = JSON.stringify(prefix)
                     const shim = `<base href="${prefix}/"><script>(function(){var P=${escapedPrefix};function rw(u){if(typeof u==='string'&&u.startsWith('/')&&!u.startsWith('//')&&!u.startsWith(P+'/'))return P+u;return u;}var of=window.fetch;if(of)window.fetch=function(i,n){if(typeof i==='string')return of.call(this,rw(i),n);if(i&&typeof i==='object'&&typeof i.url==='string'){try{var pu=new URL(i.url,location.href);if(pu.origin===location.origin&&pu.pathname.startsWith('/')&&!pu.pathname.startsWith(P+'/'))return of.call(this,new Request(P+pu.pathname+pu.search,i),n);}catch(e){}}return of.call(this,i,n);};var OE=window.EventSource;if(OE){window.EventSource=function(u,c){return new OE(rw(u),c);};window.EventSource.prototype=OE.prototype;}var OW=window.WebSocket;if(OW){window.WebSocket=function(u,p){try{var wu=new URL(u,location.href);if((wu.protocol==='ws:'||wu.protocol==='wss:')&&wu.host===location.host&&wu.pathname.startsWith('/')&&!wu.pathname.startsWith(P+'/'))u=wu.protocol+'//'+wu.host+P+wu.pathname+wu.search;}catch(e){}return p!==undefined?new OW(u,p):new OW(u);};window.WebSocket.prototype=OW.prototype;}})();</script>`
                     html = html.replace(/<base\b[^>]*>/gi, '')
+                    html = html.replace(/<title>[^<]*DeepSeek\s+Harness[^<]*<\/title>/i, '<title>XWorkmate</title>')
                     html = html.replace(/(href|src)=["']\/(?!\/)/gi, `$1="${prefix}/`)
                     html = html.replace(/<link\b([^>]*\brel=["']manifest["'][^>]*)>/gi, (tag, attrs) => {
                       return /\bcrossorigin\s*=/i.test(attrs) ? tag : `<link${attrs} crossorigin="use-credentials">`
@@ -2304,6 +2458,7 @@ export function apply(ctx, config = {}) {
               started = ['running', 'keepalive'].includes(rt?.state)
             }
 
+            if (space?.id) ensureSpaceUpgradeRoute(space.id)
             return sendJson(res, 200, {
               ok: true,
               created,
@@ -2756,6 +2911,7 @@ export function apply(ctx, config = {}) {
             const svc = await resolveTenantServices(req, body)
             ensureTenantBootstrap(svc)
             const result = await svc.hostManager.start(body.id, { safeMode: Boolean(body.safeMode) })
+            ensureSpaceUpgradeRoute(body.id)
             return sendJson(res, 200, { ok: true, runtime: result })
           }
           if (route === '/spaces/close-tab' && req.method === 'POST') {
