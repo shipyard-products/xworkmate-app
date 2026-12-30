@@ -40,9 +40,17 @@ export function createUsageHandler(deps) {
 export async function handlePersonalUsage(req, res, deps) {
   const remoteAddr = req.socket && req.socket.remoteAddress
   const isLoopbackPeer = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1'
-  const verifiedByReverseSso = typeof req.headers?.['x-xworkmate-role'] === 'string' && req.headers['x-xworkmate-role'].trim().length > 0
+  const verifiedSso = req[Symbol.for('xworkmate.cloudSsoSession')]
+  const verifiedByReverseSso = (
+    (typeof req.headers?.['x-xworkmate-role'] === 'string' && req.headers['x-xworkmate-role'].trim().length > 0)
+    || Boolean(verifiedSso && verifiedSso.authenticated === true)
+  )
   if (!isLoopback(req) && !(isLoopbackPeer && verifiedByReverseSso)) {
     send(res, 403, { ok: false, error: '只接受本机页面' })
+    return
+  }
+  if (req.headers?.['sec-fetch-site'] === 'cross-site') {
+    send(res, 403, { ok: false, error: '禁止跨站请求' })
     return
   }
   if (req.method === 'HEAD') {
@@ -90,6 +98,7 @@ export async function handlePersonalUsage(req, res, deps) {
     gatewayReachable: false,
   }
 
+  let allowedGatewayModels = null
   if (gatewayBaseUrl && key && typeof deps.fetch === 'function') {
     try {
       const resp = await deps.fetch(`${gatewayBaseUrl}/key/info`, {
@@ -105,6 +114,9 @@ export async function handlePersonalUsage(req, res, deps) {
           ? payload.info
           : (payload && typeof payload === 'object' ? payload : null)
         if (info) {
+          if (Array.isArray(info.models)) {
+            allowedGatewayModels = info.models.filter(m => typeof m === 'string' && m.trim()).map(m => m.trim())
+          }
           quota = {
             tenantId: typeof info.tenant_id === 'string' ? info.tenant_id : quota.tenantId,
             userId: typeof info.user_id === 'string' ? info.user_id : quota.userId,
@@ -126,10 +138,93 @@ export async function handlePersonalUsage(req, res, deps) {
     }
   }
 
+  let catalogRows = Array.isArray(state.litellm?.catalog) ? state.litellm.catalog : []
+  if (catalogRows.length === 0 && gatewayBaseUrl && key && state.litellm?.enabled !== false && typeof deps.fetch === 'function') {
+    try {
+      const fetchedCatalog = await fetchCatalog(gatewayBaseUrl, key, deps.fetch)
+      if (Array.isArray(fetchedCatalog)) catalogRows = fetchedCatalog
+    } catch {
+      // Ignore upstream catalog fetch failures; keep read-only summary available.
+    }
+  }
+
+  const enabledModelSet = new Set(
+    Array.isArray(state.litellm?.enabledModelIds)
+      ? state.litellm.enabledModelIds.filter(id => typeof id === 'string' && id)
+      : [],
+  )
+  const gatewayAllowSet = allowedGatewayModels && allowedGatewayModels.length > 0
+    ? new Set(allowedGatewayModels)
+    : null
+
+  let visibleCatalog = catalogRows.filter((row) => row && typeof row.id === 'string')
+  if (enabledModelSet.size > 0) {
+    visibleCatalog = visibleCatalog.filter((row) => enabledModelSet.has(row.id))
+  }
+  if (gatewayAllowSet) {
+    visibleCatalog = visibleCatalog.filter((row) => gatewayAllowSet.has(row.id))
+  }
+  const readonlyModels = visibleCatalog.map((row) => {
+    const model = presentModel(row)
+    return {
+      id: model.id,
+      ownedBy: model.ownedBy || state.litellm?.providerId || 'litellm',
+      contextWindow: model.contextWindow ?? null,
+      maxTokens: model.maxTokens ?? null,
+      supportsReasoning: Boolean(model.supportsReasoning),
+      input: Array.isArray(model.input) ? model.input : null,
+    }
+  })
+
+  if (quota.allowedModelsCount === 0 && readonlyModels.length > 0) {
+    quota = { ...quota, allowedModelsCount: readonlyModels.length }
+  }
+
+  let readonlySkills = []
+  try {
+    const scanned = await scan(deps)
+    readonlySkills = scanned.skills.map((skill) => ({
+      name: skill.name,
+      source: skill.source,
+      kind: skill.kind,
+      description: skill.description || '',
+      enabled: skill.enabled !== false,
+    }))
+  } catch {
+    readonlySkills = []
+  }
+
+  let safeBaseUrl = ''
+  if (gatewayBaseUrl) {
+    try {
+      safeBaseUrl = redactUrl(gatewayBaseUrl)
+    } catch {
+      safeBaseUrl = ''
+    }
+  }
+
+  const resources = {
+    litellm: {
+      enabled: state.litellm?.enabled !== false,
+      providerId: state.litellm?.providerId || 'litellm',
+      baseUrl: safeBaseUrl,
+      keyConfigured: Boolean(key),
+      gatewayReachable: quota.gatewayReachable,
+      syncedAt: state.litellm?.syncedAt || null,
+      modelCount: readonlyModels.length,
+    },
+    models: readonlyModels,
+    mcpServers: Array.isArray(state.mcpServers)
+      ? state.mcpServers.map((server) => redactServer(server, deps.supervisor))
+      : [],
+    skills: readonlySkills,
+  }
+
   send(res, 200, {
     ok: true,
     mode: quota.role === 'admin' || quota.role === 'operator' ? 'admin' : 'tenant-readonly',
     usage: quota,
+    resources,
   })
 }
 
