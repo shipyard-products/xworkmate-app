@@ -935,31 +935,37 @@
           refreshSpaces(false),
           requestJson('/catalog').then(function (res) {
             if (seq !== catalogSeq) return
-            if (res.ok) store.set({ catalog: res.data })
-            else store.toast(res.error, 'error')
-          }),
-          requestJson('/events').then(function (res) {
-            if (seq !== catalogSeq) return
-            if (res.ok && res.data && Array.isArray(res.data.events)) {
-              store.set({
-                events: res.data.events,
-                eventHistory: Array.isArray(res.data.history) ? res.data.history : [],
-              })
+            if (res.ok) {
+              store.set({ catalog: res.data })
+              var isTenantMode = Boolean(res.data && res.data.tenantScope && res.data.tenantScope.enforceRoot)
+              if (!isTenantMode) {
+                void requestJson('/events').then(function (evRes) {
+                  if (seq !== catalogSeq) return
+                  if (evRes.ok && evRes.data && Array.isArray(evRes.data.events)) {
+                    store.set({
+                      events: evRes.data.events,
+                      eventHistory: Array.isArray(evRes.data.history) ? evRes.data.history : [],
+                    })
+                  }
+                })
+                void requestJson('/doctor/reports?limit=100').then(function (docRes) {
+                  if (seq !== catalogSeq) return
+                  if (docRes.ok && docRes.data && Array.isArray(docRes.data.reports)) {
+                    store.set({
+                      doctorReports: docRes.data.reports,
+                      doctorReportsDir: docRes.data.reportsDir || '',
+                    })
+                  }
+                })
+              }
+            } else {
+              store.toast(res.error, 'error')
             }
           }),
           requestJson('/spaces/metrics').then(function (res) {
             if (seq !== catalogSeq) return
             if (res.ok && res.data && res.data.metrics) {
               store.set({ spaceMetrics: res.data.metrics })
-            }
-          }),
-          requestJson('/doctor/reports?limit=100').then(function (res) {
-            if (seq !== catalogSeq) return
-            if (res.ok && res.data && Array.isArray(res.data.reports)) {
-              store.set({
-                doctorReports: res.data.reports,
-                doctorReportsDir: res.data.reportsDir || '',
-              })
             }
           }),
         ])

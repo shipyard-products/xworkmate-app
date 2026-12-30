@@ -79,7 +79,14 @@ test('space-proxy enforces existence/running checks, exchanges child launch toke
 
   const receivedRequests = []
   const upstream = http.createServer((req, res) => {
-    receivedRequests.push({ method: req.method, url: req.url, cookie: req.headers.cookie || '' })
+    receivedRequests.push({
+      method: req.method,
+      url: req.url,
+      cookie: req.headers.cookie || '',
+      host: req.headers.host || '',
+      origin: req.headers.origin || '',
+      referer: req.headers.referer || '',
+    })
     if (req.url?.startsWith('/redirect-test')) {
       res.writeHead(302, { Location: '/dashboard?tab=1' })
       res.end()
@@ -90,7 +97,7 @@ test('space-proxy enforces existence/running checks, exchanges child launch toke
       'X-Frame-Options': 'DENY',
       'Set-Cookie': 'dsh-auth-4312=child-session; Path=/; HttpOnly',
     })
-    res.end('<!doctype html><html><head><title>Child</title><link rel="stylesheet" href="/assets/app.css"></head><body><script src="/assets/app.js"></script></body></html>')
+    res.end('<!doctype html><html><head><base href="./"><title>Child</title><link rel="manifest" href="./manifest.webmanifest"><link rel="stylesheet" crossorigin href="/assets/app.css"></head><body><script type="module" crossorigin src="/assets/app.js"></script></body></html>')
   })
 
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve))
@@ -169,16 +176,43 @@ test('space-proxy enforces existence/running checks, exchanges child launch toke
     assert.match(setCookies[0], /SameSite=Lax/)
 
     assert.ok(htmlRes.text.includes('<base href="/dsh-isolated-workspaces/space-proxy/default-workspace/">'))
+    assert.ok(!htmlRes.text.includes('<base href="./">'), 'upstream relative base tag must be stripped')
+    assert.ok(htmlRes.text.includes('<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">'))
     assert.ok(htmlRes.text.includes('href="/dsh-isolated-workspaces/space-proxy/default-workspace/assets/app.css"'))
     assert.ok(htmlRes.text.includes('src="/dsh-isolated-workspaces/space-proxy/default-workspace/assets/app.js"'))
 
-    // 4. Redirect Location is rewritten under proxy prefix & child cookie is unwrapped
+    // 4. Browser crossorigin / module asset requests carry Origin/Referer — proxy must rewrite them to match loopback Host
+    const assetRes = await invokeHandler(routeHandler, {
+      url: `/dsh-isolated-workspaces/space-proxy/${spaceId}/assets/app.js`,
+      headers: {
+        cookie: 'dsh-auth-4312=parent-session; __dshws_default-workspace__dsh-auth-4312=child-session',
+        origin: 'https://xworkmate-cloud.svc.plus',
+        referer: `https://xworkmate-cloud.svc.plus/dsh-isolated-workspaces/space-proxy/${spaceId}/`,
+        'sec-fetch-site': 'same-origin',
+      },
+    })
+    assert.equal(assetRes.status, 200)
+    assert.equal(receivedRequests[1].host, `127.0.0.1:${port}`)
+    assert.equal(receivedRequests[1].origin, `http://127.0.0.1:${port}`)
+    assert.equal(receivedRequests[1].referer, `http://127.0.0.1:${port}/`)
+
+    // Reject cross-site proxy attempts early
+    const crossSiteRes = await invokeHandler(routeHandler, {
+      url: `/dsh-isolated-workspaces/space-proxy/${spaceId}/assets/app.js`,
+      headers: {
+        'sec-fetch-site': 'cross-site',
+        origin: 'https://evil.example',
+      },
+    })
+    assert.equal(crossSiteRes.status, 403)
+
+    // 5. Redirect Location is rewritten under proxy prefix & child cookie is unwrapped
     const redirRes = await invokeHandler(routeHandler, {
       url: `/dsh-isolated-workspaces/space-proxy/${spaceId}/redirect-test`,
       headers: { cookie: 'dsh-auth-4312=parent-session; __dshws_default-workspace__dsh-auth-4312=child-session' },
     })
     assert.equal(redirRes.status, 302)
-    assert.equal(receivedRequests[1].cookie, 'dsh-auth-4312=child-session')
+    assert.equal(receivedRequests[2].cookie, 'dsh-auth-4312=child-session')
     assert.equal(redirRes.headers.location, '/dsh-isolated-workspaces/space-proxy/default-workspace/dashboard?tab=1')
   } finally {
     if (typeof dispose === 'function') dispose()

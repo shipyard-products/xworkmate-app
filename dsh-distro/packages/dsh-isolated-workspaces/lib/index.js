@@ -1888,6 +1888,9 @@ export function apply(ctx, config = {}) {
           if (route.startsWith('/space-proxy/')) {
             const m = /^\/space-proxy\/([^/]+)(\/.*)?$/.exec(route)
             if (!m) return sendJson(res, 404, { ok: false, error: 'invalid space-proxy path' })
+            if (req.headers['sec-fetch-site'] === 'cross-site') {
+              return sendJson(res, 403, { ok: false, error: 'cross-site request forbidden' })
+            }
             const spaceId = decodeURIComponent(m[1])
             const subPath = m[2] || '/'
             const svc = await resolveTenantServices(req)
@@ -1925,8 +1928,23 @@ export function apply(ctx, config = {}) {
                 }
               } catch {}
             }
+            const childOrigin = `http://127.0.0.1:${inst.port}`
             const forwardHeaders = { ...req.headers }
             forwardHeaders.host = `127.0.0.1:${inst.port}`
+            if (forwardHeaders.origin !== undefined) {
+              forwardHeaders.origin = childOrigin
+            }
+            if (typeof forwardHeaders.referer === 'string') {
+              try {
+                const refUrl = new URL(forwardHeaders.referer)
+                const refPath = refUrl.pathname.startsWith(prefix)
+                  ? (refUrl.pathname.slice(prefix.length) || '/')
+                  : '/'
+                forwardHeaders.referer = `${childOrigin}${refPath}${refUrl.search || ''}`
+              } catch {
+                delete forwardHeaders.referer
+              }
+            }
             forwardHeaders['accept-encoding'] = 'identity'
             delete forwardHeaders['content-length']
             if (childCookies.length > 0) forwardHeaders.cookie = childCookies.join('; ')
@@ -1971,7 +1989,11 @@ export function apply(ctx, config = {}) {
                     let html = Buffer.concat(chunks).toString('utf8')
                     const escapedPrefix = JSON.stringify(prefix)
                     const shim = `<base href="${prefix}/"><script>(function(){var P=${escapedPrefix};function rw(u){if(typeof u==='string'&&u.startsWith('/')&&!u.startsWith('//')&&!u.startsWith(P+'/'))return P+u;return u;}var of=window.fetch;if(of)window.fetch=function(i,n){if(typeof i==='string')return of.call(this,rw(i),n);if(i&&typeof i==='object'&&typeof i.url==='string'){try{var pu=new URL(i.url,location.href);if(pu.origin===location.origin&&pu.pathname.startsWith('/')&&!pu.pathname.startsWith(P+'/'))return of.call(this,new Request(P+pu.pathname+pu.search,i),n);}catch(e){}}return of.call(this,i,n);};var OE=window.EventSource;if(OE){window.EventSource=function(u,c){return new OE(rw(u),c);};window.EventSource.prototype=OE.prototype;}var OW=window.WebSocket;if(OW){window.WebSocket=function(u,p){try{var wu=new URL(u,location.href);if((wu.protocol==='ws:'||wu.protocol==='wss:')&&wu.host===location.host&&wu.pathname.startsWith('/')&&!wu.pathname.startsWith(P+'/'))u=wu.protocol+'//'+wu.host+P+wu.pathname+wu.search;}catch(e){}return p!==undefined?new OW(u,p):new OW(u);};window.WebSocket.prototype=OW.prototype;}})();</script>`
+                    html = html.replace(/<base\b[^>]*>/gi, '')
                     html = html.replace(/(href|src)=["']\/(?!\/)/gi, `$1="${prefix}/`)
+                    html = html.replace(/<link\b([^>]*\brel=["']manifest["'][^>]*)>/gi, (tag, attrs) => {
+                      return /\bcrossorigin\s*=/i.test(attrs) ? tag : `<link${attrs} crossorigin="use-credentials">`
+                    })
                     if (/<head[^>]*>/i.test(html)) html = html.replace(/<head([^>]*)>/i, `<head$1>${shim}`)
                     else html = shim + html
                     res.writeHead(proxyRes.statusCode || 200, outHeaders)
