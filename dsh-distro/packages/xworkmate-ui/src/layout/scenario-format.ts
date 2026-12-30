@@ -56,11 +56,11 @@ const YAML_RESERVED_WORDS: ReadonlySet<string> = new Set([
 const LOCAL_HOME_PATH_RE = /^\/(?:Users|home)\/[^/]+(\/.*)?$/
 
 export interface CanonicalWorkspaceTemplateSpec {
-  readonly isolationMode: 'isolated' | 'standard'
+  readonly isolationMode: 'isolated' | 'standard' | 'normal'
   readonly isolationOptions: {
-    readonly credentialsPolicy: 'layered-ro'
+    readonly credentialsPolicy: 'layered-ro' | 'isolated-snapshot'
   }
-  readonly experienceMode: 'standard'
+  readonly experienceMode: 'standard' | 'studio' | 'classic'
   readonly keepAlive: boolean
   readonly plugins: readonly string[]
   readonly allowedSkills: readonly string[]
@@ -161,8 +161,23 @@ function uniqueNonEmptyStrings(items: readonly string[]): string[] {
   return out
 }
 
+function normalizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return uniqueNonEmptyStrings(raw.filter((item): item is string => typeof item === 'string'))
+}
+
+function normalizeVaultSecretRefs(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return uniqueNonEmptyStrings(
+    raw
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim())
+      .filter((item) => item.startsWith('vault://')),
+  )
+}
+
 function collectVaultSecretRefs(scenario: AgentTeamScenarioTemplate): string[] {
-  const refs: string[] = []
+  const refs: string[] = [...normalizeVaultSecretRefs(scenario.secretRefs)]
   const maybeAdd = (value: unknown): void => {
     if (typeof value !== 'string') return
     const trimmed = value.trim()
@@ -177,6 +192,63 @@ function collectVaultSecretRefs(scenario: AgentTeamScenarioTemplate): string[] {
     maybeAdd(channel.authRef)
   }
   return uniqueNonEmptyStrings(refs)
+}
+
+function normalizeWorkspaceTemplateSpec(
+  raw: unknown,
+  hasHumanGate: boolean,
+  plugins: readonly string[],
+  allowedSkills: readonly string[],
+): CanonicalWorkspaceTemplateSpec {
+  const ws = isPlainRecord(raw) ? raw : undefined
+  const rawIsolationMode = ws?.isolationMode
+  const isolationMode: CanonicalWorkspaceTemplateSpec['isolationMode'] =
+    rawIsolationMode === 'isolated' || rawIsolationMode === 'standard' || rawIsolationMode === 'normal'
+      ? rawIsolationMode
+      : hasHumanGate
+        ? 'isolated'
+        : 'standard'
+
+  const rawIsoOpts = isPlainRecord(ws?.isolationOptions) ? ws.isolationOptions : undefined
+  const rawCredPolicy = rawIsoOpts?.credentialsPolicy
+  const credentialsPolicy: CanonicalWorkspaceTemplateSpec['isolationOptions']['credentialsPolicy'] =
+    rawCredPolicy === 'isolated-snapshot' || rawCredPolicy === 'layered-ro'
+      ? rawCredPolicy
+      : 'layered-ro'
+
+  const rawExperience = ws?.experienceMode
+  const experienceMode: CanonicalWorkspaceTemplateSpec['experienceMode'] =
+    rawExperience === 'studio' || rawExperience === 'classic' || rawExperience === 'standard'
+      ? rawExperience
+      : 'standard'
+
+  const keepAlive = typeof ws?.keepAlive === 'boolean' ? ws.keepAlive : false
+  const allowedGroups = normalizeStringList(ws?.allowedGroups)
+  const allowedLocalTools = normalizeStringList(ws?.allowedLocalTools)
+
+  const rawModels = isPlainRecord(ws?.models) ? ws.models : undefined
+  const allowedModels = normalizeStringList(rawModels?.allowed)
+  const defaultModel =
+    typeof rawModels?.defaultModel === 'string' && rawModels.defaultModel.trim()
+      ? rawModels.defaultModel.trim()
+      : null
+
+  return {
+    isolationMode,
+    isolationOptions: {
+      credentialsPolicy,
+    },
+    experienceMode,
+    keepAlive,
+    plugins: uniqueNonEmptyStrings(plugins),
+    allowedSkills: uniqueNonEmptyStrings(allowedSkills),
+    allowedGroups,
+    allowedLocalTools,
+    models: {
+      allowed: allowedModels,
+      defaultModel,
+    },
+  }
 }
 
 function sanitizeSafeSegment(id: string): string {
@@ -229,6 +301,13 @@ export function scenarioToWorkspaceTemplatePayload(
     ...(ws.role === 'primary' || ws.role === 'reference' || ws.role === 'worktree' ? { role: ws.role } : {}),
   }))
 
+  const workspaceTemplate = normalizeWorkspaceTemplateSpec(
+    scenario.workspaceTemplate,
+    hasHumanGate,
+    plugins,
+    allowedSkills,
+  )
+
   return {
     schemaVersion: 1,
     id,
@@ -243,22 +322,7 @@ export function scenarioToWorkspaceTemplatePayload(
     deliverableZh: scenario.deliverableZh,
     deliverableEn: scenario.deliverableEn,
     hasHumanGate,
-    workspaceTemplate: {
-      isolationMode: hasHumanGate ? 'isolated' : 'standard',
-      isolationOptions: {
-        credentialsPolicy: 'layered-ro',
-      },
-      experienceMode: 'standard',
-      keepAlive: false,
-      plugins,
-      allowedSkills,
-      allowedGroups: [],
-      allowedLocalTools: [],
-      models: {
-        allowed: [],
-        defaultModel: null,
-      },
-    },
+    workspaceTemplate,
     roles,
     workspaces,
     secretRefs: collectVaultSecretRefs(scenario),
@@ -1331,6 +1395,18 @@ function normalizeImportedTemplateRecord(rawEntry: unknown, index: number): Agen
     throw new Error(`模板 "${id}" 的 coverImageUrl 仅允许安全的 https://、http:// 或 data:image/ 地址。`)
   }
 
+  const recommendedPlugins = normalizeImportedPlugins(sanitized.recommendedPlugins, wsTemplate?.plugins)
+  const requiredSkills = normalizeImportedSkills(sanitized.requiredSkills, wsTemplate?.allowedSkills)
+  const normalizedWorkspaceTemplate = wsTemplate
+    ? normalizeWorkspaceTemplateSpec(
+        wsTemplate,
+        hasHumanGate,
+        recommendedPlugins.map((p) => p.id),
+        requiredSkills.map((s) => s.id),
+      )
+    : undefined
+  const secretRefs = normalizeVaultSecretRefs(sanitized.secretRefs)
+
   return {
     id,
     category,
@@ -1344,13 +1420,15 @@ function normalizeImportedTemplateRecord(rawEntry: unknown, index: number): Agen
     deliverableEn,
     hasHumanGate,
     roles: normalizeImportedRoles(sanitized.roles),
-    recommendedPlugins: normalizeImportedPlugins(sanitized.recommendedPlugins, wsTemplate?.plugins),
-    requiredSkills: normalizeImportedSkills(sanitized.requiredSkills, wsTemplate?.allowedSkills),
+    recommendedPlugins,
+    requiredSkills,
     workspaces: normalizeImportedWorkspaces(sanitized.workspaces),
     ...normalizeScenarioConfigDimensions(sanitized),
     promptZh,
     promptEn,
     ...(coverImageUrl ? { coverImageUrl } : {}),
+    ...(normalizedWorkspaceTemplate ? { workspaceTemplate: normalizedWorkspaceTemplate } : {}),
+    ...(secretRefs.length > 0 ? { secretRefs } : {}),
     source: 'custom',
   }
 }

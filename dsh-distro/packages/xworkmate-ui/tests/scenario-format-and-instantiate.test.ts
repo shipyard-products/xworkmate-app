@@ -476,4 +476,56 @@ describe('scenario-format canonical export/import & workspace instantiation', ()
     expect(catalogHtml).toContain('data-slot="bot-team.catalog"')
     expect(catalogHtml).toContain('导入模板 (JSON/YAML/MD)')
   })
+
+  it('preserves full workspaceTemplate fields and vault:// secretRefs across core -> ui -> core round-trips', () => {
+    const corePayload = {
+      schemaVersion: 1,
+      id: 'core-parity-check',
+      name: 'core-parity-check',
+      category: 'sre',
+      badgeZh: '核心往返',
+      badgeEn: 'Core Parity',
+      titleZh: 'Core 往返保真验证',
+      titleEn: 'Core Round-Trip Parity',
+      summaryZh: '验证 allowedGroups / allowedLocalTools / models / keepAlive / experienceMode / secretRefs 不丢失。',
+      summaryEn: 'Verify workspaceTemplate fields and vault refs survive round-trip.',
+      deliverableZh: '验收单',
+      deliverableEn: 'Report',
+      hasHumanGate: true,
+      workspaceTemplate: {
+        isolationMode: 'isolated',
+        isolationOptions: { credentialsPolicy: 'layered-ro' },
+        experienceMode: 'studio',
+        keepAlive: true,
+        plugins: ['@nanmicoder/dsh-agent-teams', 'dsh-deja'],
+        allowedSkills: ['owl-diagnostics'],
+        allowedGroups: ['core', 'ops', 'analytics', 'memory', 'connectors', 'ui', 'safety'],
+        allowedLocalTools: ['kubectl', 'rg'],
+        models: {
+          allowed: ['gemini-2.5-pro', 'gpt-5'],
+          defaultModel: 'gemini-2.5-pro',
+        },
+      },
+      roles: [{ id: 'lead', labelZh: '负责人', labelEn: 'Lead' }],
+      workspaces: [{ id: 'obs', labelZh: '观测仓', labelEn: 'Obs', pathHint: 'observability.svc.plus', role: 'primary' }],
+      secretRefs: ['vault://secret/data/sre-token', 'sk-not-a-vault-ref'],
+      promptZh: '执行往返保真校验。',
+      promptEn: 'Run round-trip parity verification.',
+    }
+
+    const fromJson = parseScenarioImportText(JSON.stringify(corePayload), 'json')[0]
+    expect(fromJson.workspaceTemplate).toEqual(corePayload.workspaceTemplate)
+    expect(fromJson.secretRefs).toEqual(['vault://secret/data/sre-token'])
+
+    for (const fmt of ['json', 'yaml', 'md'] as const) {
+      const exported = exportScenarioTemplate(fromJson, fmt)
+      const reimported = parseScenarioImportText(exported.content, fmt)[0]
+      expect(reimported.workspaceTemplate).toEqual(corePayload.workspaceTemplate)
+      expect(reimported.secretRefs).toEqual(['vault://secret/data/sre-token'])
+      expect(scenarioToWorkspaceTemplatePayload(reimported)).toEqual({
+        ...corePayload,
+        secretRefs: ['vault://secret/data/sre-token'],
+      })
+    }
+  })
 })

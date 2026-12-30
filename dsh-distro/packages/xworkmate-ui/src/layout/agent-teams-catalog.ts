@@ -11,6 +11,7 @@ import {
 } from './scenario-config-dimensions.js'
 import {
   parseScenarioImportText,
+  type CanonicalWorkspaceTemplateSpec,
   type ScenarioImportFormatHint,
 } from './scenario-format.js'
 
@@ -72,6 +73,8 @@ export interface AgentTeamScenarioTemplate extends AgentTeamScenarioConfigDimens
   readonly promptZh: string
   readonly promptEn: string
   readonly coverImageUrl?: string
+  readonly workspaceTemplate?: CanonicalWorkspaceTemplateSpec
+  readonly secretRefs?: readonly string[]
   readonly source?: 'curated' | 'plugin' | 'custom'
   readonly ownerPluginId?: string
 }
