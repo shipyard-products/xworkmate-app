@@ -471,6 +471,7 @@ export function finishCreation({ registry, mainHome, space, input, installAnchor
         mainHome,
         spaceId: current.id,
         appSettings,
+        tenantScope: registry?.tenantScope || null,
       })
     }
     result.initialProvidersCopied = seedInitialModelProviders({
