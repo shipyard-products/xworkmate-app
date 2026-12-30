@@ -30,7 +30,7 @@
   },
   "editions": {
     "desktop": {
-      "description": "Local XWorkmate desktop runtime retaining local GUI/CUA, browser-use, local CLI subagents, chat importers, and all 5 unified cloud-sync plugins (with lightweight cloud-workspace-sync mode on dsh-isolated-workspaces).",
+      "description": "Local XWorkmate desktop runtime retaining local GUI/CUA, browser-use, local CLI subagents, chat importers, and all 4 unified cloud-sync plugins (with lightweight cloud-workspace-sync mode on dsh-isolated-workspaces).",
       "patchFile": null,
       "excludedBundles": [],
       "disabledEntries": [],
@@ -77,21 +77,6 @@
             "editionModes": {
               "desktop": "tenant-readonly-or-admin",
               "cloud-web": "tenant-readonly-or-admin"
-            }
-          },
-          {
-            "name": "@wingsky-1/dsh-mcp-manager",
-            "repository": "https://github.com/shipyard-products/dsh-mcp-manager",
-            "state": "mounted",
-            "visibility": "admin",
-            "visibleToRoles": [
-              "admin",
-              "operator"
-            ],
-            "allowNonAdminStdio": false,
-            "editionModes": {
-              "desktop": "local-user-and-admin",
-              "cloud-web": "admin-only-central-registry"
             }
           },
           {
@@ -694,37 +679,6 @@
         "admin",
         "operator"
       ],
-      "platforms": [
-        "darwin",
-        "linux",
-        "win32"
-      ]
-    },
-    {
-      "name": "@wingsky-1/dsh-mcp-manager",
-      "version": "workspace:*",
-      "source": "workspace:packages/dsh-mcp-manager",
-      "distroPackageDir": "packages/dsh-mcp-manager",
-      "orgRepository": "https://github.com/shipyard-products/dsh-mcp-manager",
-      "builtIn": true,
-      "enabled": true,
-      "userToggleable": true,
-      "removable": false,
-      "bundleLayer": true,
-      "editions": [
-        "desktop",
-        "cloud-web"
-      ],
-      "editionModes": {
-        "desktop": "local-user-and-admin",
-        "cloud-web": "admin-only-central-registry"
-      },
-      "visibility": "admin",
-      "visibleToRoles": [
-        "admin",
-        "operator"
-      ],
-      "allowNonAdminStdio": false,
       "platforms": [
         "darwin",
         "linux",

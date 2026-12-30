@@ -29,7 +29,6 @@
     "dsh-slack": "0.7.2",
     "dshmarket": "1.89.1",
     "dsh-litellm-panel": "workspace:*",
-    "@wingsky-1/dsh-mcp-manager": "workspace:*",
     "dsh-isolated-workspaces": "workspace:*",
     "dsh-daily-backup": "workspace:*",
     "dsh-butler-memory": "workspace:*"
@@ -61,7 +60,6 @@
         "dsh-mobile-plugin",
         "@ai-workspace-lab/xworkmate-ui",
         "dsh-litellm-panel",
-        "@wingsky-1/dsh-mcp-manager",
         "dsh-isolated-workspaces",
         "dsh-daily-backup",
         "dsh-butler-memory"
