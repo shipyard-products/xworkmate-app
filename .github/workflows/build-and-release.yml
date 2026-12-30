@@ -316,7 +316,11 @@ jobs:
       - name: Enable pnpm via Corepack for Cloud-Web
         if: ${{ matrix.platform == 'cloud-web' }}
         shell: bash
-        run: corepack enable
+        run: |
+          set -euo pipefail
+          pm="$(node -p "require('./dsh-distro/package.json').packageManager")"
+          corepack enable
+          corepack prepare "$pm" --activate
 
       - name: Set up Java 17 for Android
         if: ${{ matrix.platform == 'android' }}
