@@ -211,3 +211,13 @@ test('client.js renders all 5 read-only tabs for normal tenants without admin wr
   assert.match(src, /技能配置（只读/)
   assert.match(src, /function TenantReadOnlyPanel/)
 })
+
+test('client.js scopes mobile CSS rules under html[data-xw-surface="cloud-web"]', () => {
+  const src = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  assert.match(src, /@media \(max-width:768px\)/)
+  assert.match(src, /html\[data-xw-surface="cloud-web"\] \.urc-tabs/)
+  assert.match(src, /html\[data-xw-surface="cloud-web"\] \.urc-page/)
+  assert.match(src, /html\[data-xw-surface="cloud-web"\] \.urc-vault-form/)
+  assert.match(src, /className: 'urc-vault-form'/)
+  assert.match(src, /font-size:16px/)
+})

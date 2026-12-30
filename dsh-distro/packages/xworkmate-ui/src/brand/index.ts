@@ -69,6 +69,15 @@ export {
   AboutSectionIcon,
   ABOUT_PAGE_CSS,
 } from './about-page.js'
+export {
+  detectXWorkmateSurface,
+  applyXWorkmateSurfaceAttribute,
+  ensureCloudWebViewportFitCover,
+  installCloudWebTitleBrandGuard,
+  type XWorkmateSurface,
+  type SurfaceDetectionEnv,
+} from './surface.js'
+export { CLOUD_WEB_MOBILE_CSS } from './mobile-surface-styles.js'
 
 /** Host plugin body — browser presentation ships via exports["./client"]. */
 export function apply(): void {}

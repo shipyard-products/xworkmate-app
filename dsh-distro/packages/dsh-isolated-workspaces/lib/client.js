@@ -185,12 +185,22 @@
         const language = typeof navigator !== 'undefined' && navigator.language
         return !language || /^zh/i.test(language) ? 'zh' : 'en'
       }
+      function isCloudWebSurface() {
+        return typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.xwSurface === 'cloud-web'
+      }
+      function XWorkmateHallLogoSvg(props) {
+        var sz = (props && props.size) || 34
+        return h('svg', { width: sz, height: sz, viewBox: '0 0 32 32', fill: 'none', 'aria-hidden': 'true' },
+          h('rect', { x: 2, y: 2, width: 28, height: 28, rx: 8, fill: 'var(--xw-accent-primary,#0B57D0)' }),
+          h('path', { d: 'M10 10l12 12M22 10L10 22', stroke: '#FFFFFF', strokeWidth: 3.2, strokeLinecap: 'round' }))
+      }
       function changeLanguage(next, persist=true) {
         if (!['zh','en'].includes(next)) return
         if (persist) try { window.localStorage?.setItem('dsh-workspaces/lang',next) } catch {}
         if (window.__DSH_INDEPENDENT_HALL__ && typeof document !== 'undefined') {
+          var brandTitle = isCloudWebSurface() ? 'XWorkmate' : 'DeepSeek Harness'
           document.documentElement.lang=next==='en'?'en':'zh-CN'
-          document.title=next==='en'?'Workspace Hall · DeepSeek Harness':I18N.zh.workspaces+' · DeepSeek Harness'
+          document.title=next==='en'?'Workspace Hall · '+brandTitle:I18N.zh.workspaces+' · '+brandTitle
         }
         if (store.state.lang===next) return
         store.set({lang:next})
@@ -746,6 +756,32 @@
           '.dshws-settings-nav{display:flex;flex-direction:column;gap:4px}.dshws-root .dshws-settings-grid:has([data-role-detail]){grid-template-columns:minmax(0,1fr);max-width:1504px}.dshws-settings-grid:has([data-role-detail])>.dshws-settings-nav,.wsx:has([data-role-detail])>.wsx-row{display:none}',
           '@media(prefers-reduced-motion:no-preference){.dshws-roles :is(summary,.dshws-role-check){transition:background-color 120ms cubic-bezier(.2,0,0,1)}}',
           '@media(prefers-reduced-motion:reduce){.dshws-roles *,.dshws-role-pill{transition:none !important}}',
+          '@media(max-width:768px){',
+          'html[data-xw-surface="cloud-web"] .dshws-root{max-width:100vw;overflow-x:clip;}',
+          'html[data-xw-surface="cloud-web"] .dshws-hall{padding:14px 12px max(28px,env(safe-area-inset-bottom,0px));}',
+          'html[data-xw-surface="cloud-web"] .dshws-topbar{margin-bottom:14px;padding-bottom:10px;gap:8px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-hero{padding:14px;gap:12px;margin-bottom:14px;flex-wrap:wrap;}',
+          'html[data-xw-surface="cloud-web"] .dshws-cards{grid-template-columns:minmax(0,1fr);gap:10px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-card{padding:14px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-view-topbar{height:auto;min-height:calc(44px + env(safe-area-inset-top,0px));flex:0 0 auto;padding:max(6px,env(safe-area-inset-top,0px)) max(10px,env(safe-area-inset-right,0px)) 6px max(10px,env(safe-area-inset-left,0px));gap:6px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-view-topbar-left{flex:1 1 auto;min-width:0;gap:6px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-view-topbar-right{flex:0 0 auto;gap:6px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-view-topbar-title{flex:1 1 auto;min-width:0;max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+          'html[data-xw-surface="cloud-web"] .dshws-topbar-back-extra{display:none;}',
+          'html[data-xw-surface="cloud-web"] .dshws-view-topbar .dshws-btn{min-height:40px;padding:0 10px;flex-shrink:0;touch-action:manipulation;}',
+          'html[data-xw-surface="cloud-web"] .dshws-btn,html[data-xw-surface="cloud-web"] .dshws-nav-item{min-height:40px;touch-action:manipulation;}',
+          'html[data-xw-surface="cloud-web"] .dshws-input,html[data-xw-surface="cloud-web"] .dshws-textarea,html[data-xw-surface="cloud-web"] .dshws-select{font-size:16px;min-height:40px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-modal-mask{align-items:flex-end;padding:0;}',
+          'html[data-xw-surface="cloud-web"] .dshws-modal,html[data-xw-surface="cloud-web"] .dshws-modal-box{width:100% !important;max-width:100vw !important;max-height:92dvh !important;border-radius:16px 16px 0 0;padding:16px 14px max(18px,env(safe-area-inset-bottom,0px));}',
+          'html[data-xw-surface="cloud-web"] .dshws-settings-grid{grid-template-columns:minmax(0,1fr);padding:14px 12px max(24px,env(safe-area-inset-bottom,0px));gap:14px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-switcher-backdrop{background:rgba(0,0,0,0.38);backdrop-filter:blur(2px);}',
+          'html[data-xw-surface="cloud-web"] .dshws-switcher-pop{left:0 !important;right:0 !important;top:auto !important;bottom:0 !important;width:100% !important;max-width:100vw !important;max-height:75dvh !important;border-radius:16px 16px 0 0;padding:12px 12px max(16px,env(safe-area-inset-bottom,0px));}',
+          'html[data-xw-surface="cloud-web"] .dshws-switcher-row{min-height:44px;}',
+          'html[data-xw-surface="cloud-web"] .dshws-toast{left:12px;right:12px;bottom:max(12px,env(safe-area-inset-bottom,0px));}',
+          '}',
+          '@media(pointer:coarse){',
+          'html[data-xw-surface="cloud-web"] .dshws-btn,html[data-xw-surface="cloud-web"] .dshws-view-topbar .dshws-btn{min-height:40px;touch-action:manipulation;}',
+          '}',
           '/* Keep the native sidebar and settings available in the workspace. */',
         ].join('\n')
         var el = document.createElement('style')
@@ -939,7 +975,7 @@
             if (seq !== catalogSeq) return
             if (res.ok) {
               store.set({ catalog: res.data })
-              var isTenantMode = Boolean(res.data && res.data.tenantScope && res.data.tenantScope.enforceRoot)
+              var isTenantMode = Boolean(res.data && res.data.tenantScope && (res.data.tenantScope.enforceRoot || res.data.tenantScope.scopeKey))
               if (!isTenantMode) {
                 void requestJson('/events').then(function (evRes) {
                   if (seq !== catalogSeq) return
@@ -1537,7 +1573,7 @@
                 type: 'button',
                 className: 'dshws-btn dshws-btn-sm',
                 onClick: function () { openHallView('home') },
-              }, roleText('← 返回大厅', '← Back to Hall')),
+              }, roleText('← 返回', '← Back'), h('span', { className: 'dshws-topbar-back-extra' }, roleText('大厅', ' to Hall'))),
               h('button', {
                 type: 'button',
                 className: 'dshws-btn dshws-btn-sm',
@@ -10091,10 +10127,12 @@ function MigrationPanel(props) {
             ),
 
             h('div', { className: 'dshws-hero' },
-              h('div', { className: 'dshws-whale' }, h(WhaleLogoSvg)),
+              h('div', { className: 'dshws-whale' }, isCloudWebSurface() ? h(XWorkmateHallLogoSvg) : h(WhaleLogoSvg)),
               h('div', { style: { minWidth: 0, flex: 1 } },
                 h('h1', { className: 'dshws-hero-title' }, t('workspaces')),
-                h('p', { className: 'dshws-hero-sub' }, roleText('每个工作空间都是近似独立的 DeepSeek Harness：既可复用主界面插件与共享池，也支持独立安装独占插件、直连未启用 MCP、分层凭据与长期常驻。', 'Each workspace runs like a separate instance of DeepSeek Harness. Reuse plugins and the MCP pool from the main app, or install workspace-only plugins, connect directly to disabled MCP servers, layer credentials and keep the workspace running.'))
+                h('p', { className: 'dshws-hero-sub' }, isCloudWebSurface()
+                  ? roleText('每个工作空间都是独立的 XWorkmate 运行环境：既可复用主界面插件与共享池，也支持独立安装独占插件、直连 MCP、分层凭据与长期常驻。', 'Each workspace runs as an isolated XWorkmate environment. Reuse plugins and the MCP pool from the main app, or install workspace-only plugins, connect directly to MCP servers, layer credentials and keep the workspace running.')
+                  : roleText('每个工作空间都是近似独立的 DeepSeek Harness：既可复用主界面插件与共享池，也支持独立安装独占插件、直连未启用 MCP、分层凭据与长期常驻。', 'Each workspace runs like a separate instance of DeepSeek Harness. Reuse plugins and the MCP pool from the main app, or install workspace-only plugins, connect directly to disabled MCP servers, layer credentials and keep the workspace running.'))
               )
             ),
 
