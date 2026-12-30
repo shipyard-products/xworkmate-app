@@ -1,3 +1,4 @@
+import { isKnownError, errorText, bindLocale, isChinese, useChinese } from './locale.js'
 import { useCallback, useEffect, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
@@ -85,7 +86,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!response.ok) {
-    const err = new Error(parsed?.error || `Request failed (HTTP ${response.status})`) as Error & {
+    const err = new Error(parsed?.errorCode && isKnownError(parsed.errorCode) ? parsed.errorCode : parsed?.error || `Request failed (HTTP ${response.status})`) as Error & {
       statusCode?: number
       errorCode?: string
     }
@@ -205,6 +206,7 @@ export interface EnvSyncPanelProps {
 }
 
 export function EnvSyncPanel(props: EnvSyncPanelProps) {
+  const zh = useChinese()
   const [transport] = useState<EnvSyncClientTransport>(
     () => props.transport ?? createHttpEnvSyncTransport(),
   )
@@ -233,7 +235,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
   const [selectedSkills, setSelectedSkills] = useState<Map<string, DesiredEnvSkillV1>>(() => new Map())
   const [confirmed, setConfirmed] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | readonly [string, string] | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const refreshStatus = useCallback(async () => {
@@ -294,7 +296,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
       const scanned = await transport.scan()
       setInventory(scanned)
       await refreshStatus()
-      setNotice(`Scanned ${scanned.tools.length} CLIs, ${scanned.skills.length} skills, ${scanned.workspaces.length} workspaces`)
+      setNotice([`已扫描 ${scanned.tools.length} 个工具、${scanned.skills.length} 项技能、${scanned.workspaces.length} 个工作区`, `Scanned ${scanned.tools.length} CLIs, ${scanned.skills.length} skills, ${scanned.workspaces.length} workspaces`])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -311,7 +313,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
       const diffRes = await transport.getDiff()
       setDiff(diffRes.diff)
       await refreshStatus()
-      setNotice(`Pushed snapshot ${pushed.snapshotId}`)
+      setNotice([`已推送快照 ${pushed.snapshotId}`, `Pushed snapshot ${pushed.snapshotId}`])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -327,7 +329,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
       const diffRes = await transport.getDiff()
       setDiff(diffRes.diff)
       await refreshStatus()
-      setNotice('Refreshed Local ⇄ Cloud-Web comparison')
+      setNotice(["已刷新本地与云端对比", "Refreshed Local ⇄ Cloud-Web comparison"])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -352,7 +354,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
         expectedRevision: desiredRevision,
       })
       setDesiredRevision(saved.revision)
-      setNotice(`Saved desired-env profile (rev ${saved.revision})`)
+      setNotice([`已保存期望环境（版本 ${saved.revision}）`, `Saved desired-env profile (rev ${saved.revision})`])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -385,7 +387,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
         platform: status.platform,
       })
       setPlan(planRes.plan)
-      setNotice('Generated read-only Dry-Run reconcile plan')
+      setNotice(["已生成只读对齐计划", "Generated read-only Dry-Run reconcile plan"])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -407,7 +409,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
       if (result.diff) setDiff(result.diff)
       setConfirmed(false)
       await refreshStatus()
-      setNotice(result.converged ? 'Reconciliation converged' : 'Reconciliation finished; review diff')
+      setNotice(result.converged ? ["对齐已收敛", "Reconciliation converged"] : ["对齐完成，请复核差异", "Reconciliation finished; review diff"])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -422,7 +424,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
     try {
       const res = await transport.getQuota()
       setQuota(res.quota)
-      setNotice(`Loaded storage quota (tier: ${res.quota.tier})`)
+      setNotice([`已加载存储配额（套餐：${res.quota.tier}）`, `Loaded storage quota (tier: ${res.quota.tier})`])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -442,7 +444,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
         vaultPath: `vault://kv/${status.vaultEnv}/users/${status.tenantId ?? 'default'}/${status.accountId ?? 'default'}/${targetCat}#${key}`,
         configured: true,
       })))
-      setNotice(`Loaded ${res.keys.length} Vault key(s) in "${targetCat}"`)
+      setNotice([`已加载 ${targetCat} 中的 ${res.keys.length} 个 Vault 键`, `Loaded ${res.keys.length} Vault key(s) in "${targetCat}"`])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -463,7 +465,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
       const res = await transport.putVaultSecret({ category: vaultCategory, key, value })
       setVaultKeyName('')
       await handleRefreshVaultKeys(vaultCategory)
-      setNotice(`Stored "${res.key}" in Vault KV (${res.vaultPath})`)
+      setNotice([`已保存 ${res.key} 至 Vault KV（${res.vaultPath}）`, `Stored "${res.key}" in Vault KV (${res.vaultPath})`])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -478,7 +480,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
     try {
       await transport.deleteVaultSecret({ category, key })
       await handleRefreshVaultKeys(category)
-      setNotice(`Deleted "${key}" from Vault KV "${category}"`)
+      setNotice([`已从 Vault KV 的 ${category} 删除 ${key}`, `Deleted "${key}" from Vault KV "${category}"`])
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -495,9 +497,9 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
     >
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div>
-          <h3 style={{ margin: 0, fontSize: 15 }}>Env Sync (Local ⇄ Cloud-Web)</h3>
+          <h3 style={{ margin: 0, fontSize: 15 }}>{(zh ? "环境同步（本地 ⇄ Cloud-Web）" : "Env Sync (Local ⇄ Cloud-Web)")}</h3>
           <div style={{ fontSize: 11, opacity: 0.75 }}>
-            Edition: <code>{status.edition}</code> · Flag: <code>{status.featureFlagKey}</code>
+            {(zh ? "版本：" : "Edition:")} <code>{status.edition}</code> {(zh ? "· 功能开关：" : "· Flag:")} <code>{status.featureFlagKey}</code>
             {status.tenantId ? ` · Tenant: ${status.tenantId}` : ''}
           </div>
         </div>
@@ -506,11 +508,11 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
             <StatusBadge testId="env-sync-adr03-badge" label="ADR-03 Zero-Sudo" tone="info" />
           ) : null}
           <StatusBadge
-            label={status.enabled ? 'Enabled' : 'Disabled'}
+            label={status.enabled ? (zh ? "已启用" : "Enabled") : (zh ? "已停用" : "Disabled")}
             tone={status.enabled ? 'ok' : 'muted'}
           />
           <StatusBadge
-            label={status.connected ? 'Connected' : 'Signed Out'}
+            label={status.connected ? (zh ? "已连接" : "Connected") : (zh ? "未登录" : "Signed Out")}
             tone={status.connected ? 'ok' : 'muted'}
           />
         </div>
@@ -527,8 +529,8 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
             opacity: 0.85,
           }}
         >
-          Environment sync is disabled. Enable feature flag{' '}
-          <code>{status.featureFlagKey}</code> to scan, push, compare, and preview reconcile plans for Desktop vs Cloud-Web environments.
+          {(zh ? "环境同步已关闭。请启用功能开关" : "Environment sync is disabled. Enable feature flag")}{' '}
+          <code>{status.featureFlagKey}</code> {(zh ? "以扫描、推送、对比桌面端与云端环境并预览对齐计划。" : "to scan, push, compare, and preview reconcile plans for Desktop vs Cloud-Web environments.")}
         </div>
       ) : null}
 
@@ -543,7 +545,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
             fontSize: 12,
           }}
         >
-          {errorMessage}
+          {errorText(errorMessage, zh)}
         </div>
       ) : null}
 
@@ -558,7 +560,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
             fontSize: 12,
           }}
         >
-          {notice}
+          {typeof notice === 'string' ? notice : notice[zh ? 0 : 1]}
         </div>
       ) : null}
 
@@ -569,7 +571,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           disabled={busy || !status.enabled}
           onClick={handleScan}
         >
-          Scan Local
+          {(zh ? "扫描本地" : "Scan Local")}
         </button>
         <button
           type="button"
@@ -577,7 +579,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           disabled={busy || !status.enabled || !status.connected}
           onClick={handlePushAndDiff}
         >
-          Push &amp; Compare
+          {(zh ? "推送并对比" : "Push & Compare")}
         </button>
         <button
           type="button"
@@ -585,7 +587,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           disabled={busy || !status.enabled || !status.connected}
           onClick={handleRefreshDiff}
         >
-          Refresh Diff
+          {(zh ? "刷新差异" : "Refresh Diff")}
         </button>
         <button
           type="button"
@@ -593,7 +595,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           disabled={busy || !status.enabled || !status.connected || selectedCount === 0}
           onClick={handleSaveDesired}
         >
-          保存期望清单 ({selectedCount})
+          {(zh ? "保存期望清单 (" : "Save desired profile (")}{selectedCount})
         </button>
         <button
           type="button"
@@ -601,7 +603,7 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           disabled={busy || !status.enabled || !status.connected}
           onClick={handlePreviewPlan}
         >
-          预览对齐计划 (Dry-Run)
+          {(zh ? "预览对齐计划 (Dry-Run)" : "Preview changes (dry run)")}
         </button>
       </div>
 
@@ -610,10 +612,10 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           data-testid="env-sync-local-summary"
           style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.2)', fontSize: 12 }}
         >
-          <strong>Latest Local Scan</strong> · {inventory.platform}/{inventory.arch} ({inventory.osVersion}) ·{' '}
-          {inventory.tools.length} CLIs · {inventory.skills.length} skills ·{' '}
-          {inventory.workspaces.length} workspaces ·{' '}
-          {inventory.secretRefs.filter((r) => r.configured).length}/{inventory.secretRefs.length} secret refs configured
+          <strong>{(zh ? "最近一次本地扫描" : "Latest Local Scan")}</strong> · {inventory.platform}/{inventory.arch} ({inventory.osVersion}) ·{' '}
+          {inventory.tools.length} {(zh ? "个命令行工具 ·" : "CLIs ·")} {inventory.skills.length} {(zh ? "项技能 ·" : "skills ·")}{' '}
+          {inventory.workspaces.length} {(zh ? "个工作区 ·" : "workspaces ·")}{' '}
+          {inventory.secretRefs.filter((r) => r.configured).length}/{inventory.secretRefs.length} {(zh ? "个已配置的密钥引用" : "secret refs configured")}
         </div>
       ) : null}
 
@@ -639,14 +641,14 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
           }}
         >
           <strong>
-            对齐结果: {applyResult.ok ? '成功' : `退出码 ${applyResult.exitCode}`} ·{' '}
-            {applyResult.converged ? '已收敛' : '待复核'}
+            {(zh ? "对齐结果:" : "Result:")} {applyResult.ok ? (zh ? "成功" : "Succeeded") : (zh ? `退出码 ${applyResult.exitCode}` : `Exit code ${applyResult.exitCode}`)} ·{' '}
+            {applyResult.converged ? (zh ? "已收敛" : "Converged") : (zh ? "待复核" : "Review required")}
           </strong>
           {applyResult.lkgSnapshot ? (
-            <div>LKG Snapshot: <code>{applyResult.lkgSnapshot.snapshotId}</code></div>
+            <div>{(zh ? "最近可用快照：" : "LKG Snapshot:")} <code>{applyResult.lkgSnapshot.snapshotId}</code></div>
           ) : null}
           {applyResult.postPushSnapshotId ? (
-            <div>Post-Apply Snapshot: <code>{applyResult.postPushSnapshotId}</code></div>
+            <div>{(zh ? "应用后快照：" : "Post-Apply Snapshot:")} <code>{applyResult.postPushSnapshotId}</code></div>
           ) : null}
         </div>
       ) : null}
@@ -687,16 +689,19 @@ export function EnvSyncPanel(props: EnvSyncPanelProps) {
 }
 
 function EnvSyncFooterButton({ onOpen }: { readonly onOpen: () => void }) {
+  const zh = useChinese()
   return (
     <button
       type="button"
       data-testid="env-sync-footer-action"
       onClick={onOpen}
-      title="Open Env Sync (Local ⇄ Cloud-Web)"
+      title={(zh ? "打开环境同步（本地 ⇄ Cloud-Web）" : "Open Env Sync (Local ⇄ Cloud-Web)")}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
         gap: 4,
+        minHeight: 44,
+        minWidth: 44,
         padding: '4px 8px',
         borderRadius: 6,
         fontSize: 12,
@@ -707,12 +712,13 @@ function EnvSyncFooterButton({ onOpen }: { readonly onOpen: () => void }) {
       }}
     >
       <span aria-hidden="true">⇄</span>
-      <span>环境同步</span>
+      <span>{(zh ? "环境同步" : "Environment sync")}</span>
     </button>
   )
 }
 
 function EnvSyncConnectorOption() {
+  const zh = useChinese()
   const [open, setOpen] = useState(false)
   return (
     <details
@@ -723,7 +729,7 @@ function EnvSyncConnectorOption() {
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>
-        Env Sync (Local ⇄ Cloud-Web) <span>环境对比</span>
+        {(zh ? "环境同步（本地 ⇄ Cloud-Web）" : "Env Sync (Local ⇄ Cloud-Web)")} <span>{(zh ? "环境对比" : "Compare environments")}</span>
       </summary>
       {open && <EnvSyncPanel />}
     </details>
@@ -744,9 +750,10 @@ interface SidebarRightLike {
   openTab?(kind: string): void
 }
 
-export const inject = ['slots']
+export const inject = ['slots', 'locale']
 
 export function apply(ctx: Context): void {
+  bindLocale(ctx)
   const slots = (ctx as unknown as { slots?: LooseSlots }).slots
   if (!slots) return
 
@@ -768,7 +775,7 @@ export function apply(ctx: Context): void {
       kind: ENV_SYNC_TAB_KEY,
       multiple: false,
       priority: 'extension',
-      title: () => '环境同步',
+      title: () => isChinese() ? '环境同步' : 'Environment sync',
     })
 
   const immediateTabs = getOptional<SidebarRightTabsLike>('sidebarRightTabs')
@@ -802,7 +809,7 @@ export function apply(ctx: Context): void {
   slots.inject('sidebar.right.pane.tab.title', () =>
     slots.register(
       { name: 'sidebar.right.pane.tab.title', key: ENV_SYNC_TAB_ID },
-      () => <span>⇄ 环境同步</span>,
+      () => <span>⇄ {useChinese() ? '环境同步' : 'Environment sync'}</span>,
     ),
   )
 
