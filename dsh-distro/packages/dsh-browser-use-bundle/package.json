@@ -13,7 +13,11 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "LICENSE-MITNC-1.0"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-browser-use": "0.4.0-rc.1",
@@ -33,5 +37,29 @@
   },
   "engines": {
     "dsh": ">=0.4.0-alpha.1 <0.5.0-0"
+  },
+  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "xworkmate",
+    "dshmarket"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shipyard-products/xworkmate-app.git",
+    "directory": "dsh-distro/packages/dsh-browser-use-bundle"
+  },
+  "homepage": "https://github.com/shipyard-products/xworkmate-app/tree/main/dsh-distro/packages/dsh-browser-use-bundle",
+  "bugs": {
+    "url": "https://github.com/shipyard-products/xworkmate-app/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.3.0",
+    "@deepseek-ai/schemastery": "^3.21.0"
   }
 }
