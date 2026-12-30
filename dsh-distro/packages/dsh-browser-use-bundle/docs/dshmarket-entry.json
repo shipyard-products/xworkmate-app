@@ -10,6 +10,8 @@
     "No-Anthropic"
   ],
   "homepage": "https://xworktech.com/products/xworkmate/",
-  "screenshots": [],
+  "screenshots": [
+    "https://raw.githubusercontent.com/shipyard-products/xworkmate-app/main/dsh-distro/packages/dsh-browser-use-bundle/docs/screenshots/overview.png"
+  ],
   "directory": "dsh-distro/packages/dsh-browser-use-bundle"
 }

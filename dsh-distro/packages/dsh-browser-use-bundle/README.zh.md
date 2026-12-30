@@ -8,7 +8,9 @@
 
 ## 插件展示截图
 
-[浏览器提供方与公开示例页](./docs/screenshots/README.md) · NEED_SCREENSHOT
+![浏览器自动化与 Playwright 组件](./docs/screenshots/overview.png)
+
+XWorkmate.app 内置运行时 · Desktop · 隔离演示环境
 
 ## 插件特性
 
@@ -20,7 +22,11 @@
 
 先检查当前 XWorkmate 配置，已内置的组件无需重复注册。
 
-此包当前为私有包，请使用发行版内置补丁。以下安装方式仅在将来公开发布后适用。
+公开版发布到 npm 后，可通过以下命令安装：
+
+```bash
+npm install @ai-workspace-lab/dsh-browser-use-bundle
+```
 
 ```sh
 dsh plugin add @ai-workspace-lab/dsh-browser-use-bundle

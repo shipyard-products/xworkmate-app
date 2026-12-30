@@ -1,7 +1,6 @@
 {
   "name": "@ai-workspace-lab/dsh-browser-use-bundle",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "exports": {
     "./locale/*.json": "./locale/*.json",
@@ -13,6 +12,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
+    "docs/screenshots/overview.png",
     "icon.svg",
     "README.md",
     "README.zh.md",

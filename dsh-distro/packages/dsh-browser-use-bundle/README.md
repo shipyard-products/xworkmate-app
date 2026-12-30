@@ -8,7 +8,9 @@ Give a DSH agent a dedicated browser for page inspection.
 
 ## Showcase
 
-[Provider selection and a public sample page](./docs/screenshots/README.md) · NEED_SCREENSHOT
+![Browser automation with Playwright selected](./docs/screenshots/overview.png)
+
+XWorkmate.app runtime · Desktop · isolated demo profile
 
 ## Features
 
@@ -20,7 +22,11 @@ Give a DSH agent a dedicated browser for page inspection.
 
 Check the active XWorkmate profile first. Do not register a bundled component twice.
 
-This bundle is private. Use the bundled patch today. The following commands require a future public release.
+After the public release is available on npm, install it with:
+
+```bash
+npm install @ai-workspace-lab/dsh-browser-use-bundle
+```
 
 ```sh
 dsh plugin add @ai-workspace-lab/dsh-browser-use-bundle
