@@ -521,9 +521,15 @@ export function apply(ctx: CordisClientContext): void {
     ),
   )
 
+  const locale = ctx.get<LocaleServiceLike>('locale')
   ctx.slots.inject('sidebar.panellist', () =>
     ctx.slots.register(
-      { name: 'sidebar.panellist', id: 'bot-team', order: 5, label: () => 'Bot 团队' },
+      {
+        name: 'sidebar.panellist',
+        id: 'bot-team',
+        order: 5,
+        label: () => locale?.getSnapshot().active.startsWith('zh') ? 'Bot 团队' : 'Agent Teams',
+      },
       ({ size }: { size?: number }) => <BotTeamIcon size={size} />,
     ),
   )

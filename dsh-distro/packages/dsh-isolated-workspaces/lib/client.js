@@ -194,8 +194,16 @@
           h('rect', { x: 2, y: 2, width: 28, height: 28, rx: 8, fill: 'var(--xw-accent-primary,#0B57D0)' }),
           h('path', { d: 'M10 10l12 12M22 10L10 22', stroke: '#FFFFFF', strokeWidth: 3.2, strokeLinecap: 'round' }))
       }
+      function cloudLocale() {
+        if (!isCloudWebSurface()) return
+        return store.state.ctx?.get?.('locale')
+      }
       function changeLanguage(next, persist=true) {
         if (!['zh','en'].includes(next)) return
+        if (persist && cloudLocale()) {
+          cloudLocale().setLocale(next)
+          return
+        }
         if (persist) try { window.localStorage?.setItem('dsh-workspaces/lang',next) } catch {}
         if (window.__DSH_INDEPENDENT_HALL__ && typeof document !== 'undefined') {
           var brandTitle = isCloudWebSurface() ? 'XWorkmate' : 'DeepSeek Harness'
@@ -207,7 +215,7 @@
         if (typeof window.CustomEvent==='function') window.dispatchEvent(new window.CustomEvent('dsh-workspaces-language',{detail:next}))
       }
       function watchLanguage() {
-        const sync=e=>{if(e.key==='dsh-workspaces/lang'||e.key===null)changeLanguage(detectLang(),false)}
+        const sync=e=>{if(!cloudLocale() && (e.key==='dsh-workspaces/lang'||e.key===null))changeLanguage(detectLang(),false)}
         window.addEventListener('storage',sync)
         return ()=>window.removeEventListener('storage',sync)
       }
@@ -1370,6 +1378,7 @@
 
       // Each compatibility view owns its lease; navigation stays in the host.
       function SpaceWebViewPane(props) {
+        var st = useWsStore()
         var tab = props.tab
         var active = props.active
         var wvRef = React.useRef(null)
@@ -1581,6 +1590,7 @@
               }, t('workspaces')),
               h('span', { className: 'dshws-view-topbar-title' }, tab.name || tab.id)),
             h('div', { className: 'dshws-view-topbar-right' },
+              isCloudWebSurface() && languageButton(st.lang),
               h('button', {
                 type: 'button',
                 className: 'dshws-btn dshws-btn-sm',
@@ -12858,7 +12868,7 @@ function MigrationPanel(props) {
       return {
         name: PLUGIN_ID,
         mountHall,
-        inject: ['slots'],
+        inject: ['slots', 'locale'],
         apply: function apply(ctx) {
           var disposers = []
           var disposed = false
@@ -12866,6 +12876,19 @@ function MigrationPanel(props) {
           var removeStyles = injectStyles()
           if (removeStyles) disposers.push(removeStyles)
           store.set({ ctx: ctx })
+          // The brand plugin may mark the surface after this plugin activates.
+          // Subscribe to the native locale and recheck the surface when it is marked.
+          var locale = ctx.get?.('locale')
+          if (locale) {
+            var syncCloudLanguage = function () {
+              if (isCloudWebSurface()) changeLanguage(locale.getSnapshot().active.startsWith('zh') ? 'zh' : 'en', false)
+            }
+            disposers.push(locale.subscribe(syncCloudLanguage))
+            var surfaceObserver = new MutationObserver(syncCloudLanguage)
+            surfaceObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-xw-surface'] })
+            disposers.push(function () { surfaceObserver.disconnect() })
+            syncCloudLanguage()
+          }
 
           function safeRegister(slotName, options, Component) {
             try {

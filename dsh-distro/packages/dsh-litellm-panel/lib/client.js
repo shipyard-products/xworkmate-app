@@ -345,7 +345,13 @@ window.__ModuleLoader__.load({
       return msg.indexOf('admin_or_operator_role_required') >= 0
     }
 
-    function ResourcePage() {
+    function ResourcePage({ locale }) {
+      var activeLocale = React.useSyncExternalStore(
+        function (listener) { return locale.subscribe(listener) },
+        function () { return locale.getSnapshot().active }
+      )
+      var english = document.documentElement.dataset.xwSurface === 'cloud-web' && !activeLocale.startsWith('zh')
+      function tr(zh, en) { return english ? en : zh }
       ensureStyle()
       var tabState = React.useState('litellm')
       var snapshotState = React.useState(null)
@@ -416,10 +422,10 @@ window.__ModuleLoader__.load({
 
       var tabs = [
         ['litellm', 'LiteLLM'],
-        ['models', '模型'],
+        ['models', tr('模型', 'Models')],
         ['mcp', 'MCP'],
         ['skills', 'Skill'],
-        ['spend', '消耗'],
+        ['spend', tr('消耗', 'Usage')],
       ]
 
       var activeTab = tab
@@ -427,11 +433,11 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'urc-root' },
         h('div', { className: 'urc-page' },
           h('header', { className: 'urc-sticky' },
-            h('p', { className: 'urc-kicker' }, 'LiteLLM资源中心'),
-            h('h1', { className: 'urc-title' }, isTenantReadOnly ? '只读资源总览（普通租户视图）' : '统一管理网关、MCP 和技能'),
+            h('p', { className: 'urc-kicker' }, tr('LiteLLM资源中心', 'LiteLLM Resource Center')),
+            h('h1', { className: 'urc-title' }, isTenantReadOnly ? tr('只读资源总览（普通租户视图）', 'Resource overview (read-only)') : tr('统一管理网关、MCP 和技能', 'Manage your gateway, MCP, and skills')),
             h('p', { className: 'urc-sub' }, isTenantReadOnly
-              ? '当前账号为普通租户视图：可只读查看 LiteLLM 网关、模型目录、MCP、技能配置与个人消耗；如需变更请联系平台管理员。'
-              : '先连接网关。之后用开关安装，关掉就移除。'),
+              ? tr('当前账号为普通租户视图：可只读查看 LiteLLM 网关、模型目录、MCP、技能配置与个人消耗；如需变更请联系平台管理员。', 'View the LiteLLM gateway, model catalog, MCP, skills, and your usage. Contact an administrator to request changes.')
+              : tr('先连接网关。之后用开关安装，关掉就移除。', 'Connect the gateway, then use the switches to install or remove resources.')),
             h('div', { className: 'urc-tabs', role: 'tablist' }, tabs.map(function (item) {
               return h('button', {
                 key: item[0],
@@ -443,8 +449,9 @@ window.__ModuleLoader__.load({
               }, item[1])
             }))),
           h(Banner, { text: error }),
-          status === 'loading' && !snapshot && !isTenantReadOnly ? h('p', { className: 'urc-empty' }, '正在读取资源状态…') : null,
+          status === 'loading' && !snapshot && !isTenantReadOnly ? h('p', { className: 'urc-empty' }, tr('正在读取资源状态…', 'Loading resources…')) : null,
           isTenantReadOnly ? h(TenantReadOnlyPanel, {
+            tr: tr,
             activeTab: activeTab,
             roleInfo: roleInfo,
             usageData: usageData,
@@ -462,6 +469,7 @@ window.__ModuleLoader__.load({
     }
 
     function TenantReadOnlyPanel(props) {
+      var tr = props.tr
       var activeTab = props.activeTab || 'litellm'
       var queryState = React.useState('')
       var query = queryState[0]
@@ -471,20 +479,20 @@ window.__ModuleLoader__.load({
       var models = (resources && Array.isArray(resources.models) && resources.models) || []
       var mcpServers = (resources && Array.isArray(resources.mcpServers) && resources.mcpServers) || []
       var skills = (resources && Array.isArray(resources.skills) && resources.skills) || []
-      var email = (props.roleInfo && props.roleInfo.email) || (usage && usage.userId) || '当前账号'
-      var budgetLabel = usage && typeof usage.maxBudgetUsd === 'number' ? money(usage.maxBudgetUsd) : '由租户配额策略管理'
+      var email = (props.roleInfo && props.roleInfo.email) || (usage && usage.userId) || tr('当前账号', 'Current account')
+      var budgetLabel = usage && typeof usage.maxBudgetUsd === 'number' ? money(usage.maxBudgetUsd) : tr('由租户配额策略管理', 'Set by tenant policy')
       var spendLabel = usage && typeof usage.spendUsd === 'number' ? money(usage.spendUsd) : '$0.00'
       var dailyLabel = usage && typeof usage.dailySpendUsd === 'number' ? money(usage.dailySpendUsd) : '$0.00'
       var gatewayOn = Boolean(gw ? gw.enabled : true)
       var gatewayReachable = Boolean((gw && gw.gatewayReachable) || (usage && usage.gatewayReachable))
       var reachableLabel = !gatewayOn
-        ? '已由管理员关闭'
-        : (gatewayReachable ? '已连接网关' : '网关暂未配置或离线')
+        ? tr('已由管理员关闭', 'Disabled by an administrator')
+        : (gatewayReachable ? tr('已连接网关', 'Gateway connected') : tr('网关暂未配置或离线', 'Gateway unavailable or not configured'))
       var dotClass = 'urc-dot' + (gatewayOn && gatewayReachable ? ' is-on' : (!gatewayOn ? '' : ' is-down'))
 
       var banner = h('div', { className: 'urc-banner', role: 'status' },
-        h('div', { className: 'urc-name' }, '只读租户模式（' + email + '）'),
-        h('p', { className: 'urc-desc' }, '仅允许只读查看 LiteLLM 网关状态、模型目录、已接入 MCP、可用技能及个人消耗/配额；修改与密钥同步需 admin / operator 角色。'))
+        h('div', { className: 'urc-name' }, tr('只读租户模式（', 'Read-only tenant mode (') + email + tr('）', ')')),
+        h('p', { className: 'urc-desc' }, tr('仅允许只读查看 LiteLLM 网关状态、模型目录、已接入 MCP、可用技能及个人消耗/配额；修改与密钥同步需 admin / operator 角色。', 'You can view resources and your own usage and limits. Only administrators and operators can change settings or sync keys.')))
 
       if (activeTab === 'litellm') {
         return h('div', null,
@@ -492,34 +500,34 @@ window.__ModuleLoader__.load({
           h('section', { className: 'urc-card' },
             h('div', { className: 'urc-row', style: { borderTop: 0, paddingTop: 0 } },
               h('div', null,
-                h('h2', { style: { marginBottom: 4 } }, 'LiteLLM 网关状态（只读）'),
+                h('h2', { style: { marginBottom: 4 } }, tr('LiteLLM 网关状态（只读）', 'LiteLLM gateway status (read-only)')),
                 h('div', { className: 'urc-status', style: { marginBottom: 4 } },
                   h('span', { className: dotClass, role: 'img', 'aria-label': reachableLabel }),
                   h('span', null, reachableLabel),
                   h('span', { className: 'urc-pill ' + (gatewayOn && gatewayReachable ? 'urc-pill-ok' : 'urc-pill-warn') },
-                    gatewayOn ? (gw && gw.keyConfigured ? '已配置凭证' : '未配置凭证') : '已停用'))),
+                    gatewayOn ? (gw && gw.keyConfigured ? tr('已配置凭证', 'Credentials configured') : tr('未配置凭证', 'No credentials configured')) : tr('已停用', 'Disabled')))),
               h('div', { className: 'urc-tools' },
-                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, '刷新'))),
+                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, tr('刷新', 'Refresh')))),
             h('dl', { className: 'urc-attrs' },
               h('div', { className: 'urc-attr' },
                 h('dt', null, 'Provider ID'),
                 h('dd', null, (gw && gw.providerId) || 'litellm')),
               h('div', { className: 'urc-attr' },
-                h('dt', null, '网关端点'),
-                h('dd', null, (gw && gw.baseUrl) || '由平台托管网关提供')),
+                h('dt', null, tr('网关端点', 'Gateway endpoint')),
+                h('dd', null, (gw && gw.baseUrl) || tr('由平台托管网关提供', 'Managed by the platform'))),
               h('div', { className: 'urc-attr' },
-                h('dt', null, '可用模型数'),
+                h('dt', null, tr('可用模型数', 'Available models')),
                 h('dd', null, String(models.length || (usage && usage.allowedModelsCount) || 0))),
               h('div', { className: 'urc-attr' },
-                h('dt', null, 'MCP 服务数'),
+                h('dt', null, tr('MCP 服务数', 'MCP servers')),
                 h('dd', null, String(mcpServers.length))),
               h('div', { className: 'urc-attr' },
-                h('dt', null, '技能数'),
+                h('dt', null, tr('技能数', 'Skills')),
                 h('dd', null, String(skills.length))),
               gw && gw.syncedAt ? h('div', { className: 'urc-attr' },
-                h('dt', null, '最近同步时间'),
+                h('dt', null, tr('最近同步时间', 'Last synced')),
                 h('dd', null, gw.syncedAt)) : null),
-            h('p', { className: 'urc-foot' }, '出于多租户安全隔离，普通租户不展示 Virtual Key 与 Vault KV 外部 API Key 写入面板。')))
+            h('p', { className: 'urc-foot' }, tr('出于多租户安全隔离，普通租户不展示 Virtual Key 与 Vault KV 外部 API Key 写入面板。', 'Virtual Key and Vault API key settings are restricted to administrators and operators.'))))
       }
 
       if (activeTab === 'models') {
@@ -535,20 +543,20 @@ window.__ModuleLoader__.load({
           h('section', { className: 'urc-card' },
             h('div', { className: 'urc-row', style: { borderTop: 0, paddingTop: 0 } },
               h('div', null,
-                h('h2', { style: { marginBottom: 4 } }, '模型目录（只读 · ' + filteredModels.length + '/' + models.length + '）'),
-                h('p', { className: 'urc-desc' }, '展示当前租户通过 LiteLLM 网关可用的模型与能力规格。')),
+                h('h2', { style: { marginBottom: 4 } }, tr('模型目录（只读 · ', 'Model catalog (read-only · ') + filteredModels.length + '/' + models.length + tr('）', ')')),
+                h('p', { className: 'urc-desc' }, tr('展示当前租户通过 LiteLLM 网关可用的模型与能力规格。', 'Models and capabilities available to your tenant through LiteLLM.'))),
               h('div', { className: 'urc-tools' },
-                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, '刷新'))),
+                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, tr('刷新', 'Refresh')))),
             h('input', {
               className: 'urc-field',
               type: 'search',
               value: query,
-              placeholder: '筛选模型 ID 或 Provider…',
+              placeholder: tr('筛选模型 ID 或 Provider…', 'Filter by model ID or provider…'),
               style: { margin: '8px 0 10px' },
               onChange: function (event) { queryState[1](event.target.value) },
             }),
             filteredModels.length === 0
-              ? h('p', { className: 'urc-empty' }, models.length === 0 ? '当前网关暂无公开模型目录，请确认管理员已启用 LiteLLM 网关。' : '没有匹配的模型。')
+              ? h('p', { className: 'urc-empty' }, models.length === 0 ? tr('当前网关暂无公开模型目录，请确认管理员已启用 LiteLLM 网关。', 'No models are listed. Ask an administrator to check the LiteLLM gateway.') : tr('没有匹配的模型。', 'No matching models.'))
               : filteredModels.map(function (model) {
                   var tags = []
                   if (model.ownedBy) tags.push(model.ownedBy)
@@ -560,7 +568,7 @@ window.__ModuleLoader__.load({
                     h('div', null,
                       h('div', { className: 'urc-name' }, model.id),
                       tags.length ? h('div', { className: 'urc-meta' }, tags.join(' · ')) : null),
-                    h('span', { className: 'urc-pill urc-pill-ok' }, '可用'))
+                    h('span', { className: 'urc-pill urc-pill-ok' }, tr('可用', 'Available')))
                 })))
       }
 
@@ -570,12 +578,12 @@ window.__ModuleLoader__.load({
           h('section', { className: 'urc-card' },
             h('div', { className: 'urc-row', style: { borderTop: 0, paddingTop: 0 } },
               h('div', null,
-                h('h2', { style: { marginBottom: 4 } }, 'MCP 服务配置（只读 · ' + mcpServers.length + '）'),
-                h('p', { className: 'urc-desc' }, '展示已托管接入的 MCP 服务器列表与运行状态（已自动脱敏鉴权头与敏感参数）。')),
+                h('h2', { style: { marginBottom: 4 } }, tr('MCP 服务配置（只读 · ', 'MCP servers (read-only · ') + mcpServers.length + tr('）', ')')),
+                h('p', { className: 'urc-desc' }, tr('展示已托管接入的 MCP 服务器列表与运行状态（已自动脱敏鉴权头与敏感参数）。', 'Managed MCP servers and their status. Credentials and sensitive parameters are hidden.'))),
               h('div', { className: 'urc-tools' },
-                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, '刷新'))),
+                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, tr('刷新', 'Refresh')))),
             mcpServers.length === 0
-              ? h('p', { className: 'urc-empty' }, '当前尚未启用外部 MCP 服务。')
+              ? h('p', { className: 'urc-empty' }, tr('当前尚未启用外部 MCP 服务。', 'No external MCP servers are enabled.'))
               : mcpServers.map(function (server) {
                   var enabled = server.enabled !== false
                   var stateText = (server.runtime && server.runtime.state) || (enabled ? 'configured' : 'stopped')
@@ -584,12 +592,12 @@ window.__ModuleLoader__.load({
                     h('div', null,
                       h('div', { className: 'urc-name' }, server.serverName),
                       h('div', { className: 'urc-meta' },
-                        [server.transport || 'streamable-http', server.viaGateway ? '经网关转发' : '直连', server.url || '']
+                        [server.transport || 'streamable-http', server.viaGateway ? tr('经网关转发', 'Through gateway') : tr('直连', 'Direct'), server.url || '']
                           .filter(Boolean)
                           .join(' · ')),
-                      disabledCount > 0 ? h('div', { className: 'urc-meta' }, '已禁用工具数：' + disabledCount) : null),
+                      disabledCount > 0 ? h('div', { className: 'urc-meta' }, tr('已禁用工具数：', 'Disabled tools: ') + disabledCount) : null),
                     h('span', { className: 'urc-pill ' + (enabled ? 'urc-pill-ok' : 'urc-pill-warn') },
-                      enabled ? ('已启用 (' + stateText + ')') : '已停用'))
+                      enabled ? (tr('已启用 (', 'Enabled (') + stateText + ')') : tr('已停用', 'Disabled')))
                 })))
       }
 
@@ -599,12 +607,12 @@ window.__ModuleLoader__.load({
           h('section', { className: 'urc-card' },
             h('div', { className: 'urc-row', style: { borderTop: 0, paddingTop: 0 } },
               h('div', null,
-                h('h2', { style: { marginBottom: 4 } }, '技能配置（只读 · ' + skills.length + '）'),
-                h('p', { className: 'urc-desc' }, '展示当前运行态可用的 Skill 名称、来源类型与启用状态。')),
+                h('h2', { style: { marginBottom: 4 } }, tr('技能配置（只读 · ', 'Skills (read-only · ') + skills.length + tr('）', ')')),
+                h('p', { className: 'urc-desc' }, tr('展示当前运行态可用的 Skill 名称、来源类型与启用状态。', 'Available skills, their sources, and whether they are enabled.'))),
               h('div', { className: 'urc-tools' },
-                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, '刷新'))),
+                h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, tr('刷新', 'Refresh')))),
             skills.length === 0
-              ? h('p', { className: 'urc-empty' }, '当前暂无已加载技能。')
+              ? h('p', { className: 'urc-empty' }, tr('当前暂无已加载技能。', 'No skills are loaded.'))
               : skills.map(function (skill) {
                   var enabled = skill.enabled !== false
                   var meta = [skill.source, skill.kind].filter(Boolean).join(' · ')
@@ -614,27 +622,27 @@ window.__ModuleLoader__.load({
                       skill.description ? h('p', { className: 'urc-desc' }, skill.description) : null,
                       meta ? h('div', { className: 'urc-meta' }, meta) : null),
                     h('span', { className: 'urc-pill ' + (enabled ? 'urc-pill-ok' : 'urc-pill-warn') },
-                      enabled ? '已启用' : '已停用'))
+                      enabled ? tr('已启用', 'Enabled') : tr('已停用', 'Disabled')))
                 })))
       }
 
       return h('div', null,
         banner,
         h('div', { className: 'urc-kpis' },
-          h(Kpi, { label: '累计消耗', value: spendLabel }),
-          h(Kpi, { label: '今日消耗', value: dailyLabel }),
-          h(Kpi, { label: '预算上限', value: budgetLabel })),
+          h(Kpi, { label: tr('累计消耗', 'Total spend'), value: spendLabel }),
+          h(Kpi, { label: tr('今日消耗', 'Spend today'), value: dailyLabel }),
+          h(Kpi, { label: tr('预算上限', 'Budget limit'), value: budgetLabel })),
         h('section', { className: 'urc-card' },
-          h('h2', null, '账号与网关状态'),
+          h('h2', null, tr('账号与网关状态', 'Account and gateway status')),
           h('div', { className: 'urc-row' },
             h('div', null,
               h('div', { className: 'urc-name' }, email),
-              h('div', { className: 'urc-meta' }, '角色：' + ((props.roleInfo && props.roleInfo.role) || 'tenant') + ' · 状态：' + reachableLabel)),
+              h('div', { className: 'urc-meta' }, tr('角色：', 'Role: ') + ((props.roleInfo && props.roleInfo.role) || 'tenant') + tr(' · 状态：', ' · Status: ') + reachableLabel)),
             h('div', { className: 'urc-tools' },
-              h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, '刷新'))),
+              h('button', { type: 'button', className: 'urc-button', onClick: props.reload }, tr('刷新', 'Refresh')))),
           usage && (usage.rpmLimit != null || usage.tpmLimit != null) ? h('p', { className: 'urc-meta' },
-            '速率限制：RPM ' + (usage.rpmLimit != null ? usage.rpmLimit : '不限') + ' · TPM ' + (usage.tpmLimit != null ? usage.tpmLimit : '不限')) : null,
-          h('p', { className: 'urc-desc' }, '如需开通网关管理或模型/MCP 配置权限，请联系平台管理员在身份系统授予 admin / operator 角色。')))
+            tr('速率限制：RPM ', 'Rate limits: RPM ') + (usage.rpmLimit != null ? usage.rpmLimit : tr('不限', 'Unlimited')) + ' · TPM ' + (usage.tpmLimit != null ? usage.tpmLimit : tr('不限', 'Unlimited'))) : null,
+          h('p', { className: 'urc-desc' }, tr('如需开通网关管理或模型/MCP 配置权限，请联系平台管理员在身份系统授予 admin / operator 角色。', 'Contact your platform administrator if you need to manage the gateway, models, or MCP servers.'))))
     }
 
     function tabGate(snapshot, tab) {
@@ -1400,14 +1408,19 @@ window.__ModuleLoader__.load({
           return
         }
         slots.inject('main', function () {
-          return slots.register({ name: 'main', key: PANEL_ID }, ResourcePage)
+          return slots.register({ name: 'main', key: PANEL_ID }, function () {
+            return h(ResourcePage, { locale: ctx.locale })
+          })
         })
         slots.inject('sidebar.panellist', function () {
           return slots.register({
             name: 'sidebar.panellist',
             id: PANEL_ID,
             order: 35,
-            label: 'LiteLLM资源中心',
+            label: function () {
+              return document.documentElement.dataset.xwSurface === 'cloud-web' && !ctx.locale.getSnapshot().active.startsWith('zh')
+                ? 'LiteLLM Resource Center' : 'LiteLLM资源中心'
+            },
           }, PanelIcon)
         })
       } catch (err) {
@@ -1416,7 +1429,7 @@ window.__ModuleLoader__.load({
     }
 
     exports.name = 'dsh-litellm-panel'
-    exports.inject = ['slots']
+    exports.inject = ['slots', 'locale']
     exports.apply = apply
     return module.exports
   },

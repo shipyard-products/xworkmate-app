@@ -1,3 +1,4 @@
+import { detectXWorkmateSurface } from '../brand/surface.js'
 /**
  * Browser half of @ai-workspace-lab/xworkmate-ui.
  * Mounts AttachedScenarioBar above the composer (`conversation.input.dock`) and
@@ -73,6 +74,7 @@ export interface HomeClientContext {
   locale: {
     subscribe(listener: () => void): () => void
     getSnapshot(): { active: string }
+    setLocale(id: string): void
   }
   layout?: LayoutServiceLike
   get<T = unknown>(name: string): T | undefined
@@ -355,6 +357,17 @@ function ConnectedHomeInspiration({
 
   const controls = (
     <div className="xw-home-microbar">
+      {detectXWorkmateSurface() === 'cloud-web' && (
+        <button
+          type="button"
+          className="xw-home-mini-btn"
+          data-xw-language
+          aria-label={isZh ? '切换到英文' : 'Switch to Chinese'}
+          onClick={() => ctx.locale.setLocale(isZh ? 'en' : 'zh')}
+        >
+          {isZh ? 'English' : '中文'}
+        </button>
+      )}
       <button
         type="button"
         className="xw-home-mini-btn"
