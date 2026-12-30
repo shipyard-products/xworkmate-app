@@ -1883,8 +1883,18 @@ export function apply(ctx, config = {}) {
               return sendJson(res, 503, { ok: false, error: '工作空间尚未启动，请返回重新启动' })
             }
             const prefix = `/${name}/space-proxy/${encodeURIComponent(spaceId)}`
+            const cookiePrefix = `__dshws_${spaceId.replace(/[^a-zA-Z0-9_-]/g, '_')}__`
+            const childCookies = []
+            if (typeof req.headers.cookie === 'string') {
+              for (const part of req.headers.cookie.split(';')) {
+                const trimmed = part.trim()
+                if (trimmed.startsWith(cookiePrefix)) {
+                  childCookies.push(trimmed.slice(cookiePrefix.length))
+                }
+              }
+            }
             let upstreamPath = `${subPath}${url.search || ''}`
-            const hasChildAuth = typeof req.headers.cookie === 'string' && /dsh-auth-/i.test(req.headers.cookie)
+            const hasChildAuth = childCookies.length > 0
             if (req.method === 'GET' && subPath === '/' && !url.searchParams.has('token') && !hasChildAuth && inst.launchUrl) {
               try {
                 const launchTok = new URL(inst.launchUrl).searchParams.get('token')
@@ -1898,6 +1908,8 @@ export function apply(ctx, config = {}) {
             forwardHeaders.host = `127.0.0.1:${inst.port}`
             forwardHeaders['accept-encoding'] = 'identity'
             delete forwardHeaders['content-length']
+            if (childCookies.length > 0) forwardHeaders.cookie = childCookies.join('; ')
+            else delete forwardHeaders.cookie
             await new Promise((resolveProxy) => {
               const proxyReq = http.request({
                 hostname: '127.0.0.1',
@@ -1922,7 +1934,8 @@ export function apply(ctx, config = {}) {
                 if (outHeaders['set-cookie']) {
                   const cookies = Array.isArray(outHeaders['set-cookie']) ? outHeaders['set-cookie'] : [outHeaders['set-cookie']]
                   outHeaders['set-cookie'] = cookies.map((c) => {
-                    let next = String(c).replace(/;\s*domain=[^;]*/gi, '')
+                    let next = String(c).replace(/^\s*([^=;]+)=/, `${cookiePrefix}$1=`)
+                    next = next.replace(/;\s*domain=[^;]*/gi, '')
                     if (/;\s*path=/i.test(next)) next = next.replace(/;\s*path=[^;]*/i, `; Path=${prefix}/`)
                     else next += `; Path=${prefix}/`
                     if (!/;\s*samesite=/i.test(next)) next += '; SameSite=Lax'

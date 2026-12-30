@@ -154,14 +154,17 @@ test('space-proxy enforces existence/running checks, exchanges child launch toke
 
     const htmlRes = await invokeHandler(routeHandler, {
       url: `/dsh-isolated-workspaces/space-proxy/${spaceId}/`,
+      headers: { cookie: 'dsh-auth-4312=parent-session; xc_session=parent-sso' },
     })
     assert.equal(htmlRes.status, 200)
     assert.equal(receivedRequests[0].url, '/?token=test-launch-tok')
+    assert.equal(receivedRequests[0].cookie, '', 'parent cookies must not leak into child workspace')
     assert.equal(htmlRes.headers['x-frame-options'], undefined)
     assert.equal(htmlRes.headers['content-security-policy'], "frame-ancestors 'self'")
 
     const setCookies = htmlRes.headers['set-cookie']
     assert.ok(Array.isArray(setCookies) && setCookies.length === 1)
+    assert.match(setCookies[0], /^__dshws_default-workspace__dsh-auth-4312=child-session/)
     assert.match(setCookies[0], /Path=\/dsh-isolated-workspaces\/space-proxy\/default-workspace\//)
     assert.match(setCookies[0], /SameSite=Lax/)
 
@@ -169,12 +172,13 @@ test('space-proxy enforces existence/running checks, exchanges child launch toke
     assert.ok(htmlRes.text.includes('href="/dsh-isolated-workspaces/space-proxy/default-workspace/assets/app.css"'))
     assert.ok(htmlRes.text.includes('src="/dsh-isolated-workspaces/space-proxy/default-workspace/assets/app.js"'))
 
-    // 4. Redirect Location is rewritten under proxy prefix
+    // 4. Redirect Location is rewritten under proxy prefix & child cookie is unwrapped
     const redirRes = await invokeHandler(routeHandler, {
       url: `/dsh-isolated-workspaces/space-proxy/${spaceId}/redirect-test`,
-      headers: { cookie: 'dsh-auth-4312=child-session' },
+      headers: { cookie: 'dsh-auth-4312=parent-session; __dshws_default-workspace__dsh-auth-4312=child-session' },
     })
     assert.equal(redirRes.status, 302)
+    assert.equal(receivedRequests[1].cookie, 'dsh-auth-4312=child-session')
     assert.equal(redirRes.headers.location, '/dsh-isolated-workspaces/space-proxy/default-workspace/dashboard?tab=1')
   } finally {
     if (typeof dispose === 'function') dispose()
