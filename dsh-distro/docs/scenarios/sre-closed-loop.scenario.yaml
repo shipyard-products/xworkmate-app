@@ -1,0 +1,84 @@
+schemaVersion: 1
+id: sre-closed-loop
+name: sre-closed-loop
+category: sre
+badgeZh: 4-Bot 闭环
+badgeEn: 4-Bot Loop
+titleZh: 观测驱动 SRE 自动闭环
+titleEn: Observability-Driven SRE Closed-Loop
+summaryZh: 联动观测云 Owl、OTel/Prometheus 与工作台分析，自动完成异常采集、根因归因、最小补丁修复与人工放行回归。
+summaryEn: Coordinate Owl, OTel/Prometheus, and analytics to triage anomalies, isolate root cause, craft minimal PRs, and gate production rollout.
+deliverableZh: 根因定位报告 + 最小修复 PR + 回归验证证据
+deliverableEn: Root Cause Report + Minimal Fix PR + Regression Evidence
+hasHumanGate: true
+workspaceTemplate:
+  isolationMode: isolated
+  isolationOptions:
+    credentialsPolicy: layered-ro
+  experienceMode: standard
+  keepAlive: false
+  plugins:
+    - "@nanmicoder/dsh-agent-teams"
+    - "@ai-workspace-lab/dsh-sre-agent-loop"
+    - "@ai-workspace-lab/dsh-workbench-analytics"
+    - "@ai-workspace-lab/dsh-connector-owl"
+    - "@ai-workspace-lab/dsh-connector-otel-prom"
+  allowedSkills:
+    - owl-diagnostics
+    - observability-slo-and-alerting
+    - incident-response-and-change-management
+    - harness-workflow
+  allowedGroups:
+    - builtin:core
+    - builtin:filesystem
+    - builtin:shell
+    - builtin:subagent
+    - builtin:skills
+    - plugin:dsh-isolated-workspaces
+    - plugin:dsh-ledger-memory
+  allowedLocalTools: []
+  models:
+    allowed: []
+    defaultModel: null
+roles:
+  - id: inspector
+    labelZh: Inspector (观测采集)
+    labelEn: Inspector (Telemetry)
+  - id: triage
+    labelZh: Triage (根因归因)
+    labelEn: Triage (RCA)
+  - id: fixer
+    labelZh: Fixer (最小修复)
+    labelEn: Fixer (Patch PR)
+  - id: gatekeeper
+    labelZh: Gatekeeper (人工闸门)
+    labelEn: Gatekeeper (Human Gate)
+workspaces:
+  - id: observability
+    labelZh: 可观测规则仓
+    labelEn: Observability Repo
+    pathHint: observability.svc.plus
+    role: primary
+  - id: gitops
+    labelZh: GitOps 配置仓
+    labelEn: GitOps Config Repo
+    pathHint: gitops
+    role: reference
+  - id: playbooks
+    labelZh: 修复 Playbooks
+    labelEn: Repair Playbooks
+    pathHint: playbooks
+    role: worktree
+secretRefs: []
+promptZh: |-
+  请作为 AgentTeams Captain 启动「SRE 4-Bot 运维闭环」协同树，按严格 4-Bot DAG 执行：
+  1. Inspector（只读）：通过 dsh-connector-owl 与 dsh-connector-otel-prom 拉取最近 30 分钟错误率、P99 延迟与异常日志，结合 dsh-workbench-analytics 输出基线偏差；
+  2. Triage（只读）：基于 Inspector 证据定位根因文件、依赖变更与影响面，给出可验证的假设清单；
+  3. Fixer（worktree 隔离）：在独立 worktree 中完成最小补丁修复并补齐单元测试与回归验证；
+  4. Gatekeeper（人工审批闸门）：汇总测试结果、回滚步骤与风险等级，在任何合入主干或生产发布前停在人工确认闸门，等待确认后再做线上回归验收。
+promptEn: |-
+  Act as AgentTeams Captain and launch the "SRE 4-Bot Closed-Loop" DAG:
+  1. Inspector (read-only): gather recent 30m error rates, P99 latency, and logs via dsh-connector-owl and dsh-connector-otel-prom, plus baseline variance from dsh-workbench-analytics;
+  2. Triage (read-only): pinpoint root cause files, commit regressions, and blast radius from Inspector evidence;
+  3. Fixer (isolated worktree): apply the minimal fix and run unit + regression tests;
+  4. Gatekeeper (Human Approval Gate): summarize verification results and rollback steps, pause for explicit human approval before any merge or production rollout, then verify recovery.

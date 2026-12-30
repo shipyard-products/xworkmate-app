@@ -1,0 +1,81 @@
+schemaVersion: 1
+id: multi-repo-pr-review
+name: multi-repo-pr-review
+category: engineering
+badgeZh: 多仓评审
+badgeEn: Multi-Repo PR
+titleZh: 多仓 PR 联合评审 & 安全门禁
+titleEn: Multi-Repo PR Review & Security Gate
+summaryZh: 并行评审关联仓库代码变更、依赖契约与安全红线，输出分级风险单并在合并前触发人工确认。
+summaryEn: Review cross-repo diffs, contract alignment, and security baselines in parallel, producing severity-ranked findings before merge approval.
+deliverableZh: 分级风险清单 (P0/P1/P2) + 安全基线检查单 + 可合并结论
+deliverableEn: Severity Findings (P0/P1/P2) + Security Checklist + Merge Verdict
+hasHumanGate: true
+workspaceTemplate:
+  isolationMode: isolated
+  isolationOptions:
+    credentialsPolicy: layered-ro
+  experienceMode: standard
+  keepAlive: false
+  plugins:
+    - "@nanmicoder/dsh-agent-teams"
+    - "@ai-workspace-lab/dsh-connectors"
+    - dsh-deja
+  allowedSkills:
+    - project-development-standard
+    - ai-agent-collaboration-standard
+    - issue-pr-traceability-standard
+  allowedGroups:
+    - builtin:core
+    - builtin:filesystem
+    - builtin:shell
+    - builtin:subagent
+    - builtin:skills
+    - plugin:dsh-isolated-workspaces
+    - plugin:dsh-ledger-memory
+  allowedLocalTools: []
+  models:
+    allowed: []
+    defaultModel: null
+roles:
+  - id: diff-reviewer
+    labelZh: Diff-Reviewer (架构评审)
+    labelEn: Diff-Reviewer (Arch)
+  - id: sec-auditor
+    labelZh: Sec-Auditor (安全审计)
+    labelEn: Sec-Auditor (Security)
+  - id: test-verifier
+    labelZh: Test-Verifier (测试回归)
+    labelEn: Test-Verifier (Tests)
+  - id: release-gate
+    labelZh: Release-Gate (人工放行)
+    labelEn: Release-Gate (Human Gate)
+workspaces:
+  - id: xworkmate-app
+    labelZh: XWorkmate 主仓
+    labelEn: XWorkmate App
+    pathHint: xworkmate-app
+    role: primary
+  - id: xworkmate-bridge
+    labelZh: Bridge 网关仓
+    labelEn: Bridge Repo
+    pathHint: xworkmate-bridge
+    role: reference
+  - id: dsh-connectors
+    labelZh: 连接器核心仓
+    labelEn: Connectors Repo
+    pathHint: dsh-connectors
+    role: reference
+secretRefs: []
+promptZh: |-
+  请启动「多仓 PR 联合评审 & 安全门禁」AgentTeams 团队：
+  1. Diff-Reviewer：检查当前工作区及关联仓库变更的模块边界、接口契约兼容性与死代码/重复逻辑；
+  2. Sec-Auditor：核对密钥/Token 边界、权限控制、配置默认值与潜在越权风险；
+  3. Test-Verifier：运行静态分析与关键测试套件并核实覆盖率缺口；
+  4. Release-Gate（人工放行）：按 P0/P1/P2 汇总阻塞项与验证命令结果，等待人工确认后才执行合并操作。
+promptEn: |-
+  Launch the "Multi-Repo PR Review & Security Gate" AgentTeams workflow:
+  1. Diff-Reviewer: inspect architecture boundaries, contract compatibility, and dead/duplicate code across touched repos;
+  2. Sec-Auditor: verify credential handling, auth boundaries, permissions, and config safety;
+  3. Test-Verifier: run static analysis and targeted test suites and identify coverage gaps;
+  4. Release-Gate (Human Approval): summarize P0/P1/P2 findings and verification output, requiring human sign-off before merge.

@@ -1,0 +1,76 @@
+schemaVersion: 1
+id: indie-content-factory
+name: indie-content-factory
+category: content
+badgeZh: 内容工厂
+badgeEn: Content Factory
+titleZh: 技术内容多端创作工厂
+titleEn: Multi-Channel Tech Content Factory
+summaryZh: 从真实工程排查日志与截图提炼素材，并行产出深度长文、小红书图文文案与可复现 C+V 提示词。
+summaryEn: Distill real debugging logs and screenshots into long-form technical articles, social carousel copy, and reproducible prompts.
+deliverableZh: 深度长文 (公众号/博客) + 小红书卡片文案 + C+V 提示词清单
+deliverableEn: Deep-Dive Article + Social Card Copy + Copy-Paste Prompt Kit
+hasHumanGate: true
+workspaceTemplate:
+  isolationMode: isolated
+  isolationOptions:
+    credentialsPolicy: layered-ro
+  experienceMode: standard
+  keepAlive: false
+  plugins:
+    - "@nanmicoder/dsh-agent-teams"
+    - dsh-deja
+    - "@ai-workspace-lab/dsh-workbench-analytics"
+  allowedSkills:
+    - wechat-topic-outline-planner
+    - wechat-draft-writer
+    - xhs-tech-cover-design
+  allowedGroups:
+    - builtin:core
+    - builtin:filesystem
+    - builtin:shell
+    - builtin:subagent
+    - builtin:skills
+    - plugin:dsh-isolated-workspaces
+    - plugin:dsh-ledger-memory
+  allowedLocalTools: []
+  models:
+    allowed: []
+    defaultModel: null
+roles:
+  - id: evidence-miner
+    labelZh: Evidence-Miner (事实采编)
+    labelEn: Evidence-Miner (Facts)
+  - id: tech-writer
+    labelZh: Tech-Writer (深度长文)
+    labelEn: Tech-Writer (Article)
+  - id: social-editor
+    labelZh: Social-Editor (社媒改写)
+    labelEn: Social-Editor (Social)
+  - id: fact-checker
+    labelZh: Fact-Checker (终审校对)
+    labelEn: Fact-Checker (Review)
+workspaces:
+  - id: docs
+    labelZh: 内容文档目录
+    labelEn: Docs Workspace
+    pathHint: docs
+    role: primary
+  - id: xworkmate-app
+    labelZh: 工程素材源仓
+    labelEn: Source Engineering Repo
+    pathHint: xworkmate-app
+    role: reference
+secretRefs: []
+promptZh: |-
+  请启动「技术内容多端创作工厂」AgentTeams 团队：
+  1. Evidence-Miner：从当前仓库记录、/deja 决策上下文与实验数据中提取 100% 可核验的技术细节（绝不虚构指标）；
+  2. Tech-Writer：撰写约 1500 字架构/实战深度长文（含问题背景、关键取舍、验证数据与可复现代码）；
+  3. Social-Editor：基于同一组真实数据拆分为 3 篇图文短文案，并为每篇附带一句可 C+V 直接执行的提示词；
+  4. Fact-Checker（人工审稿闸门）：逐条核对文件名、数据指标与链接完整性，确认后交付成稿。
+promptEn: |-
+  Launch the "Multi-Channel Tech Content Factory" AgentTeams workflow:
+  1. Evidence-Miner: extract verified facts, metrics, and screenshots from workspace logs and /deja history (zero fabricated claims);
+  2. Tech-Writer: draft a ~1500-word technical deep-dive with reproducible steps and metrics;
+  3. Social-Editor: adapt the verified evidence into concise social card posts, each with a single copy-paste executable prompt;
+  4. Fact-Checker (Human Review Gate): cross-check every metric, path, and link against source evidence before final sign-off.

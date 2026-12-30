@@ -1,0 +1,86 @@
+schemaVersion: 1
+id: finops-cost-governance
+name: finops-cost-governance
+category: finops
+badgeZh: FinOps 闭环
+badgeEn: FinOps Loop
+titleZh: FinOps 多云成本归因与协作闭环
+titleEn: FinOps Multi-Cloud Cost Attribution & Agent Loop
+summaryZh: "核心围绕 1) MCP 服务（OpenCost / Beakro obsyAgentTeams）、2) 本地 CLI 工具调用（vault / aws / kubectl / owl）、3) ACP 多 Agent 协同（可选接入 Slack #finops Thread 审批）。"
+summaryEn: "Built on three core pillars: 1) MCP services (OpenCost / Beakro obsyAgentTeams), 2) local CLI tools (vault / aws / kubectl / owl), and 3) ACP multi-agent calls, with Slack #finops channels optional."
+deliverableZh: 多云成本归因报告 + CUR 2.0 对账单 + IaC/Lifecycle 草案 + 人工审批留痕
+deliverableEn: Multi-Cloud Cost Report + CUR 2.0 Reconciliation + IaC/Lifecycle Draft + Approval Log
+hasHumanGate: true
+workspaceTemplate:
+  isolationMode: isolated
+  isolationOptions:
+    credentialsPolicy: layered-ro
+  experienceMode: standard
+  keepAlive: false
+  plugins:
+    - "@nanmicoder/dsh-agent-teams"
+    - "@ai-workspace-lab/dsh-connectors"
+    - "@ai-workspace-lab/dsh-subagent-antigravity"
+    - "@deepseek-ai/dsh-subagent-claude-code"
+    - "@ai-workspace-lab/dsh-connector-owl"
+    - "@ai-workspace-lab/dsh-connector-otel-prom"
+    - dsh-slack
+  allowedSkills:
+    - aws-billing-and-cost-management
+    - capacity-cost-and-resource-lifecycle
+    - owl-diagnostics
+    - secrets-identity-and-access-governance
+  allowedGroups:
+    - builtin:core
+    - builtin:filesystem
+    - builtin:shell
+    - builtin:subagent
+    - builtin:skills
+    - plugin:dsh-isolated-workspaces
+    - plugin:dsh-ledger-memory
+  allowedLocalTools: []
+  models:
+    allowed: []
+    defaultModel: null
+roles:
+  - id: finops-guance
+    labelZh: "@finops-guance (观测云账单/告警)"
+    labelEn: "@finops-guance (Owl Telemetry)"
+  - id: finops-agy
+    labelZh: "@finops-agy (OpenCost / Athena / PR)"
+    labelEn: "@finops-agy (OpenCost / CUR2)"
+  - id: finops-gpt
+    labelZh: "@finops-gpt (多云成本归因与决策)"
+    labelEn: "@finops-gpt (Cost Attribution)"
+  - id: finops-grok-build
+    labelZh: "@finops-grok-build (IaC / Lifecycle 草案)"
+    labelEn: "@finops-grok-build (IaC Drafts)"
+workspaces:
+  - id: gitops
+    labelZh: GitOps 声明仓
+    labelEn: GitOps Declarations
+    pathHint: gitops
+    role: primary
+  - id: iac-modules
+    labelZh: IaC / Lifecycle 模块
+    labelEn: IaC / Lifecycle Modules
+    pathHint: iac_modules
+    role: worktree
+  - id: observability
+    labelZh: 观测与成本规则仓
+    labelEn: Observability & Cost Rules
+    pathHint: observability.svc.plus
+    role: reference
+secretRefs: []
+promptZh: |-
+  请作为 AgentTeams Captain 启动「FinOps 多云成本归因与协作闭环」（三大核心：MCP + 本地 CLI + ACP 多智能体；Slack 频道为可选项，默认严格只读采集、写操作人工闸门）：
+  1. MCP 数据面（@finops-guance / @finops-agy）：优先调用 OpenCost MCP（https://opencost.svc.plus/mcp）与 Beakro obsyAgentTeams MCP（https://agent-api.guance.com/mcp）拉取 K8s 成本、观测云告警与账单口径；
+  2. 本地 CLI 工具调用：通过本地 bash/zsh 调用 `vault`、`aws`（Athena opencost.cur2）、`kubectl`、`owl` 等 CLI 核对实机资源与快照状态，严禁打印明文凭据；
+  3. ACP 调用其他 Agent（@finops-gpt / @finops-grok-build）：通过 ACP 协同 Antigravity / Codex / Claude Code 完成多云成本归因、ROI 排序与 IaC/Lifecycle 草案生成；
+  4. 人工审批闸门（Slack 可选）：所有修改 Lifecycle / 合 PR 的写操作先在 XWorkmate 发起人工确认（若已配置 dsh-slack 可选同步至 #finops 单 Thread 留痕）。
+promptEn: |-
+  Act as AgentTeams Captain and launch the "FinOps Multi-Cloud Cost Attribution & Agent Loop" (3 core pillars: MCP + Local CLI + ACP Multi-Agent; Slack channels optional, read-only first, human-gated writes):
+  1. MCP Data Plane (@finops-guance / @finops-agy): query OpenCost MCP (https://opencost.svc.plus/mcp) and Beakro obsyAgentTeams MCP (https://agent-api.guance.com/mcp) for K8s cost, alerts, and billing telemetry;
+  2. Local CLI Execution: invoke local `vault`, `aws` (Athena opencost.cur2), `kubectl`, and `owl` CLIs cleanly in shell without echoing plaintext secrets;
+  3. ACP Multi-Agent Calls (@finops-gpt / @finops-grok-build): orchestrate Antigravity / Codex / Claude Code over ACP for multi-cloud attribution, savings ranking, and IaC/Lifecycle drafts;
+  4. Human Gate (Slack optional): wait for explicit XWorkmate human confirmation before any PR/lifecycle write (optionally mirror to Slack #finops when dsh-slack is configured).

@@ -30,6 +30,16 @@ import {
   trashRootDir,
 } from './paths.js'
 import { assertPathWithinTenant } from './tenant-workspace.js'
+import { DEFAULT_DOCS_SCENARIOS_DIR, loadCuratedScenarioDocs } from './scenario-catalog.js'
+import {
+  assertNoPrototypePollution,
+  parseTemplateText,
+  portableTemplateToRegistryPayload,
+  sanitizeSecretRefs,
+  scenarioToWorkspaceTemplate,
+  serializeTemplate,
+  stripLocalUserPaths,
+} from './scenario-format.js'
 
 const REGISTRY_VERSION = 1
 const revisions = new WeakMap()
@@ -342,6 +352,9 @@ export function normalizeSpaceRecord(raw) {
     templateRef: typeof raw.templateRef === 'string' && raw.templateRef.trim().length > 0
       ? raw.templateRef.trim()
       : null,
+    ...(typeof raw.scenarioId === 'string' && raw.scenarioId.trim().length > 0
+      ? { scenarioId: raw.scenarioId.trim() }
+      : {}),
     experienceMode: normalizeExperienceMode(raw.experienceMode),
     studioDisabled: ['dashboard','presets','flows','knowledge'].filter(k=>Array.isArray(raw.studioDisabled) && raw.studioDisabled.includes(k)),
     isolationMode,
@@ -376,6 +389,7 @@ export class WorkspaceRegistry {
    */
   constructor(opts = {}) {
     this.tenantScope = opts.tenantScope || null
+    this.docsDir = opts.docsDir || DEFAULT_DOCS_SCENARIOS_DIR
     if (this.tenantScope?.workspacesRoot) {
       const lexicalRoot = path.resolve(this.tenantScope.workspacesRoot)
       this.filePath = assertPathWithinTenant(lexicalRoot, path.join(lexicalRoot, '.registry', 'registry.json'))
@@ -713,7 +727,7 @@ export class WorkspaceRegistry {
     }
 
     const now = new Date().toISOString()
-    const refTpl = input.templateRef && Object.hasOwn(doc.templates,input.templateRef) ? doc.templates[input.templateRef] : null
+    const refTpl = input.templateRef ? this.getTemplate(input.templateRef) : null
     // 新入口显式带 creationMode 或 instancePolicy 时，新空间默认不自动初始化台账（Q54/Q56）；旧 API 缺字段保持旧默认。
     const modernCreate = Boolean(input.creationMode || input.instancePolicy)
     const record = normalizeSpaceRecord({
@@ -855,7 +869,7 @@ export class WorkspaceRegistry {
     const doc = this.load()
     const existing = Object.hasOwn(doc.spaces,spaceId) ? doc.spaces[spaceId] : null
     if (!existing) throw new Error(`未找到工作空间: ${spaceId}`)
-    const tpl = Object.hasOwn(doc.templates,cleanTpl) ? doc.templates[cleanTpl] : null
+    const tpl = this.getTemplate(cleanTpl)
     if (!tpl) throw new Error(`未找到工作空间模板: ${cleanTpl}`)
 
     const tplPlugins = Array.isArray(tpl.plugins) ? [...tpl.plugins] : []
@@ -1065,7 +1079,13 @@ export class WorkspaceRegistry {
   normalizeTemplatePayload(templateName, tplInput = {}) {
     const cleanName = String(templateName || tplInput.name || '').trim()
     if (!cleanName) throw new Error('模板名称不能为空')
-    if (cleanName === '__proto__') throw new Error('模板名称不能使用保留键 __proto__')
+    if (cleanName === '__proto__' || cleanName === 'constructor' || cleanName === 'prototype') {
+      const err = new Error(`模板名称不能使用保留键 ${cleanName}`)
+      err.statusCode = 400
+      err.code = 'forbidden_key'
+      throw err
+    }
+    assertNoPrototypePollution(tplInput)
     const modelsIn = tplInput.models && typeof tplInput.models === 'object' ? tplInput.models : {}
     const ledgerIn = tplInput.ledger && typeof tplInput.ledger === 'object' ? tplInput.ledger : {}
     const contextIn = tplInput.context && typeof tplInput.context === 'object' ? tplInput.context : {}
@@ -1103,9 +1123,43 @@ export class WorkspaceRegistry {
       if (poolBindings.length >= 200) break
     }
     const hasAppSettings = Boolean(cordisOutsideYaml || presetFileCount || exclusivePlugins.length || directMcpServers.length || localCredentialKeys.length)
+    const hasScenarioMeta = Boolean(
+      tplInput.schemaVersion === 1
+      || tplInput.workspaceTemplate
+      || tplInput.scenarioId
+      || (Array.isArray(tplInput.roles) && tplInput.roles.length > 0)
+      || typeof tplInput.promptZh === 'string'
+      || typeof tplInput.promptEn === 'string'
+      || tplInput.builtIn === true
+      || tplInput.source === 'curated',
+    )
+    const portable = hasScenarioMeta ? scenarioToWorkspaceTemplate({ ...tplInput, name: cleanName }) : null
 
     return lossless({
       schema: 'dsh-workspaces/template@v2',
+      ...(portable ? {
+        schemaVersion: portable.schemaVersion,
+        id: portable.id,
+        scenarioId: portable.id,
+        category: portable.category,
+        badgeZh: portable.badgeZh,
+        badgeEn: portable.badgeEn,
+        titleZh: portable.titleZh,
+        titleEn: portable.titleEn,
+        summaryZh: portable.summaryZh,
+        summaryEn: portable.summaryEn,
+        deliverableZh: portable.deliverableZh,
+        deliverableEn: portable.deliverableEn,
+        hasHumanGate: portable.hasHumanGate,
+        workspaceTemplate: portable.workspaceTemplate,
+        roles: portable.roles,
+        workspaces: portable.workspaces,
+        secretRefs: sanitizeSecretRefs(portable.secretRefs),
+        promptZh: portable.promptZh,
+        promptEn: portable.promptEn,
+        source: tplInput.source === 'curated' || tplInput.source === 'plugin' ? tplInput.source : 'custom',
+        builtIn: tplInput.builtIn === true,
+      } : {}),
       name: cleanName,
       experienceMode: normalizeExperienceMode(tplInput.experienceMode),
       ...(tplInput.instancePolicy ? {instancePolicy:newPolicy(tplInput.instancePolicy)} : {}),
@@ -1152,12 +1206,31 @@ export class WorkspaceRegistry {
       appSettings: hasAppSettings
         ? { cordisOutsideYaml, agentPresets, presetFileCount, exclusivePlugins, directMcpServers, localCredentialKeys }
         : null,
-      savedAt: new Date().toISOString(),
+      savedAt: typeof tplInput.savedAt === 'string' ? tplInput.savedAt : new Date().toISOString(),
     })
+  }
+
+  _loadBuiltInTemplates() {
+    const docs = loadCuratedScenarioDocs(this.docsDir)
+    const map = new Map()
+    for (const doc of docs) {
+      try {
+        const regPayload = portableTemplateToRegistryPayload(doc, {
+          builtIn: true,
+          source: 'curated',
+        })
+        const normalized = this.normalizeTemplatePayload(regPayload.name || regPayload.id, regPayload)
+        map.set(normalized.name, { ...normalized, builtIn: true, source: 'curated' })
+      } catch {
+        // Skip invalid built-in scenario doc instead of breaking registry.
+      }
+    }
+    return map
   }
 
   /**
    * Export a portable resource selection, never a backup of the local profile.
+   * Preserves scenario metadata if present while stripping `env` secrets and local `/Users/...` paths.
    * @param {string} spaceId 空间 ID
    * @returns {object}
    */
@@ -1166,7 +1239,31 @@ export class WorkspaceRegistry {
     if (!space) throw new Error(`未找到工作空间: ${spaceId}`)
     const models = space.models || {}
     const effort = models.defaultParams?.reasoningEffort
-    const base = this.normalizeTemplatePayload('Shared workspace', {
+    const scenarioTpl = (space.templateRef ? this.getTemplate(space.templateRef) : null)
+      || (space.scenarioId ? this.getTemplate(space.scenarioId) : null)
+    const base = this.normalizeTemplatePayload(stripLocalUserPaths(space.name || 'Shared workspace'), {
+      ...(scenarioTpl ? {
+        schemaVersion: scenarioTpl.schemaVersion,
+        id: scenarioTpl.id,
+        scenarioId: scenarioTpl.scenarioId || scenarioTpl.id,
+        category: scenarioTpl.category,
+        badgeZh: scenarioTpl.badgeZh,
+        badgeEn: scenarioTpl.badgeEn,
+        titleZh: scenarioTpl.titleZh,
+        titleEn: scenarioTpl.titleEn,
+        summaryZh: scenarioTpl.summaryZh,
+        summaryEn: scenarioTpl.summaryEn,
+        deliverableZh: scenarioTpl.deliverableZh,
+        deliverableEn: scenarioTpl.deliverableEn,
+        hasHumanGate: scenarioTpl.hasHumanGate,
+        workspaceTemplate: scenarioTpl.workspaceTemplate,
+        roles: scenarioTpl.roles,
+        workspaces: scenarioTpl.workspaces,
+        secretRefs: sanitizeSecretRefs(scenarioTpl.secretRefs),
+        promptZh: scenarioTpl.promptZh,
+        promptEn: scenarioTpl.promptEn,
+        source: scenarioTpl.source,
+      } : {}),
       experienceMode: space.experienceMode, studioDisabled: space.studioDisabled,
       isolationMode: space.isolationMode, isolationOptions: space.isolationOptions,
       keepAlive: space.keepAlive, ledger: space.ledger,
@@ -1178,22 +1275,89 @@ export class WorkspaceRegistry {
         subagentAllowedModels: shareIds(models.subagentAllowedModels),
         defaultParams: ['none','minimal','low','medium','high','xhigh','max'].includes(effort) ? {reasoningEffort:effort} : {},
       },
+      env: {},
     })
-    return { ...base, exportedAt:base.savedAt, strippedEnvCount:Object.keys(space.env || {}).length }
+    return { ...base, exportedAt: base.savedAt, strippedEnvCount: Object.keys(space.env || {}).length }
   }
 
   /**
-   * 导入配置模板 JSON 并保存为可复用模板，或直接基于模板创建新空间。
-   * @param {object} templateJson 导入的模板对象
+   * Export a saved or built-in template (or fallback space ID) in canonical portable format
+   * (`json` | `yaml` | `md`), always stripping `env` secrets and local `/Users/...` paths.
+   */
+  exportPortableTemplate(nameOrId, format = 'json') {
+    const cleanKey = String(nameOrId || '').trim()
+    if (!cleanKey) {
+      const err = new Error('缺少模板名称或 scenarioId')
+      err.statusCode = 400
+      throw err
+    }
+    const tpl = this.getTemplate(cleanKey)
+    if (tpl) {
+      return serializeTemplate({ ...tpl, env: {} }, format)
+    }
+    const space = this.get(cleanKey)
+    if (space) {
+      const exported = this.exportTemplate(space.id)
+      return serializeTemplate({ ...exported, env: {} }, format)
+    }
+    const err = new Error(`未找到模板: ${cleanKey}`)
+    err.statusCode = 404
+    err.code = 'template_not_found'
+    throw err
+  }
+
+  /**
+   * 导入配置模板（支持 JSON 对象，或原始 JSON / YAML / Markdown-with-frontmatter 文本），
+   * 保存为可复用模板，或直接基于模板创建新空间。
+   * @param {object | string} templateInput 导入的模板对象或文本
    * @param {object} [createOpts] 若提供 primaryDir 则直接创建空间
+   * @param {string} [formatHint='auto'] 文本解析格式提示
    * @returns {{ templateName: string, template: object, createdSpace?: object }}
    */
-  importTemplate(templateJson, createOpts = null) {
-    if (!templateJson || typeof templateJson !== 'object') {
-      throw new Error('模板 JSON 格式无效')
+  importTemplate(templateInput, createOpts = null, formatHint = 'auto') {
+    let parsedObj
+    if (typeof templateInput === 'string') {
+      parsedObj = portableTemplateToRegistryPayload(parseTemplateText(templateInput, formatHint), {
+        builtIn: false,
+        source: 'custom',
+      })
+    } else if (templateInput && typeof templateInput === 'object' && !Array.isArray(templateInput)) {
+      assertNoPrototypePollution(templateInput)
+      const isCanonical = Boolean(
+        templateInput.schemaVersion === 1
+        || templateInput.workspaceTemplate
+        || templateInput.scenarioId
+        || Array.isArray(templateInput.roles)
+        || typeof templateInput.promptZh === 'string'
+        || typeof templateInput.promptEn === 'string',
+      )
+      if (isCanonical) {
+        const sanitized = { ...templateInput }
+        delete sanitized.env
+        const portable = scenarioToWorkspaceTemplate(sanitized)
+        parsedObj = portableTemplateToRegistryPayload(portable, {
+          ...(sanitized.appSettings ? { appSettings: sanitized.appSettings } : {}),
+          ...(sanitized.poolBindings ? { poolBindings: sanitized.poolBindings } : {}),
+          ...(sanitized.pluginConfigsSnapshot ? { pluginConfigsSnapshot: sanitized.pluginConfigsSnapshot } : {}),
+          ...(sanitized.sharedPluginData ? { sharedPluginData: sanitized.sharedPluginData } : {}),
+          ...(typeof sanitized.guideSkillExtra === 'string' ? { guideSkillExtra: sanitized.guideSkillExtra } : {}),
+          ...(sanitized.ledger ? { ledger: sanitized.ledger } : {}),
+          ...(sanitized.studioDisabled ? { studioDisabled: sanitized.studioDisabled } : {}),
+          ...(sanitized.instancePolicy ? { instancePolicy: sanitized.instancePolicy } : {}),
+          builtIn: false,
+          source: 'custom',
+        })
+      } else {
+        parsedObj = { ...templateInput, env: {}, builtIn: false }
+      }
+    } else {
+      const err = new Error('模板格式无效')
+      err.statusCode = 400
+      throw err
     }
-    const templateName = String(templateJson.name || '导入模板').trim()
-    const normalizedTpl = this.normalizeTemplatePayload(templateName, templateJson)
+
+    const templateName = String(parsedObj.name || parsedObj.id || '导入模板').trim()
+    const normalizedTpl = this.normalizeTemplatePayload(templateName, { ...parsedObj, env: {}, builtIn: false })
 
     const doc = this.load()
     doc.templates = doc.templates && typeof doc.templates === 'object' ? doc.templates : {}
@@ -1203,11 +1367,12 @@ export class WorkspaceRegistry {
     if (createOpts && createOpts.primaryDir) {
       const createdSpace = this.create({
         ...normalizedTpl,
-        name: createOpts.name || templateName,
+        name: createOpts.name || normalizedTpl.titleZh || templateName,
         experienceMode: createOpts.experienceMode ?? normalizedTpl.experienceMode,
         primaryDir: createOpts.primaryDir,
         extraDirs: createOpts.extraDirs || [],
         templateRef: templateName,
+        ...(normalizedTpl.scenarioId ? { scenarioId: normalizedTpl.scenarioId } : {}),
       })
       return { templateName, template: normalizedTpl, createdSpace }
     }
@@ -1215,20 +1380,32 @@ export class WorkspaceRegistry {
   }
 
   /**
-   * 列出所有用户自建的工作空间模板（完全独立于外部工具门控，默认空列表）。
+   * 列出所有可用工作空间模板（自动包含内置场景模板，用户自建同名模板优先覆盖）。
    * @returns {object[]}
    */
   listTemplates() {
     const doc = this.load()
-    const map = doc.templates && typeof doc.templates === 'object' ? doc.templates : {}
-    return Object.entries(map).map(([name, tpl]) => ({
-      ...tpl,
-      name: tpl?.name || name,
-    }))
+    const userMap = doc.templates && typeof doc.templates === 'object' ? doc.templates : {}
+    const merged = new Map()
+    const builtInIdToKey = new Map()
+
+    for (const [key, tpl] of this._loadBuiltInTemplates().entries()) {
+      merged.set(key, tpl)
+      if (tpl.id) builtInIdToKey.set(tpl.id, key)
+    }
+    for (const [name, tpl] of Object.entries(userMap)) {
+      const entry = { ...tpl, name: tpl?.name || name, builtIn: false }
+      const existingBuiltInKey = entry.id ? builtInIdToKey.get(entry.id) : null
+      if (existingBuiltInKey && existingBuiltInKey !== entry.name) {
+        merged.delete(existingBuiltInKey)
+      }
+      merged.set(entry.name, entry)
+    }
+    return [...merged.values()]
   }
 
   /**
-   * 按名称获取单个工作空间模板。
+   * 按名称或 scenarioId 获取单个工作空间模板（用户自建覆盖内置）。
    * @param {string} templateName
    * @returns {object | null}
    */
@@ -1236,8 +1413,26 @@ export class WorkspaceRegistry {
     const cleanName = String(templateName || '').trim()
     if (!cleanName) return null
     const doc = this.load()
-    const tpl = Object.hasOwn(doc.templates, cleanName) ? doc.templates[cleanName] : null
-    return tpl ? { ...tpl, name: tpl.name || cleanName } : null
+    const userMap = doc.templates && typeof doc.templates === 'object' ? doc.templates : {}
+    if (Object.hasOwn(userMap, cleanName)) {
+      const tpl = userMap[cleanName]
+      return tpl ? { ...tpl, name: tpl.name || cleanName, builtIn: false } : null
+    }
+    for (const [name, tpl] of Object.entries(userMap)) {
+      if (tpl && (tpl.id === cleanName || tpl.scenarioId === cleanName)) {
+        return { ...tpl, name: tpl.name || name, builtIn: false }
+      }
+    }
+    const builtIns = this._loadBuiltInTemplates()
+    if (builtIns.has(cleanName)) {
+      return builtIns.get(cleanName)
+    }
+    for (const tpl of builtIns.values()) {
+      if (tpl && (tpl.id === cleanName || tpl.scenarioId === cleanName)) {
+        return tpl
+      }
+    }
+    return null
   }
 
   /**
@@ -1247,7 +1442,7 @@ export class WorkspaceRegistry {
    * @returns {object}
    */
   saveTemplate(templateName, tplInput = {}) {
-    const normalized = this.normalizeTemplatePayload(templateName, tplInput)
+    const normalized = this.normalizeTemplatePayload(templateName, { ...tplInput, builtIn: false })
     const doc = this.load()
     doc.templates = doc.templates && typeof doc.templates === 'object' ? doc.templates : {}
     doc.templates[normalized.name] = normalized
@@ -1256,7 +1451,7 @@ export class WorkspaceRegistry {
   }
 
   /**
-   * 删除指定名称的工作空间模板。
+   * 删除指定名称的工作空间模板（内置场景模板不可删除）。
    * @param {string} templateName 模板名称
    * @returns {{ ok: true, deleted: boolean, name: string }}
    */
@@ -1268,8 +1463,17 @@ export class WorkspaceRegistry {
     if (existed) {
       delete doc.templates[cleanName]
       this.save(doc)
+      return { ok: true, deleted: true, name: cleanName }
     }
-    return { ok: true, deleted: existed, name: cleanName }
+    const builtIns = this._loadBuiltInTemplates()
+    const isBuiltIn = builtIns.has(cleanName) || [...builtIns.values()].some((t) => t.id === cleanName || t.scenarioId === cleanName)
+    if (isBuiltIn) {
+      const err = new Error(`内置场景模板不可删除: ${cleanName}`)
+      err.statusCode = 400
+      err.code = 'builtin_template_readonly'
+      throw err
+    }
+    return { ok: true, deleted: false, name: cleanName }
   }
 
   /**

@@ -1,0 +1,73 @@
+schemaVersion: 1
+id: daily-briefing-cron
+name: daily-briefing-cron
+category: automation
+badgeZh: 定时巡检
+badgeEn: Daily Cron
+titleZh: 每日值守巡检 & 晨报生成
+titleEn: Daily Ops Inspection & Briefing
+summaryZh: 按定时任务巡检核心服务错误率、P99 延迟、昨夜发布变更与遗留待办，自动输出结构化晨报。
+summaryEn: Inspect error rates, P99 latency, overnight deployments, and open tasks on schedule, then compile a crisp morning briefing.
+deliverableZh: 每日服务健康 / 告警变化 / 待办优先级简报 (Markdown)
+deliverableEn: Daily Health / Alert Delta / Priority Action Briefing (Markdown)
+hasHumanGate: false
+workspaceTemplate:
+  isolationMode: standard
+  isolationOptions:
+    credentialsPolicy: layered-ro
+  experienceMode: standard
+  keepAlive: false
+  plugins:
+    - "@nanmicoder/dsh-agent-teams"
+    - "@ai-workspace-lab/dsh-connector-owl"
+    - "@ai-workspace-lab/dsh-connector-otel-prom"
+    - dsh-deja
+    - dsh-slack
+  allowedSkills:
+    - owl-diagnostics
+    - observability-slo-and-alerting
+    - automation
+  allowedGroups:
+    - builtin:core
+    - builtin:filesystem
+    - builtin:shell
+    - builtin:subagent
+    - builtin:skills
+    - plugin:dsh-isolated-workspaces
+    - plugin:dsh-ledger-memory
+  allowedLocalTools: []
+  models:
+    allowed: []
+    defaultModel: null
+roles:
+  - id: collector
+    labelZh: Collector (指标采集)
+    labelEn: Collector (Metrics)
+  - id: diff-analyst
+    labelZh: Diff-Analyst (趋势对比)
+    labelEn: Diff-Analyst (Trends)
+  - id: briefer
+    labelZh: Briefer (简报汇总)
+    labelEn: Briefer (Summary)
+workspaces:
+  - id: observability
+    labelZh: 可观测指标仓
+    labelEn: Observability Repo
+    pathHint: observability.svc.plus
+    role: primary
+  - id: xworkmate-app
+    labelZh: XWorkmate 主仓
+    labelEn: XWorkmate App
+    pathHint: xworkmate-app
+    role: reference
+secretRefs: []
+promptZh: |-
+  请启动「每日值守巡检 & 晨报生成」AgentTeams 团队（全只读巡检）：
+  1. Collector：汇总过去 24 小时核心服务的健康指标、新增告警与构建/发布流水线状态；
+  2. Diff-Analyst：对比前一日基线并结合 /deja 历史记录标出异常波动、慢查询及反复出现的抖动；
+  3. Briefer：输出《每日服务健康简报》Markdown（红黄绿健康摘要、TOP3 关注项、今日建议行动优先级）。
+promptEn: |-
+  Launch the "Daily Ops Inspection & Briefing" AgentTeams workflow (read-only):
+  1. Collector: aggregate 24h service health metrics, new alerts, and overnight deployment status;
+  2. Diff-Analyst: compare against yesterday baseline and /deja history to surface anomalies and recurring flakiness;
+  3. Briefer: produce a structured Markdown Morning Briefing with RAG health status, top 3 risks, and prioritized next actions.
