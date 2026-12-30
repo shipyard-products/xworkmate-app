@@ -1357,11 +1357,7 @@
 
           var browserApi = window.dshDesktop && window.dshDesktop.browser
           if (!browserApi || typeof browserApi.acquire !== 'function') {
-            var hostName = (typeof window !== 'undefined' && window.location && window.location.hostname) || ''
-            var isLoopbackHost = hostName === '127.0.0.1' || hostName === 'localhost' || hostName === '[::1]' || hostName === '::1'
-            var targetUrl = (isLoopbackHost && tab.launchUrl)
-              ? tab.launchUrl
-              : (API + '/space-proxy/' + encodeURIComponent(tab.id) + '/')
+            var targetUrl = API + '/space-proxy/' + encodeURIComponent(tab.id) + '/'
             setIframeUrl(targetUrl)
             setPhase('loading')
             return
