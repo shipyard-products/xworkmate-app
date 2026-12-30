@@ -1331,6 +1331,8 @@
         var wvRef = React.useRef(null)
         var _lease = React.useState(null) // { lease, partition }
         var leaseInfo = _lease[0], setLeaseInfo = _lease[1]
+        var _iframeUrl = React.useState('')
+        var iframeUrl = _iframeUrl[0], setIframeUrl = _iframeUrl[1]
         var _phase = React.useState('acquiring') // 'acquiring' | 'loading' | 'ready' | 'error'
         var phase = _phase[0], setPhase = _phase[1]
         var _errText = React.useState('')
@@ -1349,14 +1351,19 @@
           var cancelled = false
           var activeLease = null
           navigatedRef.current = false
-          setLinked(false);setLeaseInfo(null)
+          setLinked(false);setLeaseInfo(null);setIframeUrl('')
           setPhase('acquiring')
           setErrText('')
 
           var browserApi = window.dshDesktop && window.dshDesktop.browser
           if (!browserApi || typeof browserApi.acquire !== 'function') {
-            setPhase('error')
-            setErrText(roleText('当前窗口无法嵌入空间，请返回主界面检查桌面环境。','This window cannot embed a workspace. Return to Main and check the desktop environment.'))
+            var hostName = (typeof window !== 'undefined' && window.location && window.location.hostname) || ''
+            var isLoopbackHost = hostName === '127.0.0.1' || hostName === 'localhost' || hostName === '[::1]' || hostName === '::1'
+            var targetUrl = (isLoopbackHost && tab.launchUrl)
+              ? tab.launchUrl
+              : (API + '/space-proxy/' + encodeURIComponent(tab.id) + '/')
+            setIframeUrl(targetUrl)
+            setPhase('loading')
             return
           }
 
@@ -1527,6 +1534,17 @@
             className: 'dshws-webview',
             src: 'about:blank#' + leaseInfo.lease,
             partition: leaseInfo.partition,
+          }),
+          !leaseInfo && iframeUrl && h('iframe', {
+            key: iframeUrl + '#' + attempt,
+            className: 'dshws-webview',
+            src: iframeUrl,
+            style: { width: '100%', height: '100%', border: 0, display: 'block', background: 'var(--dsw-alias-bg-base,#fff)' },
+            onLoad: function () { setPhase('ready') },
+            onError: function () {
+              setPhase('error')
+              setErrText(roleText('工作空间内嵌页面加载失败，请点击重新加载', 'Workspace iframe failed to load. Click Reload to retry.'))
+            },
           }),
 
           (phase === 'acquiring' || phase === 'loading') && h('div', { className: 'dshws-space-state-mask' },

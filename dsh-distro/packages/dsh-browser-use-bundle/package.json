@@ -23,6 +23,15 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dsh": ">=0.4.0-alpha.1 <0.5.0-0",
+      "dshReleases": {
+        "0.4.0-rc.1": "compatible"
+      }
     }
+  },
+  "engines": {
+    "dsh": ">=0.4.0-alpha.1 <0.5.0-0"
   }
 }

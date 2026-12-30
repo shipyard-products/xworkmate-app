@@ -421,6 +421,7 @@ export class SpaceHostManager extends EventEmitter {
         DSH_WORKSPACES_CONTROL_SCOPE: controlPlaneScope,
         DSH_WORKSPACES_SPACE_ID: spaceId,
         DSH_WORKSPACES_MAIN_HOME: this.registry.mainHome,
+        DSH_FRAME_ANCESTORS: process.env.DSH_FRAME_ANCESTORS || "'self' http://127.0.0.1:* http://localhost:*",
       }
       // 不继承管理端标记或上一个大厅地址；控制通道与共享业务桥互相独立。
       for (const key of Object.keys(childEnv)) {

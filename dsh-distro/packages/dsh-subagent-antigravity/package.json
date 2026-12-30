@@ -51,7 +51,10 @@
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
-      "dsh": ">=0.2.0-rc.2 <0.5.0-0"
+      "dsh": ">=0.2.0-rc.2 <0.5.0-0",
+      "dshReleases": {
+        "0.4.0-rc.1": "compatible"
+      }
     }
   },
   "engines": {
