@@ -493,6 +493,63 @@ export const LAYOUT_INJECTED_CSS = `
 .xw-scenario-btn-primary:hover {
   background: var(--xw-button-hover, #0842A0);
 }
+.xw-scenario-btn-primary:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.xw-detail-instantiate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: var(--xw-radius-control, 8px);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.16);
+  color: #E0F2FE;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.xw-detail-instantiate-banner.is-error {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(185, 28, 28, 0.24);
+  color: #FEE2E2;
+}
+.xw-detail-instantiate-link {
+  color: #FFFFFF;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+.xw-detail-export-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--xw-border-subtle, #E4E8F0);
+}
+.xw-detail-export-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.xw-catalog-import-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.xw-catalog-import-file-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--xw-text-secondary, #667085);
+}
 .xw-detail-view {
   display: flex;
   flex-direction: column;

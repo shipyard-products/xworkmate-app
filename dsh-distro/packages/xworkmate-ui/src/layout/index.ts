@@ -83,12 +83,36 @@ export {
   mergeAgentTeamScenarios,
   createAgentTeamScenarioCatalogRegistry,
   parseCustomScenarioTemplates,
+  parseScenarioTemplatesWithFormat,
   readCustomScenarioTemplates,
   writeCustomScenarioTemplates,
   readPinnedScenarioIds,
   writePinnedScenarioIds,
   dispatchAgentTeamScenarioLaunch,
 } from './agent-teams-catalog.js'
+export {
+  WORKSPACE_INSTANTIATE_ENDPOINT,
+  WORKSPACE_TEMPLATE_EXPORT_ENDPOINT,
+  WORKSPACE_IMPORT_TEMPLATE_ENDPOINT,
+  WORKSPACE_INSTANTIATE_TIMEOUT_MS,
+  scenarioToWorkspaceTemplatePayload,
+  serializeYaml,
+  parseYaml,
+  exportScenarioTemplate,
+  parseScenarioImportText,
+  instantiateScenarioWorkspace,
+} from './scenario-format.js'
+export type {
+  ScenarioExportFormat,
+  ScenarioImportFormatHint,
+  CanonicalWorkspaceTemplateSpec,
+  CanonicalPortableScenarioRole,
+  CanonicalPortableScenarioWorkspace,
+  CanonicalPortableScenarioTemplate,
+  ExportedScenarioArtifact,
+  InstantiateScenarioWorkspaceOptions,
+  InstantiateScenarioWorkspaceResult,
+} from './scenario-format.js'
 export type {
   AgentTeamScenarioCategory,
   AgentTeamScenarioFilterCategory,
