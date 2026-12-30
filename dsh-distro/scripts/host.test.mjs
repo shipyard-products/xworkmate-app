@@ -498,7 +498,7 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
 
   assert.equal(desktopCfg.patchFile, null)
   assert.equal(manifest.editions.desktop.allowClaudeSubagent, true)
-  assert.equal(desktopCfg.excludedBundles.size, 0, 'desktop includes all 28 unified bundles')
+  assert.equal(desktopCfg.excludedBundles.size, 0, 'desktop includes all 27 unified bundles')
 
   assert.equal(cloudCfg.patchFile, 'cordis.patch.cloud-web.yml')
   assert.equal(manifest.editions['cloud-web'].allowClaudeSubagent, false)
@@ -513,27 +513,28 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-nvidia-cloud-provider'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-aistudio-cloud-provider'))
 
-  // Real profile bundles split: desktop mounts all 28 (23 core + 5 unified cloud-sync plugins;
-  // ds-harness-remote retired), cloud-web mounts 20 (excluding the 5 desktop/Claude bundles + 3 local cloud-provider bundles).
+  // Real profile bundles split: desktop mounts all 27 (23 core + 4 unified cloud-sync plugins;
+  // ds-harness-remote and @wingsky-1/dsh-mcp-manager retired), cloud-web mounts 19 (excluding the 5 desktop/Claude bundles + 3 local cloud-provider bundles).
   const profilePkg = JSON.parse(readFileSync(join(realRuntimeDir, 'profile', 'package.json'), 'utf8'))
   const desktopBundles = profilePkg.dsh.profile.bundles.filter((b) => !desktopCfg.excludedBundles.has(b))
   const cloudBundles = profilePkg.dsh.profile.bundles.filter((b) => !cloudCfg.excludedBundles.has(b))
 
-  assert.equal(desktopBundles.length, 28)
-  assert.equal(cloudBundles.length, 20)
+  assert.equal(desktopBundles.length, 27)
+  assert.equal(cloudBundles.length, 19)
   assert.ok(!desktopBundles.includes('ds-harness-remote'), 'ds-harness-remote must be removed from desktop')
+  assert.ok(!desktopBundles.includes('@wingsky-1/dsh-mcp-manager'), '@wingsky-1/dsh-mcp-manager must be removed from desktop')
+  assert.ok(!cloudBundles.includes('@wingsky-1/dsh-mcp-manager'), '@wingsky-1/dsh-mcp-manager must be removed from cloud-web')
   assert.notDeepEqual(desktopBundles, cloudBundles)
 
-  for (const unifiedFive of [
+  for (const unifiedCloudSync of [
     'dsh-litellm-panel',
-    '@wingsky-1/dsh-mcp-manager',
     'dsh-isolated-workspaces',
     'dsh-daily-backup',
     'dsh-butler-memory',
     '@ai-workspace-lab/dsh-cloud-handoff',
   ]) {
-    assert.ok(desktopBundles.includes(unifiedFive), `desktop must mount ${unifiedFive}`)
-    assert.ok(cloudBundles.includes(unifiedFive), `cloud-web must mount ${unifiedFive}`)
+    assert.ok(desktopBundles.includes(unifiedCloudSync), `desktop must mount ${unifiedCloudSync}`)
+    assert.ok(cloudBundles.includes(unifiedCloudSync), `cloud-web must mount ${unifiedCloudSync}`)
   }
 
   for (const required of [
@@ -546,7 +547,6 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
     '@ai-workspace-lab/dsh-connectors',
     'dsh-mobile-plugin',
     'dsh-litellm-panel',
-    '@wingsky-1/dsh-mcp-manager',
     'dsh-isolated-workspaces',
     'dsh-daily-backup',
     'dsh-butler-memory',
@@ -580,17 +580,13 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   const adminVisible = filterPluginsByRole(cloudPlugins, 'admin', 'cloud-web').map((p) => p.name)
   const operatorVisible = filterPluginsByRole(cloudPlugins, 'operator', 'cloud-web').map((p) => p.name)
 
-  // On cloud-web: dsh-litellm-panel is visible in tenant-readonly mode; @wingsky-1/dsh-mcp-manager is admin/operator only.
+  // On cloud-web: dsh-litellm-panel is visible in tenant-readonly mode.
   assert.ok(tenantCloudVisible.includes('dsh-litellm-panel'))
-  assert.ok(!tenantCloudVisible.includes('@wingsky-1/dsh-mcp-manager'))
   assert.ok(tenantCloudVisible.includes('dsh-isolated-workspaces'))
   assert.ok(tenantCloudVisible.includes('dsh-daily-backup'))
   assert.ok(tenantCloudVisible.includes('dsh-butler-memory'))
   assert.equal(canViewPlugin(cloudPlugins.find((p) => p.name === 'dsh-litellm-panel'), 'tenant', 'cloud-web'), true)
-  assert.equal(canViewPlugin(cloudPlugins.find((p) => p.name === '@wingsky-1/dsh-mcp-manager'), 'tenant', 'cloud-web'), false)
-  // On desktop: @wingsky-1/dsh-mcp-manager is locally usable by tenants.
-  assert.ok(tenantDesktopVisible.includes('@wingsky-1/dsh-mcp-manager'))
-  assert.equal(canViewPlugin(cloudPlugins.find((p) => p.name === '@wingsky-1/dsh-mcp-manager'), 'tenant', 'desktop'), true)
+  assert.ok(tenantDesktopVisible.includes('dsh-litellm-panel'))
 
   const isolatedManifest = manifest.defaultPlugins.find((p) => p.name === 'dsh-isolated-workspaces')
   assert.equal(isolatedManifest?.editionModes?.desktop, 'cloud-workspace-sync')
@@ -599,7 +595,6 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   assert.equal(adminVisible.length, cloudPlugins.length)
   assert.equal(operatorVisible.length, cloudPlugins.length)
   assert.ok(adminVisible.includes('dsh-litellm-panel'))
-  assert.ok(adminVisible.includes('@wingsky-1/dsh-mcp-manager'))
 
   // Optional plugins: @ai-workspace-lab/dsh-gfeature-flags is opt-in only, NOT built-in by default
   assert.ok(!manifest.defaultPlugins.some((p) => p.name === '@ai-workspace-lab/dsh-gfeature-flags'))

@@ -288,10 +288,6 @@ describe('applyReverseSsoMiddleware', () => {
     expect(litellmPostDenied.status).toBe(403)
     expect(litellmPostDenied.next).not.toHaveBeenCalled()
 
-    const mcpDenied = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=tenant_tok' } })
-    expect(mcpDenied.status).toBe(403)
-    expect(mcpDenied.next).not.toHaveBeenCalled()
-
     // Unauthenticated GET /litellm-panel/usage -> 401
     const usageUnauth = await dispatch({ method: 'GET', url: '/litellm-panel/usage', headers: {} })
     expect(usageUnauth.status).toBe(401)
@@ -320,8 +316,6 @@ describe('applyReverseSsoMiddleware', () => {
     const adminSso = (adminLitellmReq as Record<symbol, { authenticated?: boolean; role?: string }>)[Symbol.for('xworkmate.cloudSsoSession')]
     expect(adminSso?.authenticated).toBe(true)
     expect(adminSso?.role).toBe('admin')
-    const mcpOk = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=admin_tok' } })
-    expect(mcpOk.next).toHaveBeenCalledTimes(1)
   })
 
   it('recognizes groups and XWORKMATE_CLOUD_ADMIN_EMAILS without elevating regular tenant users', async () => {
@@ -349,14 +343,12 @@ describe('applyReverseSsoMiddleware', () => {
     expect(JSON.parse(plainMe.body)).toMatchObject({ role: 'tenant', isAdminOrOperator: false })
     const plainState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=plain_tok' } })
     expect(plainState.status).toBe(403)
-    const plainMcp = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=plain_tok' } })
-    expect(plainMcp.status).toBe(403)
 
     // Group-based admin / operator and explicit adminEmails allowlist pass.
     const gaState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=group_admin_tok' } })
     expect(gaState.next).toHaveBeenCalledTimes(1)
-    const opsMcp = await dispatch({ method: 'GET', url: '/api/dsh-mcp/servers', headers: { cookie: 'xc_session=group_ops_tok' } })
-    expect(opsMcp.next).toHaveBeenCalledTimes(1)
+    const opsState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=group_ops_tok' } })
+    expect(opsState.next).toHaveBeenCalledTimes(1)
     const allowMe = await dispatch({ method: 'GET', url: '/api/xworkmate/me', headers: { cookie: 'xc_session=allowlisted_tok' } })
     expect(JSON.parse(allowMe.body)).toMatchObject({ role: 'admin', isAdminOrOperator: true })
     const allowState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=allowlisted_tok' } })

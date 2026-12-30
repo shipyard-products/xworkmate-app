@@ -188,7 +188,7 @@ export function buildLoginRedirectUrl(
 
 export type XWorkmateRole = 'admin' | 'operator' | 'tenant'
 
-export const ADMIN_ONLY_ROUTE_PREFIXES = ['/litellm-panel', '/api/dsh-mcp'] as const
+export const ADMIN_ONLY_ROUTE_PREFIXES = ['/litellm-panel'] as const
 
 export function isTenantReadableLitellmUsageRoute(method: string | undefined, pathname: string): boolean {
   const normalizedMethod = (method ?? 'GET').toUpperCase()
@@ -706,7 +706,7 @@ export function applyReverseSsoMiddleware(
       return
     }
 
-    // Backend role guard for admin-only cloud-web plugins (dsh-litellm-panel, dsh-mcp-manager).
+    // Backend role guard for admin-only cloud-web plugins (dsh-litellm-panel).
     // Exception: authenticated GET /litellm-panel/usage is allowed for all signed-in roles (read-only personal usage card).
     if (isAdminOnlyPluginPath(url.pathname)) {
       const xcSession = parseCookieValue(req.headers.cookie, 'xc_session')

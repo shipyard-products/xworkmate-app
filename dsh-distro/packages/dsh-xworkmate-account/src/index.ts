@@ -264,7 +264,7 @@ export class SvcPlusAccountService extends Service {
   /**
    * Non-sensitive tenant session context consumed by multi-tenant DSH plugins
    * (`dsh-isolated-workspaces`, `dsh-daily-backup`, `dsh-butler-memory`,
-   * `dsh-mcp-manager`, `dsh-litellm-panel`). Cleared immediately on sign-out
+   * `dsh-litellm-panel`). Cleared immediately on sign-out
    * or session expiry. Never exposes raw tokens, master keys, or DB/R2 creds.
    */
   getTenantSessionContext(): TenantSessionContext {

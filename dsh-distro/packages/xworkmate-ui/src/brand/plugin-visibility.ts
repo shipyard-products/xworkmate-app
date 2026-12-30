@@ -27,16 +27,6 @@ export const CLOUD_WEB_PLUGIN_VISIBILITY: Readonly<Record<string, PluginVisibili
       'cloud-web': 'tenant-readonly-or-admin',
     },
   },
-  '@wingsky-1/dsh-mcp-manager': {
-    name: '@wingsky-1/dsh-mcp-manager',
-    visibility: 'admin',
-    desktopTenantUsable: true,
-    visibleToRoles: ['admin', 'operator'],
-    editionModes: {
-      desktop: 'local-user-and-admin',
-      'cloud-web': 'admin-only-central-registry',
-    },
-  },
   'dsh-isolated-workspaces': {
     name: 'dsh-isolated-workspaces',
     visibility: 'tenant',

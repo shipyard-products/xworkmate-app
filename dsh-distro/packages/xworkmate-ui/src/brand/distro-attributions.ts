@@ -428,19 +428,6 @@ export const DISTRO_PLUGIN_ATTRIBUTIONS: readonly DistroPluginAttribution[] = Ob
       'MIT License. Tenant read-only usage / Admin governance: centralized LiteLLM / litellm-rs gateway models, MCP, skills, and personal spend panel.',
   },
   {
-    name: '@wingsky-1/dsh-mcp-manager',
-    version: '0.2.15',
-    category: 'upstream',
-    source: 'workspace',
-    license: 'MIT',
-    upstreamOwner: 'shipyard-products',
-    upstreamRepository: 'https://github.com/shipyard-products/dsh-mcp-manager',
-    upstreamNoticeZh:
-      'MIT License。桌面本地可用 / 云端管理员可见：集中式 MCP 服务器治理面板（云端非管理员禁用 stdio）。',
-    upstreamNoticeEn:
-      'MIT License. Local on Desktop / Admin-only on Cloud Web: centralized MCP server registry and allowlist governance (stdio disabled for non-admins on Cloud).',
-  },
-  {
     name: 'dsh-isolated-workspaces',
     version: '1.8.0',
     category: 'upstream',

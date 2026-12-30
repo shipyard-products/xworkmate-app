@@ -42,10 +42,6 @@ import {
   importCloudWebSyncedMemory,
   syncDesktopMemoryWithCloud,
 } from '../packages/dsh-butler-memory/host/cloud-memory-sync.js'
-import {
-  evaluateMcpServerAccess,
-  resolveTenantMcpPolicy,
-} from '../packages/dsh-mcp-manager/lib/tenant-policy.js'
 import { handlePersonalUsage } from '../packages/dsh-litellm-panel/lib/routes.js'
 import { createStore } from '../packages/dsh-litellm-panel/lib/store.js'
 
@@ -160,32 +156,6 @@ test('dsh-butler-memory: scopes tenant namespace from svcplusAccount and falls b
   const envSignedOut = buildTenantMemoryEnv({ XWORKMATE_TENANT_ID: 'env-fallback' }, undefined, ctx)
   assert.equal(envSignedOut.BUTLER_MEMORY_TENANT_ID, 'env-fallback')
   assert.equal(envSignedOut.BUTLER_MEMORY_NAMESPACE, 'tenant:env-fallback')
-})
-
-test('dsh-mcp-manager: restricts stdio to admin/operator on cloud-web while allowing local stdio on desktop', () => {
-  const tenantCloudCtx = createFakeAccountCtx({
-    authenticated: true,
-    tenantId: 'tenant-c',
-    role: 'tenant',
-    isAdminOrOperator: false,
-    edition: 'cloud-web',
-    mcpAllowlistVersion: 'v1',
-  })
-  const cloudPolicy = resolveTenantMcpPolicy({}, tenantCloudCtx)
-  assert.equal(cloudPolicy.allowStdio, false)
-  assert.equal(cloudPolicy.mcpAllowlistVersion, 'v1')
-  assert.equal(evaluateMcpServerAccess(cloudPolicy, { name: 'local-sh', transport: 'stdio' }).allowed, false)
-
-  const tenantDesktopCtx = createFakeAccountCtx({
-    authenticated: true,
-    tenantId: 'tenant-c',
-    role: 'tenant',
-    isAdminOrOperator: false,
-    edition: 'desktop',
-  })
-  const desktopPolicy = resolveTenantMcpPolicy({}, tenantDesktopCtx)
-  assert.equal(desktopPolicy.allowStdio, true)
-  assert.equal(evaluateMcpServerAccess(desktopPolicy, { name: 'local-sh', transport: 'stdio' }).allowed, true)
 })
 
 test('dsh-litellm-panel: GET /litellm-panel/usage returns read-only personal usage for tenants and rejects POST', async () => {

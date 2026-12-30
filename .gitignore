@@ -88,5 +88,4 @@ node_modules/
 !/dsh-distro/packages/dsh-daily-backup/lib/
 !/dsh-distro/packages/dsh-isolated-workspaces/lib/
 !/dsh-distro/packages/dsh-litellm-panel/lib/
-!/dsh-distro/packages/dsh-mcp-manager/lib/
 /dsh-distro/packages/*/coverage/
