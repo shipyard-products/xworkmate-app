@@ -16,6 +16,7 @@ PLATFORM_LABELS: dict[str, tuple[str, str]] = {
     "linux": ("Linux", "Linux"),
     "ios": ("iOS", "iOS"),
     "android": ("Android", "Android"),
+    "cloud-web": ("Cloud-Web", "云端部署 (Cloud-Web)"),
 }
 
 PRIMARY_FORMATS: dict[str, set[str]] = {
@@ -24,6 +25,7 @@ PRIMARY_FORMATS: dict[str, set[str]] = {
     "linux": {"deb", "rpm"},
     "android": {"apk"},
     "ios": {"ipa"},
+    "cloud-web": {"tar.gz"},
 }
 
 IGNORED_FILES = {"release-matrix.json", "release-manifest.json"}
@@ -31,13 +33,15 @@ IGNORED_FILES = {"release-matrix.json", "release-manifest.json"}
 
 def detect_platform(filename: str) -> str:
     low = filename.lower()
+    if "cloud-web" in low:
+        return "cloud-web"
     if "macos" in low or "darwin" in low or low.endswith(".dmg") or low.endswith(".pkg"):
         return "macos"
     if "windows" in low or low.endswith(".exe") or low.endswith(".msi") or low.endswith(".msix"):
         return "windows"
     if "android" in low or low.endswith(".apk") or low.endswith(".aab"):
         return "android"
-    if "ios" in low or low.endswith(".ipa"):
+    if "ios" in low or low.endswith(".ipa") or low.endswith(".app.zip"):
         return "ios"
     return "linux"
 
@@ -59,7 +63,9 @@ def detect_format(filename: str) -> str:
     return "binary"
 
 
-def detect_audience(fmt: str) -> str:
+def detect_audience(fmt: str, filename: str = "") -> str:
+    if filename.lower().endswith(".app.zip"):
+        return "internal"
     if fmt == "ipa":
         return "sideload"
     if fmt in {"pkg", "aab", "msix"}:
@@ -111,7 +117,7 @@ def build_matrix(
             "size": file_path.stat().st_size,
             "sha256": sha256_file(file_path),
             "primary": is_primary_package(platform, fmt),
-            "audience": detect_audience(fmt),
+            "audience": detect_audience(fmt, name),
             "url": f"https://dl.svc.plus{rel_path}",
             "cnUrl": f"https://cn-dl.svc.plus{rel_path}",
             "latestUrl": f"https://dl.svc.plus/releases/{product}/latest/{name}",

@@ -86,6 +86,10 @@ EOF
     dotnet tool install --global wix --version 5.0.2
     echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
     ;;
+  cloud-web)
+    command -v node >/dev/null 2>&1 || { echo "node is required for cloud-web" >&2; exit 1; }
+    command -v pnpm >/dev/null 2>&1 || { echo "pnpm is required for cloud-web (enable via corepack enable)" >&2; exit 1; }
+    ;;
   *)
     echo "Unsupported platform: $platform" >&2
     exit 1

@@ -15,7 +15,7 @@ Version:        1.1.9
 Release:        1%{?dist}
 Summary:        XWorkmate Linux desktop shell with GNOME/KDE proxy and tunnel integration
 License:        Apache-2.0
-URL:            https://github.com/ai-workspace-lab/xworkmate-app
+URL:            https://github.com/shipyard-products/xworkmate-app
 Source0:        %{name}-%{version}.tar.gz
 Source1:        %{name}-rpmlintrc
 

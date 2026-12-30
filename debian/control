@@ -6,8 +6,8 @@ Build-Depends: debhelper-compat (= 13)
 Standards-Version: 4.6.2
 Rules-Requires-Root: no
 Homepage: https://launchpad.net/ai-workspace-lab
-Vcs-Git: https://github.com/ai-workspace-lab/xworkmate-app.git
-Vcs-Browser: https://github.com/ai-workspace-lab/xworkmate-app
+Vcs-Git: https://github.com/shipyard-products/xworkmate-app.git
+Vcs-Browser: https://github.com/shipyard-products/xworkmate-app
 
 Package: xworkmate
 Architecture: amd64

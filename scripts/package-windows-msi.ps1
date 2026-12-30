@@ -16,7 +16,7 @@ $platformReleaseVersion = $metadata.platform_release_version
 $buildNumber = $metadata.build_number
 Write-Host "Packaging Windows MSI for $displayVersion (build $buildNumber)"
 $msiPath = Join-Path $distDir "xworkmate-$displayVersion-$Arch.msi"
-$zipPath = Join-Path $distDir "xworkmate-windows-$Arch.zip"
+$zipPath = Join-Path $distDir "xworkmate-windows-$displayVersion-$Arch.zip"
 
 if (-not (Test-Path $sourceDir)) {
   throw "Expected Windows release bundle not found: $sourceDir"

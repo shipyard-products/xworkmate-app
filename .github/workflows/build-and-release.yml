@@ -210,6 +210,13 @@ jobs:
             artifact_paths: |
               dist/android/*.apk
               dist/android/*.aab
+          - platform: cloud-web
+            arch: amd64
+            package: tar-gz
+            runs_on: ubuntu-22.04
+            artifact_name: build-cloud-web-amd64-tar-gz
+            artifact_paths: |
+              dist/cloud-web/*.tar.gz
     runs-on: ${{ matrix.runs_on }}
     needs:
       - prepare
@@ -294,9 +301,21 @@ jobs:
         run: bash ./.github/scripts/export_signing_secrets.sh
 
       - name: Set up Flutter SDK
+        if: ${{ matrix.platform != 'cloud-web' }}
         uses: ./.github/actions/setup-flutter-sdk
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Set up Node.js 24 for Cloud-Web
+        if: ${{ matrix.platform == 'cloud-web' }}
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Enable pnpm via Corepack for Cloud-Web
+        if: ${{ matrix.platform == 'cloud-web' }}
+        shell: bash
+        run: corepack enable
 
       - name: Set up Java 17 for Android
         if: ${{ matrix.platform == 'android' }}
@@ -565,7 +584,9 @@ jobs:
         run: bash ./scripts/ci/testflight_upload.sh "${{ matrix.testflight_platform }}" "${{ matrix.artifact_path }}"
 
   homebrew_tap:
-    if: ${{ needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.github_release_enabled == 'true' && needs.prepare.result == 'success' && needs.build.result == 'success' && needs.release.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Run even when unrelated matrix legs (for example Android) fail, as long
+    # as prepare succeeded and the macOS DMG artifacts exist below.
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.should_release == 'true' && needs.prepare.outputs.github_release_enabled == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -578,6 +599,29 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v7
 
+      - name: Download macOS DMG artifacts
+        id: download_macos_dmg
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: build-macos-*-dmg
+          path: release-artifacts/macos
+          merge-multiple: true
+
+      - name: Verify macOS DMG artifacts
+        id: check_macos_dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.download_macos_dmg.outcome }}" != "success" ]]; then
+            echo "macOS DMG artifacts missing; macOS build leg did not upload them." >&2
+            exit 1
+          fi
+          if ! find release-artifacts/macos -maxdepth 2 -name '*.dmg' | grep -q .; then
+            echo "No macOS .dmg artifact found." >&2
+            exit 1
+          fi
+
       - name: Load Vault secrets (Homebrew Tap)
         id: vault_homebrew
         uses: hashicorp/vault-action@v4
@@ -589,13 +633,6 @@ jobs:
           ignoreNotFound: true
           secrets: |
             kv/data/github-actions/xworkmate-app HOMEBREW_TAP_TOKEN | HOMEBREW_TAP_TOKEN
-
-      - name: Download macOS DMG artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: build-macos-*-dmg
-          path: release-artifacts/macos
-          merge-multiple: true
 
       - name: Update Homebrew Cask
         shell: bash
