@@ -12,6 +12,38 @@
   Main, tag, and manual release lanes require the Vault-backed upload keystore;
   pull request verification builds retain an explicit debug-signing fallback.
 
+## 1.2.8 (1.2.8+13) — 2026-12-30
+
+发版分支：`main` · Tag：`v1.2.8` · `pubspec.yaml`: `1.2.8+13` · 开源协议：`Apache-2.0`（开源 DeepSeek Harness 发行版，上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
+
+### Highlights
+
+- **同源 `/space-proxy/` 与子工作区会话隔离**：Cloud-Web 与本地桌面端统一经同源 `/space-proxy/` 代理嵌入式 iframe 工作区，隔离父子 DSH Cookie，并为租户/账号作用域增加 SHA-256 前缀命名空间（`__dshws_<scopeHash>_<spaceId>__`），彻底避免账号切换与跨工作区会话串扰（#360, #361, #364, #376）。
+- **12 个 AgentTeams 场景工作区模板与双模启动**：内置 12 套精选场景工作区模板（含第 12 场景 `chaos-mesh-resilience-drill`），支持 JSON/YAML/MD 导入导出及与 `shipyard-kit/dsh-workspace-templates` 联动；`xworkmate-ui` 支持 AgentTeams 双模隔离工作区启动（#344, #371, #372）。
+- **DSH `0.4.0-rc.1` 插件生态收敛与多租户能力**：
+  - 落地零密钥云同步插件、反向 SSO 与多租户默认工作区/团队/场景自动预置（#348, #357）；抽取 `@ai-workspace-lab/dsh-cloud-provider-core`（#347），完成 `dsh-env-sync` Phase 1–3 与 `dsh-daily-backup` Phase 4 XWMBE2 信封加密（#350, #351, #353, #354），完善 `dsh-cloud-handoff` 桌面 loopback 与云端按用户 Bridge RPC（#349）。
+  - 为 `@nanmicoder/dsh-agent-teams@0.1.34` 补充 DSH `0.4.0-rc.1` 工作区路径补丁（#362）。
+  - 退役 `ds-harness-remote`（#352）并移除 `@wingsky-1/dsh-mcp-manager`，统一收敛至 `dsh-litellm-panel`（支持 SSO 管理员/运维校验与租户只读用量视图）（#355, #358, #373）。
+  - 完成 `xworkmate-ui`、`dsh-cloud-handoff`、`dsh-env-sync`、`dsh-xconnect-one`、`dsh-bridge-connector`、`dsh-browser-use-bundle` 6 个第一方插件的 `dshmarket` 发布准备（#365–#370）。
+- **多平台与 Cloud-Web 打包体系升级**：
+  - Linux `.deb` 适配 Debian 13 (Trixie) 与 Ubuntu 26.04 LTS (Resolute) GNOME/KDE（`t64` 依赖兼容与 `/usr/bin/xworkmate` 符号链接）。
+  - Linux `.rpm` 与 OBS 默认仓库种子对齐 Fedora 44 KDE/GNOME（`Apache-2.0`、`AutoReqProv: no`、显式 `.so` / `NetworkManager` / `hicolor-icon-theme` 依赖及 `%{_bindir}/%{name}`），并更新仓库链接至 `shipyard-products/xworkmate-app`。
+  - Windows 便携包文件名纳入版本号（`xworkmate-windows-<ver>-amd64.zip`）。
+  - 新增可复现 Cloud-Web 部署包（`scripts/package-cloud-web.sh`、`deploy/cloud-web/*`）与 CI `cloud-web` 构建矩阵（Node 24 + 动态锁定 `pnpm` 版本，跳过 Flutter SDK）。
+  - `release-matrix.json` 新增 `cloud-web` 平台并将未签名 iOS `*.app.zip` 正确归类为 `ios` / `internal`；`homebrew_tap` 任务与无关 Android 构建失败解耦（#374）。
+
+### Security
+
+- **多租户隔离与越权加固**：
+  - 对齐嵌套 `createOpts` 路径逃逸校验（#375）。
+  - 租户强约束模式（`enforceRoot`）下禁止 `exclusivePlugins[].spec` 使用 `link:` 任意符号链接（返回 `403 link_spec_forbidden`）。
+  - 为 20 个全局宿主管理/诊断/救援路由补齐 `rejectInTenantMode`（未登录 `401`，租户模式 `403 forbidden_in_tenant_mode`），并将 `POST /spaces/keepalive` 与 `GET /team-board` 切换至 `resolveTenantServices` 作用域。
+  - `/space-proxy/` Cookie 前缀纳入 `scopeKey` 的 SHA-256 哈希，杜绝跨账号同源 Cookie 冲突（#376）。
+
+### Fixes
+
+- **`dsh-aistudio-cloud-provider`**：同步 2026 模型与计费（#356），修复 `tool_calls` 参数清洗、`thought_signature` 回退及优先尝试 `generativelanguage` 端点（含 `AQ.` Key 路径）后再走 Vertex Express（#363），并修复临时目录清理 `ENOTEMPTY` 竞态（#359）。
+
 ## 1.2.7 (1.2.7+12) — 2026-12-27
 
 发版分支：`feat/dsh-0.4.0-rc.1` · Tag：`v1.2.7` · `pubspec.yaml`: `1.2.7+12` · 开源协议：`Apache-2.0`（开源 DeepSeek Harness 发行版，上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
