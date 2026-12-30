@@ -9,6 +9,9 @@ allowBuilds:
   node-pty: true
   protobufjs: false
 
+patchedDependencies:
+  "@nanmicoder/dsh-agent-teams@0.1.34": patches/@nanmicoder__dsh-agent-teams@0.1.34.patch
+
 minimumReleaseAgeExclude:
   - '@nanmicoder/dsh-agent-teams@0.1.34'
   - dshmarket@1.88.2 || 1.89.1
