@@ -12,6 +12,18 @@
   Main, tag, and manual release lanes require the Vault-backed upload keystore;
   pull request verification builds retain an explicit debug-signing fallback.
 
+## 1.2.9 (1.2.9+14) — 2026-12-30
+
+发版分支：`main` · Tag：`v1.2.9` · `pubspec.yaml`: `1.2.9+14` · 开源协议：`Apache-2.0`（开源 DeepSeek Harness 发行版，上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
+
+### Fixes
+
+- **修复 Cloud-Web / Desktop 工作空间启动白屏（`#378`）**：在 `/dsh-isolated-workspaces/space-proxy/` 转发至子工作空间前先拒绝 `sec-fetch-site: cross-site`，并将 `Origin` / `Referer` 改写为子实例回环地址以通过 DSH `0.4.0-rc.1` 的 `isTrustedApiRequest` 校验（修复 `assets/index-*.js` / `index-*.css` 返回 `403`）；剥离冲突 `<base href="./">`，为 `manifest.webmanifest` 补充 `crossorigin="use-credentials"`；并在 `tenantScope.enforceRoot === true` 时跳过 `/events` 与 `/doctor/reports` 初始化请求消除控制台 `403`。
+
+### Highlights
+
+- **普通租户 LiteLLM 资源中心 5 页签只读总览（`#379`、`#380`）**：扩展 `GET /litellm-panel/usage` 返回脱敏后的只读 `resources`（`litellm` 网关状态、`models` 模型目录、`mcpServers` 脱敏列表、`skills` 已加载技能，零明文密钥与宿主路径），在 `TenantReadOnlyPanel` 中完整展示 `LiteLLM` / `模型` / `MCP` / `Skill` / `消耗` 5 个只读页签；正确展开 `all-proxy-models` 等通配符模型授权并兼容扫描 `DSH_HOME/skills/`。管理写接口与 Vault KV 面板仍严格保持 `403`。
+
 ## 1.2.8 (1.2.8+13) — 2026-12-30
 
 发版分支：`main` · Tag：`v1.2.8` · `pubspec.yaml`: `1.2.8+13` · 开源协议：`Apache-2.0`（开源 DeepSeek Harness 发行版，上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
