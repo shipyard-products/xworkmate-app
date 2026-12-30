@@ -33,6 +33,13 @@
 
       var PLUGIN_ID = 'dsh-isolated-workspaces'
       var API = '/' + PLUGIN_ID
+      // Dynamic import bypasses the proxy's fetch shim. Resolve these modules
+      // against the child mount so the request carries its scoped cookie.
+      function importWorkspaceModule(route) {
+        const path = window.location.pathname
+        const childMount = path.match(/^\/dsh-isolated-workspaces\/space-proxy\/[^/]+(?=\/|$)/)
+        return import((childMount ? childMount[0] : '') + API + route)
+      }
       var HALL_PANEL_ID = 'dsh-workspaces-hall'
       var SPACE_SETTINGS_PANEL_ID = 'dsh-workspaces-space-settings'
       var SESSION_ROLE_PANEL_ID = 'dsh-workspaces-session-role'
@@ -9930,7 +9937,7 @@ function MigrationPanel(props) {
         const notify=React.useCallback((text,kind)=>store.toast(text,kind),[])
         React.useEffect(()=>{
           let live=true
-          import(API+'/hall/'+moduleName+'.mjs').then(m=>{
+          importWorkspaceModule('/hall/'+moduleName+'.mjs').then(m=>{
             if (typeof m.default!=='function') throw Error('Invalid panel')
             if (live) loaded({Panel:m.default})
           }).catch(e=>{if (live) loaded({error:moduleName==='settings'?tr('总设置面板未能加载。请核对大厅和插件版本，重新打开大厅后重试。','Settings could not load. Check that the hall and plugin versions match, then reopen the hall.'):e.message})})
@@ -9989,7 +9996,7 @@ function MigrationPanel(props) {
         React.useEffect(()=>{
           if (!allowed || !page || page === 'roles' || !keys.includes(page)) return
           let alive = true
-          import(API+'/studio/'+page+'.mjs').then(m=>{
+          importWorkspaceModule('/studio/'+page+'.mjs').then(m=>{
             if (typeof m.default !== 'function') throw Error('Invalid panel')
             if (alive) setEntry({page,Panel:m.default})
           }).catch(e=>{if (alive) setEntry({page,error:String(e.message || e)})})
@@ -10675,7 +10682,7 @@ function MigrationPanel(props) {
         const [content,show]=React.useState(null),[n,retry]=React.useReducer(x=>x+1,0)
         React.useEffect(()=>{
           let alive=true
-          Promise.all([import(API+'/hall/private-editor.mjs'),import(API+'/hall/online-editor.mjs').catch(()=>null)]).then(([m,o])=>{if(alive)show({Panel:m.default,Online:o?.default})},()=>{if(alive)show({error:true})})
+          Promise.all([importWorkspaceModule('/hall/private-editor.mjs'),importWorkspaceModule('/hall/online-editor.mjs').catch(()=>null)]).then(([m,o])=>{if(alive)show({Panel:m.default,Online:o?.default})},()=>{if(alive)show({error:true})})
           return ()=>{alive=false}
         },[n])
         const api=React.useCallback(async args=>{
@@ -13019,7 +13026,7 @@ function MigrationPanel(props) {
             if (isSpace) {
               announce()
               // 布局服务按需由 ctx.get 读取，不给主界面或独立大厅增加启动依赖。
-              void import(API+'/hall/layout-prefs.mjs').then(m => {
+              void importWorkspaceModule('/hall/layout-prefs.mjs').then(m => {
                 if (disposed) return
                 const removeLayout = m.installLayoutPrefs({ ctx, api: API })
                 if (typeof removeLayout === 'function') disposers.push(removeLayout)
@@ -13041,7 +13048,7 @@ function MigrationPanel(props) {
                     return
                   }
                   if (hubChild) return
-                  var entry = await import(API + '/session-hub.mjs')
+                  var entry = await importWorkspaceModule('/session-hub.mjs')
                   if (disposed || epoch !== hubEpoch) return
                   hubChild = ctx.plugin(Object.assign({ name: 'dsh-workspaces-session-hub' }, entry.default(require)))
                   await hubChild
