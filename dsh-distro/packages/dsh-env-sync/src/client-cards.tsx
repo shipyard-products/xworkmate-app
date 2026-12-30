@@ -1,3 +1,4 @@
+import { useChinese } from './locale.js'
 import {
   ALLOWED_VAULT_CATEGORIES,
   type EnvDiffResult,
@@ -57,6 +58,7 @@ export function EnvSyncComparisonTable({
   readonly onToggleTool?: (id: string, version?: string) => void
   readonly onToggleSkill?: (id: string, source?: string, version?: string) => void
 }) {
+  const zh = useChinese()
   const missingOnCloudSecrets = diff.secretRefs.onlyDesktop.filter((s) => s.configured)
   const missingSecretKeys = [
     ...missingOnCloudSecrets,
@@ -73,20 +75,20 @@ export function EnvSyncComparisonTable({
         style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 13 }}>Operating System</strong>
+          <strong style={{ fontSize: 13 }}>{(zh ? "操作系统" : "Operating System")}</strong>
           <StatusBadge
-            label={diff.inSync ? 'In Sync' : 'Drift Detected'}
+            label={diff.inSync ? (zh ? "已同步" : "In Sync") : (zh ? "存在差异" : "Drift Detected")}
             tone={diff.inSync ? 'ok' : 'warn'}
           />
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 6, fontSize: 12 }}>
           <div>
-            <div style={{ opacity: 0.65 }}>Local Desktop</div>
-            <code>{diff.os.desktop ?? (diff.hasDesktop ? diff.desktop?.platform : 'Not pushed')}</code>
+            <div style={{ opacity: 0.65 }}>{(zh ? "本地桌面端" : "Local Desktop")}</div>
+            <code>{diff.os.desktop ?? (diff.hasDesktop ? diff.desktop?.platform : (zh ? "尚未推送" : "Not pushed"))}</code>
           </div>
           <div>
             <div style={{ opacity: 0.65 }}>Cloud-Web</div>
-            <code>{diff.os.cloudWeb ?? (diff.hasCloudWeb ? diff.cloudWeb?.platform : 'Not pushed')}</code>
+            <code>{diff.os.cloudWeb ?? (diff.hasCloudWeb ? diff.cloudWeb?.platform : (zh ? "尚未推送" : "Not pushed"))}</code>
           </div>
         </div>
       </div>
@@ -96,8 +98,8 @@ export function EnvSyncComparisonTable({
         style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
       >
         <strong style={{ fontSize: 13 }}>
-          CLI Versions ({diff.tools.matching.length} matching · {diff.tools.changed.length} changed ·{' '}
-          {diff.tools.onlyDesktop.length} desktop-only · {diff.tools.onlyCloudWeb.length} cloud-only)
+          {(zh ? "命令行工具版本 (" : "CLI Versions (")}{diff.tools.matching.length} {(zh ? "项匹配 ·" : "matching ·")} {diff.tools.changed.length} {(zh ? "项变更 ·" : "changed ·")}{' '}
+          {diff.tools.onlyDesktop.length} {(zh ? "项仅本地存在 ·" : "desktop-only ·")} {diff.tools.onlyCloudWeb.length} {(zh ? "项仅云端存在)" : "cloud-only)")}
         </strong>
         <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12, listStyle: selectable ? 'none' : 'disc' }}>
           {diff.tools.changed.map((t) => (
@@ -111,13 +113,13 @@ export function EnvSyncComparisonTable({
                     onChange={() => onToggleTool?.(t.id, t.desktop.version)}
                   />
                   <span>
-                    <code>{t.id}</code>: Local <code>{t.desktop.version}</code> ⇄ Cloud{' '}
+                    <code>{t.id}</code>{(zh ? "：本地" : ": Local")} <code>{t.desktop.version}</code> {(zh ? "⇄ 云端" : "⇄ Cloud")}{' '}
                     <code>{t.cloudWeb.version}</code>
                   </span>
                 </label>
               ) : (
                 <>
-                  <code>{t.id}</code>: Local <code>{t.desktop.version}</code> ⇄ Cloud{' '}
+                  <code>{t.id}</code>{(zh ? "：本地" : ": Local")} <code>{t.desktop.version}</code> {(zh ? "⇄ 云端" : "⇄ Cloud")}{' '}
                   <code>{t.cloudWeb.version}</code>
                 </>
               )}
@@ -134,24 +136,24 @@ export function EnvSyncComparisonTable({
                     onChange={() => onToggleTool?.(t.id, t.version)}
                   />
                   <span>
-                    <code>{t.id}</code>: Local <code>{t.version}</code> ⇄ Cloud <em>missing</em>
+                    <code>{t.id}</code>{(zh ? "：本地" : ": Local")} <code>{t.version}</code> {(zh ? "⇄ 云端" : "⇄ Cloud")} <em>{(zh ? "缺失" : "missing")}</em>
                   </span>
                 </label>
               ) : (
                 <>
-                  <code>{t.id}</code>: Local <code>{t.version}</code> ⇄ Cloud <em>missing</em>
+                  <code>{t.id}</code>{(zh ? "：本地" : ": Local")} <code>{t.version}</code> {(zh ? "⇄ 云端" : "⇄ Cloud")} <em>{(zh ? "缺失" : "missing")}</em>
                 </>
               )}
             </li>
           ))}
           {diff.tools.onlyCloudWeb.map((t) => (
             <li key={`tool-c-${t.id}`}>
-              <code>{t.id}</code>: Local <em>missing</em> ⇄ Cloud <code>{t.version}</code>
+              <code>{t.id}</code>{(zh ? "：本地" : ": Local")} <em>{(zh ? "缺失" : "missing")}</em> {(zh ? "⇄ 云端" : "⇄ Cloud")} <code>{t.version}</code>
             </li>
           ))}
           {diff.tools.matching.map((t) => (
             <li key={`tool-m-${t.id}`} style={{ opacity: 0.75 }}>
-              <code>{t.id}</code>: <code>{t.version}</code> (matching)
+              <code>{t.id}</code>: <code>{t.version}</code> {(zh ? "（匹配）" : "(matching)")}
             </li>
           ))}
         </ul>
@@ -162,8 +164,8 @@ export function EnvSyncComparisonTable({
         style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
       >
         <strong style={{ fontSize: 13 }}>
-          Skills ({diff.skills.matching.length} matching · {diff.skills.changed.length} changed ·{' '}
-          {diff.skills.onlyDesktop.length} desktop-only · {diff.skills.onlyCloudWeb.length} cloud-only)
+          {(zh ? "技能 (" : "Skills (")}{diff.skills.matching.length} {(zh ? "项匹配 ·" : "matching ·")} {diff.skills.changed.length} {(zh ? "项变更 ·" : "changed ·")}{' '}
+          {diff.skills.onlyDesktop.length} {(zh ? "项仅本地存在 ·" : "desktop-only ·")} {diff.skills.onlyCloudWeb.length} {(zh ? "项仅云端存在)" : "cloud-only)")}
         </strong>
         <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12, listStyle: selectable ? 'none' : 'disc' }}>
           {diff.skills.changed.map((s) => (
@@ -177,14 +179,14 @@ export function EnvSyncComparisonTable({
                     onChange={() => onToggleSkill?.(s.id, s.desktop.source, s.desktop.version)}
                   />
                   <span>
-                    <code>{s.id}</code>: Local <code>{s.desktop.sha256?.slice(0, 8) ?? s.desktop.version ?? '—'}</code>{' '}
-                    ⇄ Cloud <code>{s.cloudWeb.sha256?.slice(0, 8) ?? s.cloudWeb.version ?? '—'}</code>
+                    <code>{s.id}</code>{(zh ? "：本地" : ": Local")} <code>{s.desktop.sha256?.slice(0, 8) ?? s.desktop.version ?? '—'}</code>{' '}
+                    {(zh ? "⇄ 云端" : "⇄ Cloud")} <code>{s.cloudWeb.sha256?.slice(0, 8) ?? s.cloudWeb.version ?? '—'}</code>
                   </span>
                 </label>
               ) : (
                 <>
-                  <code>{s.id}</code>: Local <code>{s.desktop.sha256?.slice(0, 8) ?? s.desktop.version ?? '—'}</code> ⇄
-                  Cloud <code>{s.cloudWeb.sha256?.slice(0, 8) ?? s.cloudWeb.version ?? '—'}</code>
+                  <code>{s.id}</code>{(zh ? "：本地" : ": Local")} <code>{s.desktop.sha256?.slice(0, 8) ?? s.desktop.version ?? '—'}</code> ⇄
+                  {(zh ? "云端" : "Cloud")} <code>{s.cloudWeb.sha256?.slice(0, 8) ?? s.cloudWeb.version ?? '—'}</code>
                 </>
               )}
             </li>
@@ -200,24 +202,24 @@ export function EnvSyncComparisonTable({
                     onChange={() => onToggleSkill?.(s.id, s.source, s.version)}
                   />
                   <span>
-                    <code>{s.id}</code> (desktop only · {s.source ?? 'local'})
+                    <code>{s.id}</code> {(zh ? "（仅本地 ·" : "(desktop only ·")} {s.source ?? 'local'})
                   </span>
                 </label>
               ) : (
                 <>
-                  <code>{s.id}</code> (desktop only · {s.source ?? 'local'})
+                  <code>{s.id}</code> {(zh ? "（仅本地 ·" : "(desktop only ·")} {s.source ?? 'local'})
                 </>
               )}
             </li>
           ))}
           {diff.skills.onlyCloudWeb.map((s) => (
             <li key={`skill-c-${s.id}`}>
-              <code>{s.id}</code> (cloud only · {s.source ?? 'cloud-web'})
+              <code>{s.id}</code> {(zh ? "（仅云端 ·" : "(cloud only ·")} {s.source ?? 'cloud-web'})
             </li>
           ))}
           {diff.skills.matching.map((s) => (
             <li key={`skill-m-${s.id}`} style={{ opacity: 0.75 }}>
-              <code>{s.id}</code> (matching)
+              <code>{s.id}</code> {(zh ? "（匹配）" : "(matching)")}
             </li>
           ))}
         </ul>
@@ -228,8 +230,8 @@ export function EnvSyncComparisonTable({
         style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
       >
         <strong style={{ fontSize: 13 }}>
-          Workspaces ({diff.workspaces.matching.length} matching · {diff.workspaces.changed.length} changed ·{' '}
-          {diff.workspaces.onlyDesktop.length} desktop-only · {diff.workspaces.onlyCloudWeb.length} cloud-only)
+          {(zh ? "工作区 (" : "Workspaces (")}{diff.workspaces.matching.length} {(zh ? "项匹配 ·" : "matching ·")} {diff.workspaces.changed.length} {(zh ? "项变更 ·" : "changed ·")}{' '}
+          {diff.workspaces.onlyDesktop.length} {(zh ? "项仅本地存在 ·" : "desktop-only ·")} {diff.workspaces.onlyCloudWeb.length} {(zh ? "项仅云端存在)" : "cloud-only)")}
         </strong>
         <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12 }}>
           {diff.workspaces.changed.map((w) => (
@@ -239,17 +241,17 @@ export function EnvSyncComparisonTable({
           ))}
           {diff.workspaces.onlyDesktop.map((w) => (
             <li key={`ws-d-${w.id}`}>
-              <code>{w.id}</code>: <code>{w.logicalPath}</code> (desktop only)
+              <code>{w.id}</code>: <code>{w.logicalPath}</code> {(zh ? "（仅本地）" : "(desktop only)")}
             </li>
           ))}
           {diff.workspaces.onlyCloudWeb.map((w) => (
             <li key={`ws-c-${w.id}`}>
-              <code>{w.id}</code>: <code>{w.logicalPath}</code> (cloud only)
+              <code>{w.id}</code>: <code>{w.logicalPath}</code> {(zh ? "（仅云端）" : "(cloud only)")}
             </li>
           ))}
           {diff.workspaces.matching.map((w) => (
             <li key={`ws-m-${w.id}`} style={{ opacity: 0.75 }}>
-              <code>{w.id}</code>: <code>{w.logicalPath}</code> (matching)
+              <code>{w.id}</code>: <code>{w.logicalPath}</code> {(zh ? "（匹配）" : "(matching)")}
             </li>
           ))}
         </ul>
@@ -260,32 +262,32 @@ export function EnvSyncComparisonTable({
         style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)' }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 13 }}>Secret Key Refs (Presence Only)</strong>
+          <strong style={{ fontSize: 13 }}>{(zh ? "密钥引用（仅检查是否存在）" : "Secret Key Refs (Presence Only)")}</strong>
           <StatusBadge
-            label={missingSecretKeys.length === 0 ? 'All Present' : `${missingSecretKeys.length} Missing`}
+            label={missingSecretKeys.length === 0 ? (zh ? "全部存在" : "All Present") : zh ? `缺少 ${missingSecretKeys.length} 项` : `${missingSecretKeys.length} missing`}
             tone={missingSecretKeys.length === 0 ? 'ok' : 'danger'}
           />
         </div>
         <ul style={{ margin: '6px 0 0', paddingLeft: 16, fontSize: 12 }}>
           {diff.secretRefs.changed.map((ref) => (
             <li key={`sec-chg-${ref.key}`}>
-              <code>{ref.key}</code>: Local {ref.desktop.configured ? 'configured' : 'missing'} ⇄ Cloud{' '}
-              {ref.cloudWeb.configured ? 'configured' : 'missing'}
+              <code>{ref.key}</code>{(zh ? "：本地" : ": Local")} {ref.desktop.configured ? (zh ? "已配置" : "configured") : (zh ? "缺失" : "missing")} {(zh ? "⇄ 云端" : "⇄ Cloud")}{' '}
+              {ref.cloudWeb.configured ? (zh ? "已配置" : "configured") : (zh ? "缺失" : "missing")}
             </li>
           ))}
           {diff.secretRefs.onlyDesktop.map((ref) => (
             <li key={`sec-d-${ref.key}`}>
-              <code>{ref.key}</code>: Local {ref.configured ? 'configured' : 'missing'} ⇄ Cloud missing
+              <code>{ref.key}</code>{(zh ? "：本地" : ": Local")} {ref.configured ? (zh ? "已配置" : "configured") : (zh ? "缺失" : "missing")} {(zh ? "⇄ 云端缺失" : "⇄ Cloud missing")}
             </li>
           ))}
           {diff.secretRefs.onlyCloudWeb.map((ref) => (
             <li key={`sec-c-${ref.key}`}>
-              <code>{ref.key}</code>: Local missing ⇄ Cloud {ref.configured ? 'configured' : 'missing'}
+              <code>{ref.key}</code>{(zh ? "：本地缺失 ⇄ 云端" : ": Local missing ⇄ Cloud")} {ref.configured ? (zh ? "已配置" : "configured") : (zh ? "缺失" : "missing")}
             </li>
           ))}
           {diff.secretRefs.matching.map((ref) => (
             <li key={`sec-m-${ref.key}`} style={{ opacity: 0.75 }}>
-              <code>{ref.key}</code>: {ref.configured ? 'configured' : 'missing'} (both)
+              <code>{ref.key}</code>: {ref.configured ? (zh ? "已配置" : "configured") : (zh ? "缺失" : "missing")} {(zh ? "（两端均有）" : "(both)")}
             </li>
           ))}
         </ul>
@@ -309,6 +311,7 @@ export function EnvSyncReconcilePlanCard({
   readonly onConfirmChange: (next: boolean) => void
   readonly onApply: () => void
 }) {
+  const zh = useChinese()
   const showZeroSudo = !plan.sudoRequired && (plan.platform === 'linux' || plan.targetEdition === 'cloud-web')
 
   return (
@@ -325,30 +328,30 @@ export function EnvSyncReconcilePlanCard({
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <strong>对齐计划预览 (Dry-Run) · {plan.targetEdition} / {plan.platform}</strong>
+        <strong>{(zh ? "对齐计划预览 (Dry-Run) ·" : "Reconciliation preview (dry run) ·")} {plan.targetEdition} / {plan.platform}</strong>
         <div style={{ display: 'flex', gap: 6 }}>
           {showZeroSudo ? (
             <StatusBadge testId="env-sync-adr03-badge" label="ADR-03 Zero-Sudo" tone="info" />
           ) : null}
           <StatusBadge
-            label={plan.inSync ? 'In Sync' : 'Changes Planned'}
+            label={plan.inSync ? (zh ? "已同步" : "In Sync") : (zh ? "有待应用的变更" : "Changes Planned")}
             tone={plan.inSync ? 'ok' : 'warn'}
           />
         </div>
       </div>
 
       <div style={{ opacity: 0.8 }}>
-        Source: <code>{plan.source}</code> (rev {plan.desiredRevision}) · Missing tools:{' '}
-        <strong>{plan.missingTools.length}</strong> · Version mismatches:{' '}
-        <strong>{plan.versionMismatches.length}</strong> · Missing skills:{' '}
-        <strong>{plan.missingSkills.length}</strong> · Missing plugins:{' '}
-        <strong>{plan.missingPlugins.length}</strong> · Missing secret refs:{' '}
+        {(zh ? "来源：" : "Source:")} <code>{plan.source}</code> (rev {plan.desiredRevision}{(zh ? ") · 缺失工具：" : ") · Missing tools:")}{' '}
+        <strong>{plan.missingTools.length}</strong> {(zh ? "· 版本不匹配：" : "· Version mismatches:")}{' '}
+        <strong>{plan.versionMismatches.length}</strong> {(zh ? "· 缺失技能：" : "· Missing skills:")}{' '}
+        <strong>{plan.missingSkills.length}</strong> {(zh ? "· 缺失插件：" : "· Missing plugins:")}{' '}
+        <strong>{plan.missingPlugins.length}</strong> {(zh ? "· 缺失密钥引用：" : "· Missing secret refs:")}{' '}
         <strong>{plan.missingSecretRefs.length}</strong>
       </div>
 
       {plan.miseRoot ? (
         <div>
-          User-scoped <code>miseRoot</code>: <code>{plan.miseRoot}</code>
+          {(zh ? "仅当前用户" : "User-scoped")} <code>miseRoot</code>: <code>{plan.miseRoot}</code>
         </div>
       ) : null}
 
@@ -356,24 +359,24 @@ export function EnvSyncReconcilePlanCard({
         <ul style={{ margin: 0, paddingLeft: 16 }}>
           {plan.missingTools.map((t) => (
             <li key={`plan-mt-${t.id}`}>
-              Install tool <code>{t.id}</code> ({t.versionPolicy}{t.desiredVersion ? ` ${t.desiredVersion}` : ''})
+              {(zh ? "安装工具" : "Install tool")} <code>{t.id}</code> ({t.versionPolicy}{t.desiredVersion ? ` ${t.desiredVersion}` : ''})
             </li>
           ))}
           {plan.versionMismatches.map((m) => (
             <li key={`plan-vm-${m.id}`}>
-              Update tool <code>{m.id}</code>: <code>{m.currentVersion}</code> → <code>{m.desiredVersion}</code> ({m.versionPolicy})
+              {(zh ? "更新工具" : "Update tool")} <code>{m.id}</code>: <code>{m.currentVersion}</code> → <code>{m.desiredVersion}</code> ({m.versionPolicy})
             </li>
           ))}
           {plan.missingSkills.map((s) => (
             <li key={`plan-ms-${s.id}`}>
-              Sync skill <code>{s.id}</code>{s.source ? ` (${s.source})` : ''}
+              {(zh ? "同步技能" : "Sync skill")} <code>{s.id}</code>{s.source ? ` (${s.source})` : ''}
             </li>
           ))}
         </ul>
       ) : null}
 
       <div>
-        <div style={{ opacity: 0.7, marginBottom: 2 }}>Recommended Command (allowlisted argv, zero shell interpolation):</div>
+        <div style={{ opacity: 0.7, marginBottom: 2 }}>{(zh ? "推荐命令（仅允许列表中的参数，禁止 Shell 插值）：" : "Recommended Command (allowlisted argv, zero shell interpolation):")}</div>
         <pre
           data-testid="env-sync-plan-command"
           style={{
@@ -391,7 +394,7 @@ export function EnvSyncReconcilePlanCard({
 
       {!status.reconcileEnabled ? (
         <div data-testid="env-sync-reconcile-disabled-note" style={{ opacity: 0.8 }}>
-          只读 Dry-Run 已就绪。要执行本地对齐，请先启用功能开关 <code>{status.reconcileFlagKey}</code>。
+          {(zh ? "只读 Dry-Run 已就绪。要执行本地对齐，请先启用功能开关" : "The preview is ready. To apply local changes, enable")} <code>{status.reconcileFlagKey}</code>。
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -402,7 +405,7 @@ export function EnvSyncReconcilePlanCard({
               checked={confirmed}
               onChange={(event) => onConfirmChange(event.currentTarget.checked)}
             />
-            <span>我已确认上述变更范围（执行前将自动记录 LKG 快照，且 Cloud-Web 严禁 sudo）</span>
+            <span>{(zh ? "我已确认上述变更范围（执行前将自动记录 LKG 快照，且 Cloud-Web 严禁 sudo）" : "I confirm these changes. A recovery snapshot will be saved first. Cloud-Web prohibits sudo.")}</span>
           </label>
           <div>
             <button
@@ -411,7 +414,7 @@ export function EnvSyncReconcilePlanCard({
               disabled={busy || !confirmed || !status.connected}
               onClick={onApply}
             >
-              执行对齐
+              {(zh ? "执行对齐" : "Apply changes")}
             </button>
           </div>
         </div>
@@ -447,6 +450,7 @@ export function EnvSyncVaultCard({
   readonly onWriteSecret: () => void
   readonly onDeleteKey: (category: VaultSecretCategory, key: string) => void
 }) {
+  const zh = useChinese()
   return (
     <div
       data-testid="env-sync-vault-card"
@@ -461,12 +465,12 @@ export function EnvSyncVaultCard({
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <strong>Vault KV (Zero-Disk · Per-Account)</strong>
+        <strong>{(zh ? "Vault KV（按账号隔离，不写入磁盘）" : "Vault KV (Zero-Disk · Per-Account)")}</strong>
         <div style={{ display: 'flex', gap: 6 }}>
-          <StatusBadge label={`env: ${status.vaultEnv}`} tone="info" />
+          <StatusBadge label={zh ? `环境：${status.vaultEnv}` : `env: ${status.vaultEnv}`} tone="info" />
           <StatusBadge
             testId="env-sync-vault-flag-badge"
-            label={status.vaultUserKvEnabled ? 'KV Enabled' : 'KV Disabled'}
+            label={status.vaultUserKvEnabled ? (zh ? "已启用 KV" : "KV Enabled") : (zh ? "已停用 KV" : "KV Disabled")}
             tone={status.vaultUserKvEnabled ? 'ok' : 'muted'}
           />
         </div>
@@ -474,7 +478,7 @@ export function EnvSyncVaultCard({
 
       {!status.vaultUserKvEnabled ? (
         <div data-testid="env-sync-vault-disabled-note" style={{ opacity: 0.8 }}>
-          个人 Vault KV 凭据托管已关闭。启用功能开关 <code>{status.vaultUserKvFlagKey}</code> 后可查看键名状态并写入（严禁回显明文或落盘）。
+          {(zh ? "个人 Vault KV 凭据托管已关闭。启用功能开关" : "Personal Vault KV storage is off. Enable")} <code>{status.vaultUserKvFlagKey}</code> {(zh ? "后可查看键名状态并写入（严禁回显明文或落盘）。" : "to view key status and store values without displaying or saving plaintext to disk.")}
         </div>
       ) : (
         <>
@@ -494,7 +498,7 @@ export function EnvSyncVaultCard({
               disabled={busy || !status.connected}
               onClick={onRefreshKeys}
             >
-              刷新键列表
+              {(zh ? "刷新键列表" : "Refresh keys")}
             </button>
           </div>
 
@@ -507,7 +511,7 @@ export function EnvSyncVaultCard({
                 >
                   <code>{item.key}</code>
                   <StatusBadge
-                    label={item.configured ? 'configured' : 'missing'}
+                    label={item.configured ? (zh ? "已配置" : "configured") : (zh ? "缺失" : "missing")}
                     tone={item.configured ? 'ok' : 'warn'}
                   />
                   <button
@@ -517,20 +521,20 @@ export function EnvSyncVaultCard({
                     onClick={() => onDeleteKey(item.category, item.key)}
                     style={{ fontSize: 11 }}
                   >
-                    删除
+                    {(zh ? "删除" : "Delete")}
                   </button>
                 </li>
               ))}
             </ul>
           ) : (
-            <div style={{ opacity: 0.7 }}>当前分类暂无已托管键名。</div>
+            <div style={{ opacity: 0.7 }}>{(zh ? "当前分类暂无已托管键名。" : "No stored keys in this category.")}</div>
           )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6, alignItems: 'center' }}>
             <input
               type="text"
               data-testid="env-sync-vault-key-input"
-              placeholder="KEY_NAME (如 OPENAI_API_KEY)"
+              placeholder={(zh ? "KEY_NAME (如 OPENAI_API_KEY)" : "Key name (e.g. OPENAI_API_KEY)")}
               value={keyName}
               onChange={(event) => onKeyNameChange(event.currentTarget.value)}
             />
@@ -538,7 +542,7 @@ export function EnvSyncVaultCard({
               type="password"
               data-testid="env-sync-vault-value-input"
               autoComplete="new-password"
-              placeholder="Secret value (写入后立即清空)"
+              placeholder={(zh ? "Secret value (写入后立即清空)" : "Secret value (cleared after saving)")}
               value={secretValue}
               onChange={(event) => onSecretValueChange(event.currentTarget.value)}
             />
@@ -548,7 +552,7 @@ export function EnvSyncVaultCard({
               disabled={busy || !status.connected || !keyName.trim() || !secretValue.trim()}
               onClick={onWriteSecret}
             >
-              写入 Vault KV
+              {(zh ? "写入 Vault KV" : "Save to Vault KV")}
             </button>
           </div>
         </>
@@ -581,6 +585,7 @@ export function EnvSyncQuotaCard({
   readonly busy: boolean
   readonly onRefresh: () => void
 }) {
+  const zh = useChinese()
   const hotPct = quota ? usagePercent(quota.hotUsedBytes, quota.hotLimitBytes) : 0
   const archivePct = quota ? usagePercent(quota.archiveUsedBytes, quota.archiveLimitBytes) : 0
   const barColor = (pct: number) => (pct >= 90 ? '#dc2626' : pct >= 75 ? '#d97706' : '#16a34a')
@@ -599,17 +604,17 @@ export function EnvSyncQuotaCard({
       }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <strong>Storage Quota &amp; PQC Archive</strong>
+        <strong>{(zh ? "存储配额与后量子加密归档" : "Storage Quota & PQC Archive")}</strong>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {quota ? <StatusBadge testId="env-sync-quota-tier-badge" label={`tier: ${quota.tier}`} tone="info" /> : null}
+          {quota ? <StatusBadge testId="env-sync-quota-tier-badge" label={zh ? `套餐：${quota.tier}` : `tier: ${quota.tier}`} tone="info" /> : null}
           <StatusBadge
             testId="env-sync-quota-enforce-badge"
-            label={status.storageQuotaEnforceEnabled ? 'Quota Enforced' : 'Quota Monitor'}
+            label={status.storageQuotaEnforceEnabled ? (zh ? "强制执行配额" : "Quota Enforced") : (zh ? "监测配额" : "Quota Monitor")}
             tone={status.storageQuotaEnforceEnabled ? 'warn' : 'muted'}
           />
           <StatusBadge
             testId="env-sync-pqc-badge"
-            label={status.pqcArchiveV2Enabled ? 'XWMBE2 PQC On' : 'XWMBE2 PQC Off'}
+            label={status.pqcArchiveV2Enabled ? (zh ? "已开启 XWMBE2 PQC" : "XWMBE2 PQC On") : (zh ? "已关闭 XWMBE2 PQC" : "XWMBE2 PQC Off")}
             tone={status.pqcArchiveV2Enabled ? 'ok' : 'muted'}
           />
         </div>
@@ -619,7 +624,7 @@ export function EnvSyncQuotaCard({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Hot Storage</span>
+              <span>{(zh ? "热存储" : "Hot Storage")}</span>
               <span data-testid="env-sync-quota-hot-label">
                 {formatBytes(quota.hotUsedBytes)} / {formatBytes(quota.hotLimitBytes)} ({hotPct}%)
               </span>
@@ -631,7 +636,7 @@ export function EnvSyncQuotaCard({
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Archive Storage</span>
+              <span>{(zh ? "归档存储" : "Archive Storage")}</span>
               <span data-testid="env-sync-quota-archive-label">
                 {formatBytes(quota.archiveUsedBytes)} / {formatBytes(quota.archiveLimitBytes)} ({archivePct}%)
               </span>
@@ -642,15 +647,15 @@ export function EnvSyncQuotaCard({
           </div>
 
           <div style={{ opacity: 0.78 }}>
-            Retention: <strong>{quota.retentionDays}d</strong>
+            {(zh ? "保留期限：" : "Retention:")} <strong>{quota.retentionDays}{zh ? ' 天' : 'd'}</strong>
             {quota.byosEnabled ? ' · BYOS enabled' : ''}
             {quota.prunableItems && quota.prunableItems.length > 0
-              ? ` · ${quota.prunableItems.length} prunable item(s)`
+              ? (zh ? ` · 可清理 ${quota.prunableItems.length} 项` : ` · ${quota.prunableItems.length} prunable item(s)`)
               : ''}
           </div>
         </div>
       ) : (
-        <div style={{ opacity: 0.7 }}>点击刷新以获取当前账号存储配额与保留周期。</div>
+        <div style={{ opacity: 0.7 }}>{(zh ? "点击刷新以获取当前账号存储配额与保留周期。" : "Refresh to view your storage quota and retention period.")}</div>
       )}
 
       <div>
@@ -660,7 +665,7 @@ export function EnvSyncQuotaCard({
           disabled={busy || !status.connected}
           onClick={onRefresh}
         >
-          刷新配额
+          {(zh ? "刷新配额" : "Refresh quota")}
         </button>
       </div>
     </div>
