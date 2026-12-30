@@ -1,3 +1,4 @@
+import { isKnownError, errorText, bindLocale, isChinese, useChinese } from './locale.js'
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
@@ -46,7 +47,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     }
   }
   if (!response.ok) {
-    const err = new Error(parsed?.error || `Request failed (HTTP ${response.status})`) as Error & {
+    const err = new Error(parsed?.errorCode && isKnownError(parsed.errorCode) ? parsed.errorCode : parsed?.error || `Request failed (HTTP ${response.status})`) as Error & {
       statusCode?: number
       errorCode?: string
       details?: Record<string, unknown>
@@ -287,6 +288,7 @@ export interface CloudHandoffHeaderActionProps {
 }
 
 export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
+  const zh = useChinese()
   const [transport] = useState<CloudHandoffClientTransport>(
     () => props.transport ?? createHttpCloudHandoffTransport(),
   )
@@ -321,7 +323,7 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
       setNotice(`rev ${pushed.record.revision}`)
       props.onOpenDrawer?.(props.sessionId)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : '同步失败')
+      setNotice(error instanceof Error ? error.message : 'sync_failed')
     } finally {
       setBusy(false)
     }
@@ -335,8 +337,8 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
       disabled={busy}
       title={
         isRelaying
-          ? `已在云端接力中 (rev ${record?.revision ?? 0})，点击打开接力面板`
-          : '一键同步当前会话到 https://xworkmate-cloud.svc.plus 并切换为云端接力模式'
+          ? (zh ? `已在云端接力中 (rev ${record?.revision ?? 0})，点击打开接力面板` : `Cloud relay active (rev ${record?.revision ?? 0}). Open handoff panel`)
+          : (zh ? "一键同步当前会话到 https://xworkmate-cloud.svc.plus 并切换为云端接力模式" : "Sync this session to https://xworkmate-cloud.svc.plus and switch to cloud relay")
       }
       style={{
         display: 'inline-flex',
@@ -356,12 +358,12 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
       <span aria-hidden="true">☁️</span>
       <span>
         {busy
-          ? '同步中...'
+          ? (zh ? "同步中..." : "Syncing…")
           : isRelaying
-            ? `云端接力中 · rev ${record?.revision ?? 0}`
+            ? (zh ? `云端接力中 · rev ${record?.revision ?? 0}` : `Relaying · rev ${record?.revision ?? 0}`)
             : notice
-              ? `同步: ${notice}`
-              : '同步到云端'}
+              ? (zh ? `同步: ${errorText(notice, zh)}` : `Sync: ${errorText(notice, zh)}`)
+              : (zh ? "同步到云端" : "Sync to cloud")}
       </span>
     </button>
   )
@@ -375,6 +377,7 @@ export interface CloudHandoffEnvironmentRowProps {
 }
 
 export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProps) {
+  const zh = useChinese()
   const [transport] = useState<CloudHandoffClientTransport>(
     () => props.transport ?? createHttpCloudHandoffTransport(),
   )
@@ -419,11 +422,11 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         <span style={{ fontWeight: 500 }}>
-          {isRelaying ? `云端接力 (${cloudHost})` : '本地执行'}
+          {isRelaying ? (zh ? `云端接力 (${cloudHost})` : `Cloud relay (${cloudHost})`) : (zh ? "本地执行" : "Run locally")}
         </span>
         <span style={{ opacity: 0.7 }}>
-          {record ? `rev ${record.revision} · seq ${record.lastSeq}` : '未同步'}
-          {errorMsg ? ` · ${errorMsg}` : ''}
+          {record ? `rev ${record.revision} · seq ${record.lastSeq}` : (zh ? "未同步" : "Not synced")}
+          {errorMsg ? ` · ${errorText(errorMsg, zh)}` : ''}
         </span>
       </div>
       <button
@@ -440,7 +443,7 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
           whiteSpace: 'nowrap',
         }}
       >
-        {busy ? '切换中...' : isRelaying ? '切回本地' : '切云端接力'}
+        {busy ? (zh ? "切换中..." : "Switching…") : isRelaying ? (zh ? "切回本地" : "Switch to local") : (zh ? "切云端接力" : "Switch to cloud")}
       </button>
     </div>
   )
@@ -467,6 +470,7 @@ function readUrlHandoffSession(): string | null {
 }
 
 export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
+  const zh = useChinese()
   const [transport] = useState<CloudHandoffClientTransport>(
     () => props.transport ?? createHttpCloudHandoffTransport(),
   )
@@ -494,7 +498,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [conflictRevision, setConflictRevision] = useState<number | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | readonly [string, string] | null>(null)
   const [relayInput, setRelayInput] = useState('')
   const [lastPulled, setLastPulled] = useState<HandoffPullResult | null>(null)
 
@@ -533,7 +537,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
         if (!cancelled) {
           upsertRecord(res.record)
           setLastPulled(res)
-          setNotice(`已自动载入云端接力会话 ${res.sessionId} (rev ${res.revision})`)
+          setNotice([`已自动载入云端接力会话 ${res.sessionId} (rev ${res.revision})`, `Loaded cloud session ${res.sessionId} (rev ${res.revision})`])
         }
       })
       .catch((error: unknown) => {
@@ -548,7 +552,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
 
   const handleHandoff = useCallback(async (force = false) => {
     if (!activeSessionId) {
-      setErrorMsg('请先打开一个会话再执行云端接力。')
+      setErrorMsg('no_session')
       return
     }
     setBusy(true)
@@ -557,7 +561,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     setNotice(null)
     try {
       const pushed = await transport.handoff({ sessionId: activeSessionId, force })
-      setNotice(`已同步并切换为云端接力 (rev ${pushed.record.revision}, seq ${pushed.record.lastSeq})`)
+      setNotice([`已同步并切换为云端接力 (rev ${pushed.record.revision}, seq ${pushed.record.lastSeq})`, `Synced and switched to cloud relay (rev ${pushed.record.revision}, seq ${pushed.record.lastSeq})`])
       upsertRecord(pushed.record)
       const listed = await transport.listSessions().catch(() => null)
       if (listed) updateSessions(listed.sessions)
@@ -579,7 +583,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     try {
       const pulled = await transport.resumeLocal({ sessionId: targetId })
       setLastPulled(pulled)
-      setNotice(`已拉回本地 (rev ${pulled.revision}，新增 ${pulled.events.length} 条事件)`)
+      setNotice([`已拉回本地 (rev ${pulled.revision}，新增 ${pulled.events.length} 条事件)`, `Pulled revision ${pulled.revision} with ${pulled.events.length} new events`])
       upsertRecord(pulled.record)
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
@@ -596,7 +600,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     try {
       const res = await transport.relay({ sessionId: activeSessionId, content: relayInput })
       setRelayInput('')
-      setNotice(`已发送云端接力回合 (rev ${res.record.revision}, seq ${res.appendedSeq})`)
+      setNotice([`已发送云端接力回合 (rev ${res.record.revision}, seq ${res.appendedSeq})`, `Sent cloud turn (rev ${res.record.revision}, seq ${res.appendedSeq})`])
       upsertRecord(res.record)
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
@@ -624,7 +628,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     >
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          <h3 style={{ margin: 0, fontSize: 15 }}>云端接力 (Cloud Handoff)</h3>
+          <h3 style={{ margin: 0, fontSize: 15 }}>{(zh ? "云端接力 (Cloud Handoff)" : "Cloud Handoff")}</h3>
           <div style={{ fontSize: 12, opacity: 0.75, marginTop: 2 }}>
             {status.bridgeEndpointHost ?? 'xworkmate-cloud.svc.plus'} · {status.edition}
             {status.tenantId ? ` · ${status.tenantId}` : ''}
@@ -641,7 +645,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
             backgroundColor: status.connected ? '#16a34a' : '#6b7280',
           }}
         >
-          {status.connected ? '已连接' : '未登录'}
+          {status.connected ? (zh ? "已连接" : "Connected") : (zh ? "未登录" : "Signed out")}
         </span>
       </header>
 
@@ -657,7 +661,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
             fontSize: 12,
           }}
         >
-          <div>{errorMsg}</div>
+          <div>{errorText(errorMsg, zh)}</div>
           {conflictRevision !== null ? (
             <button
               type="button"
@@ -665,7 +669,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
               onClick={() => handleHandoff(true)}
               style={{ marginTop: 6, fontSize: 12 }}
             >
-              强制覆盖云端版本
+              {(zh ? "强制覆盖云端版本" : "Overwrite the cloud version")}
             </button>
           ) : null}
         </div>
@@ -682,16 +686,16 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
             fontSize: 12,
           }}
         >
-          {notice}
+          {typeof notice === 'string' ? notice : notice[zh ? 0 : 1]}
         </div>
       ) : null}
 
       <div style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(128,128,128,0.25)', display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ fontWeight: 600 }}>
-          当前会话：{activeSessionId ?? '未选中'}
+          {(zh ? "当前会话：" : "Current session: ")}{activeSessionId ?? (zh ? "未选中" : "None selected")}
         </div>
         <div style={{ fontSize: 12, opacity: 0.8 }}>
-          模式：{isRelaying ? '云端接力 (cloud-relay)' : '本地执行 (local)'}
+          {(zh ? "模式：" : "Mode: ")}{isRelaying ? (zh ? "云端接力 (cloud-relay)" : "Cloud relay") : (zh ? "本地执行 (local)" : "Local")}
           {activeRecord ? ` · rev ${activeRecord.revision} · seq ${activeRecord.lastSeq}` : ''}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -700,7 +704,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
             disabled={busy || !activeSessionId || !status.connected}
             onClick={() => handleHandoff(false)}
           >
-            一键同步并切云端接力
+            {(zh ? "一键同步并切云端接力" : "Sync and switch to cloud relay")}
           </button>
           {activeSessionId ? (
             <>
@@ -709,20 +713,20 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
                 disabled={busy || !status.connected}
                 onClick={() => handleResumeLocal(activeSessionId)}
               >
-                切回本地 / 拉取增量
+                {(zh ? "切回本地 / 拉取增量" : "Return to local and pull changes")}
               </button>
               <button
                 type="button"
                 onClick={() => {
                   void safeCopyText(cloudUrl).then((ok) => {
-                    if (ok) setNotice('已复制零 Token 云端接力链接')
+                    if (ok) setNotice(["已复制零 Token 云端接力链接", "Copied the token-free handoff link"])
                   })
                 }}
               >
-                复制链接
+                {(zh ? "复制链接" : "Copy link")}
               </button>
               <button type="button" onClick={() => safeOpenExternal(cloudUrl)}>
-                在云端打开
+                {(zh ? "在云端打开" : "Open in cloud")}
               </button>
             </>
           ) : null}
@@ -734,11 +738,11 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
               type="text"
               value={relayInput}
               onChange={(e) => setRelayInput(e.target.value)}
-              placeholder="原位向云端接力会话追加指令..."
+              placeholder={(zh ? "原位向云端接力会话追加指令..." : "Send another instruction to the cloud session…")}
               style={{ flex: 1, padding: '4px 8px', borderRadius: 6, border: '1px solid rgba(128,128,128,0.35)' }}
             />
             <button type="submit" disabled={busy || !relayInput.trim()}>
-              发送
+              {(zh ? "发送" : "Send")}
             </button>
           </form>
         ) : null}
@@ -746,25 +750,25 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
 
       {lastPulled ? (
         <div style={{ padding: 10, borderRadius: 8, border: '1px solid rgba(59, 130, 246, 0.3)', fontSize: 12 }}>
-          <div style={{ fontWeight: 600 }}>最近拉取：{lastPulled.sessionId} (rev {lastPulled.revision})</div>
-          <div>事件数：{lastPulled.events.length}</div>
+          <div style={{ fontWeight: 600 }}>{(zh ? "最近拉取：" : "Last pull: ")}{lastPulled.sessionId} (rev {lastPulled.revision})</div>
+          <div>{(zh ? "事件数：" : "Events: ")}{lastPulled.events.length}</div>
           {lastPulled.workspacePull ? (
             <div>
-              工作区文件：下载 {lastPulled.workspacePull.downloaded.length}，未变 {lastPulled.workspacePull.unchanged.length}
+              {(zh ? "工作区文件：下载" : "Workspace files downloaded: ")} {lastPulled.workspacePull.downloaded.length}{(zh ? "，未变" : ", unchanged: ")} {lastPulled.workspacePull.unchanged.length}
             </div>
           ) : null}
         </div>
       ) : null}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong style={{ fontSize: 13 }}>云端接力会话列表 ({sessions.length})</strong>
+        <strong style={{ fontSize: 13 }}>{(zh ? "云端接力会话列表 (" : "Cloud sessions (")}{sessions.length})</strong>
         <button type="button" disabled={busy} onClick={refreshAll} style={{ fontSize: 12 }}>
-          刷新
+          {(zh ? "刷新" : "Refresh")}
         </button>
       </div>
 
       {sessions.length === 0 ? (
-        <div style={{ fontSize: 12, opacity: 0.7 }}>暂无云端同步会话</div>
+        <div style={{ fontSize: 12, opacity: 0.7 }}>{(zh ? "暂无云端同步会话" : "No cloud sessions yet")}</div>
       ) : (
         <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
           {sessions.map((item) => (
@@ -797,14 +801,14 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
                   onClick={() => handleResumeLocal(item.sessionId)}
                   style={{ fontSize: 11 }}
                 >
-                  拉回本地
+                  {(zh ? "拉回本地" : "Pull to device")}
                 </button>
                 <button
                   type="button"
                   onClick={() => safeOpenExternal(item.cloudUrl)}
                   style={{ fontSize: 11 }}
                 >
-                  打开云端
+                  {(zh ? "打开云端" : "Open cloud")}
                 </button>
               </div>
             </li>
@@ -816,16 +820,19 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
 }
 
 function CloudHandoffFooterButton({ onOpen }: { readonly onOpen: () => void }) {
+  const zh = useChinese()
   return (
     <button
       type="button"
       data-testid="cloud-handoff-footer-action"
       onClick={onOpen}
-      title="打开云端接力面板"
+      title={(zh ? "打开云端接力面板" : "Open Cloud Handoff")}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
         gap: 4,
+        minHeight: 44,
+        minWidth: 44,
         padding: '4px 8px',
         borderRadius: 6,
         fontSize: 12,
@@ -836,7 +843,7 @@ function CloudHandoffFooterButton({ onOpen }: { readonly onOpen: () => void }) {
       }}
     >
       <span aria-hidden="true">☁️</span>
-      <span>云端接力</span>
+      <span>{(zh ? "云端接力" : "Cloud Handoff")}</span>
     </button>
   )
 }
@@ -856,9 +863,10 @@ interface SidebarRightLike {
   openTabIn?(sessionId: string, kind: string): void
 }
 
-export const inject = ['slots']
+export const inject = ['slots', 'locale']
 
 export function apply(ctx: Context): void {
+  bindLocale(ctx)
   const slots = (ctx as unknown as { slots?: LooseSlots }).slots
   if (!slots) return
 
@@ -882,7 +890,7 @@ export function apply(ctx: Context): void {
       kind: HANDOFF_TAB_KEY,
       multiple: false,
       priority: 'extension',
-      title: () => '云端接力',
+      title: () => isChinese() ? '云端接力' : 'Cloud Handoff',
     })
     return dispose
   }
@@ -950,7 +958,7 @@ export function apply(ctx: Context): void {
   slots.inject('sidebar.right.pane.tab.title', () =>
     slots.register(
       { name: 'sidebar.right.pane.tab.title', key: HANDOFF_TAB_ID },
-      () => <span>☁️ 云端接力</span>,
+      () => <span>☁️ {useChinese() ? '云端接力' : 'Cloud Handoff'}</span>,
     ),
   )
 
