@@ -18,6 +18,7 @@
 
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -1867,6 +1868,109 @@ export function apply(ctx, config = {}) {
         const url = new URL(req.url || '/', 'http://localhost')
         const route = url.pathname.slice(`/${name}`.length) || '/'
         try {
+          if (route.startsWith('/space-proxy/')) {
+            const m = /^\/space-proxy\/([^/]+)(\/.*)?$/.exec(route)
+            if (!m) return sendJson(res, 404, { ok: false, error: 'invalid space-proxy path' })
+            const spaceId = decodeURIComponent(m[1])
+            const subPath = m[2] || '/'
+            const svc = await resolveTenantServices(req)
+            const sp = svc.registry.get(spaceId)
+            if (!sp || sp.archived) {
+              return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${spaceId}` })
+            }
+            const inst = svc.hostManager.instances.get(spaceId)
+            if (!inst || !inst.port) {
+              return sendJson(res, 503, { ok: false, error: '工作空间尚未启动，请返回重新启动' })
+            }
+            const prefix = `/${name}/space-proxy/${encodeURIComponent(spaceId)}`
+            let upstreamPath = `${subPath}${url.search || ''}`
+            const hasChildAuth = typeof req.headers.cookie === 'string' && /dsh-auth-/i.test(req.headers.cookie)
+            if (req.method === 'GET' && subPath === '/' && !url.searchParams.has('token') && !hasChildAuth && inst.launchUrl) {
+              try {
+                const launchTok = new URL(inst.launchUrl).searchParams.get('token')
+                if (launchTok) {
+                  const sep = upstreamPath.includes('?') ? '&' : '?'
+                  upstreamPath = `${upstreamPath}${sep}token=${encodeURIComponent(launchTok)}`
+                }
+              } catch {}
+            }
+            const forwardHeaders = { ...req.headers }
+            forwardHeaders.host = `127.0.0.1:${inst.port}`
+            forwardHeaders['accept-encoding'] = 'identity'
+            delete forwardHeaders['content-length']
+            await new Promise((resolveProxy) => {
+              const proxyReq = http.request({
+                hostname: '127.0.0.1',
+                port: inst.port,
+                method: req.method,
+                path: upstreamPath,
+                headers: forwardHeaders,
+              }, (proxyRes) => {
+                const outHeaders = { ...proxyRes.headers }
+                delete outHeaders['x-frame-options']
+                delete outHeaders['content-length']
+                outHeaders['content-security-policy'] = "frame-ancestors 'self'"
+                if (typeof outHeaders.location === 'string') {
+                  const loc = outHeaders.location
+                  const originPrefix = `http://127.0.0.1:${inst.port}`
+                  if (loc.startsWith(originPrefix)) {
+                    outHeaders.location = `${prefix}${loc.slice(originPrefix.length)}`
+                  } else if (loc.startsWith('/') && !loc.startsWith(prefix)) {
+                    outHeaders.location = `${prefix}${loc}`
+                  }
+                }
+                if (outHeaders['set-cookie']) {
+                  const cookies = Array.isArray(outHeaders['set-cookie']) ? outHeaders['set-cookie'] : [outHeaders['set-cookie']]
+                  outHeaders['set-cookie'] = cookies.map((c) => {
+                    let next = String(c).replace(/;\s*domain=[^;]*/gi, '')
+                    if (/;\s*path=/i.test(next)) next = next.replace(/;\s*path=[^;]*/i, `; Path=${prefix}/`)
+                    else next += `; Path=${prefix}/`
+                    if (!/;\s*samesite=/i.test(next)) next += '; SameSite=Lax'
+                    return next
+                  })
+                }
+                const ctype = String(outHeaders['content-type'] || '').toLowerCase()
+                if (ctype.includes('text/html')) {
+                  const chunks = []
+                  proxyRes.on('data', (chunk) => chunks.push(chunk))
+                  proxyRes.on('end', () => {
+                    let html = Buffer.concat(chunks).toString('utf8')
+                    const escapedPrefix = JSON.stringify(prefix)
+                    const shim = `<base href="${prefix}/"><script>(function(){var P=${escapedPrefix};function rw(u){if(typeof u==='string'&&u.startsWith('/')&&!u.startsWith('//')&&!u.startsWith(P+'/'))return P+u;return u;}var of=window.fetch;if(of)window.fetch=function(i,n){if(typeof i==='string')return of.call(this,rw(i),n);if(i&&typeof i==='object'&&typeof i.url==='string'){try{var pu=new URL(i.url,location.href);if(pu.origin===location.origin&&pu.pathname.startsWith('/')&&!pu.pathname.startsWith(P+'/'))return of.call(this,new Request(P+pu.pathname+pu.search,i),n);}catch(e){}}return of.call(this,i,n);};var OE=window.EventSource;if(OE){window.EventSource=function(u,c){return new OE(rw(u),c);};window.EventSource.prototype=OE.prototype;}var OW=window.WebSocket;if(OW){window.WebSocket=function(u,p){try{var wu=new URL(u,location.href);if((wu.protocol==='ws:'||wu.protocol==='wss:')&&wu.host===location.host&&wu.pathname.startsWith('/')&&!wu.pathname.startsWith(P+'/'))u=wu.protocol+'//'+wu.host+P+wu.pathname+wu.search;}catch(e){}return p!==undefined?new OW(u,p):new OW(u);};window.WebSocket.prototype=OW.prototype;}})();</script>`
+                    html = html.replace(/(href|src)=["']\/(?!\/)/gi, `$1="${prefix}/`)
+                    if (/<head[^>]*>/i.test(html)) html = html.replace(/<head([^>]*)>/i, `<head$1>${shim}`)
+                    else html = shim + html
+                    res.writeHead(proxyRes.statusCode || 200, outHeaders)
+                    res.end(html)
+                    resolveProxy()
+                  })
+                  proxyRes.on('error', () => {
+                    if (!res.headersSent) res.writeHead(502)
+                    res.end()
+                    resolveProxy()
+                  })
+                  return
+                }
+                res.writeHead(proxyRes.statusCode || 200, outHeaders)
+                proxyRes.pipe(res)
+                proxyRes.on('end', resolveProxy)
+                proxyRes.on('error', () => {
+                  if (!res.writableEnded) res.end()
+                  resolveProxy()
+                })
+              })
+              proxyReq.on('error', (err) => {
+                if (!res.headersSent) sendJson(res, 502, { ok: false, error: `空间代理连接失败: ${err.message}` })
+                resolveProxy()
+              })
+              if (req.method === 'GET' || req.method === 'HEAD') {
+                proxyReq.end()
+              } else {
+                req.pipe(proxyReq)
+              }
+            })
+            return
+          }
           if (hallAsset(req,res,route)) return
           if(await serveInstance(req,res,url,route))return
           if (route === '/hall/role-catalog' && req.method === 'GET') {
