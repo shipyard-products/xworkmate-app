@@ -12,7 +12,8 @@
       "default": "./lib/index.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "lib",
@@ -21,7 +22,8 @@
     "README.zh.md",
     "docs/screenshots/overview.png",
     "LICENSE",
-    "LICENSE-MITNC-1.0"
+    "LICENSE-MITNC-1.0",
+    "locale/*.json"
   ],
   "dsh": {
     "bundle": {
