@@ -280,7 +280,7 @@ function ConnectedBotTeamPanel({
   const activeLocale = useSyncExternalStore(
     (listener) => (localeService?.subscribe ? localeService.subscribe(listener) : () => undefined),
     () => localeService?.getSnapshot?.()?.active ?? 'zh',
-    () => 'zh',
+    () => localeService?.getSnapshot?.()?.active ?? 'zh',
   )
   const resolvedLocale: 'zh' | 'en' = activeLocale.startsWith('zh') ? 'zh' : 'en'
 
@@ -313,7 +313,7 @@ function ConnectedWebWorkspacePanel({
   const activeLocale = useSyncExternalStore(
     (listener) => (localeService?.subscribe ? localeService.subscribe(listener) : () => undefined),
     () => localeService?.getSnapshot?.()?.active ?? 'zh',
-    () => 'zh',
+    () => localeService?.getSnapshot?.()?.active ?? 'zh',
   )
   const resolvedLocale: 'zh' | 'en' = activeLocale.startsWith('zh') ? 'zh' : 'en'
 
@@ -332,6 +332,13 @@ interface TerminalSidebar {
 }
 
 export function SessionTerminalButton({ ctx, sessionId }: { ctx: CordisClientContext; sessionId?: string }): ReactElement | null {
+  const localeService = ctx.get<LocaleServiceLike>('locale')
+  const activeLocale = useSyncExternalStore(
+    (listener) => (localeService?.subscribe ? localeService.subscribe(listener) : () => undefined),
+    () => localeService?.getSnapshot?.()?.active ?? 'zh',
+    () => localeService?.getSnapshot?.()?.active ?? 'zh',
+  )
+  const label = activeLocale.startsWith('zh') ? '会话终端' : 'Session Terminal'
   const sidebar = ctx.get<TerminalSidebar>('betterSidebar')
   if (!sessionId || !sidebar?.getTab('terminal-bottom') || !sidebar.isTabEnabled('terminal-bottom') || !ctx.get('webTerminals')) return null
 
@@ -340,8 +347,8 @@ export function SessionTerminalButton({ ctx, sessionId }: { ctx: CordisClientCon
       type="button"
       className="xw-session-terminal"
       data-xw-session-terminal
-      title="会话终端"
-      aria-label="会话终端"
+      title={label}
+      aria-label={label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => sidebar.openTab({ type: 'terminal-bottom', target: 'bottom' }, { sessionId })}
     >
@@ -352,7 +359,7 @@ export function SessionTerminalButton({ ctx, sessionId }: { ctx: CordisClientCon
           <path d="m4.5 6 2 2-2 2m4 0h3" />
         </svg>
       </span>
-      <span className="xw-session-terminal-label">会话终端</span>
+      <span className="xw-session-terminal-label">{label}</span>
     </button>
   )
 }

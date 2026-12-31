@@ -11,7 +11,7 @@
 import { createElement, useEffect, useMemo, useState } from 'react'
 import { hostCall } from './hostClient'
 
-const KIND_LABELS: Record<string, string> = {
+const KIND_LABELS_ZH: Record<string, string> = {
   fact: '事实',
   preference: '偏好',
   project: '项目',
@@ -20,11 +20,27 @@ const KIND_LABELS: Record<string, string> = {
   other: '其他',
 }
 
-const SENSITIVITY_LABELS: Record<string, string> = {
+const KIND_LABELS_EN: Record<string, string> = {
+  fact: 'Fact',
+  preference: 'Preference',
+  project: 'Project',
+  routine: 'Routine',
+  episode: 'Episode',
+  other: 'Other',
+}
+
+const SENSITIVITY_LABELS_ZH: Record<string, string> = {
   public: '公开',
   internal: '内部',
   private: '私密',
   secret: '机密',
+}
+
+const SENSITIVITY_LABELS_EN: Record<string, string> = {
+  public: 'Public',
+  internal: 'Internal',
+  private: 'Private',
+  secret: 'Secret',
 }
 
 interface MemoryRecord {
@@ -63,7 +79,17 @@ function shortId(value: string) {
   return value.slice(0, 8)
 }
 
-function MemoryRow({ memory, onOpen }: { memory: MemoryRecord; onOpen: () => void }) {
+function MemoryRow({
+  memory,
+  onOpen,
+  isZh,
+}: {
+  memory: MemoryRecord
+  onOpen: () => void
+  isZh: boolean
+}) {
+  const kindLabels = isZh ? KIND_LABELS_ZH : KIND_LABELS_EN
+  const sensitivityLabels = isZh ? SENSITIVITY_LABELS_ZH : SENSITIVITY_LABELS_EN
   return createElement(
     'div',
     { className: 'bm-item' },
@@ -74,14 +100,14 @@ function MemoryRow({ memory, onOpen }: { memory: MemoryRecord; onOpen: () => voi
         'div',
         { className: 'bm-item__title' },
         memory.summary ?? memory.content.slice(0, 80),
-        badge(KIND_LABELS[memory.kind] ?? memory.kind, 'kind'),
-        badge(SENSITIVITY_LABELS[memory.sensitivity] ?? memory.sensitivity, 'sensitivity'),
-        memory.status === 'archived' ? badge('已归档', 'archived') : null,
+        badge(kindLabels[memory.kind] ?? memory.kind, 'kind'),
+        badge(sensitivityLabels[memory.sensitivity] ?? memory.sensitivity, 'sensitivity'),
+        memory.status === 'archived' ? badge(isZh ? '已归档' : 'Archived', 'archived') : null,
       ),
       createElement(
         'div',
         { className: 'bm-item__meta' },
-        `#${memory.memory_id.slice(0, 8)} · revision ${memory.revision} · 更新 ${memory.updated_at.slice(0, 16).replace('T', ' ')}`,
+        `#${memory.memory_id.slice(0, 8)} · revision ${memory.revision} · ${isZh ? '更新 ' : 'Updated '}${memory.updated_at.slice(0, 16).replace('T', ' ')}`,
       ),
     ),
   )
@@ -90,10 +116,13 @@ function MemoryRow({ memory, onOpen }: { memory: MemoryRecord; onOpen: () => voi
 function CandidateRow({
   candidate,
   onDecision,
+  isZh,
 }: {
   candidate: CandidateRecord
   onDecision: (candidateId: string, accept: boolean) => void
+  isZh: boolean
 }) {
+  const kindLabels = isZh ? KIND_LABELS_ZH : KIND_LABELS_EN
   return createElement(
     'div',
     { className: 'bm-item' },
@@ -101,8 +130,8 @@ function CandidateRow({
       'div',
       { className: 'bm-item__title' },
       candidate.summary ?? candidate.content.slice(0, 80),
-      badge(KIND_LABELS[candidate.kind] ?? candidate.kind, 'kind'),
-      badge('候选', 'candidate'),
+      badge(kindLabels[candidate.kind] ?? candidate.kind, 'kind'),
+      badge(isZh ? '候选' : 'Candidate', 'candidate'),
     ),
     createElement('div', { className: 'bm-item__meta' }, candidate.policy_reason),
     createElement(
@@ -115,7 +144,7 @@ function CandidateRow({
           className: 'bm-action bm-action--accept',
           onClick: () => onDecision(candidate.candidate_id, true),
         },
-        '接受',
+        isZh ? '接受' : 'Accept',
       ),
       createElement(
         'button',
@@ -124,7 +153,7 @@ function CandidateRow({
           className: 'bm-action bm-action--reject',
           onClick: () => onDecision(candidate.candidate_id, false),
         },
-        '拒绝',
+        isZh ? '拒绝' : 'Reject',
       ),
     ),
   )
@@ -132,9 +161,11 @@ function CandidateRow({
 
 interface MemoryPanelProps {
   onClose: () => void
+  isZh?: boolean
 }
 
-export function MemoryPanel({ onClose }: MemoryPanelProps) {
+export function MemoryPanel({ onClose, isZh = true }: MemoryPanelProps) {
+  const sensitivityLabels = isZh ? SENSITIVITY_LABELS_ZH : SENSITIVITY_LABELS_EN
   const [view, setView] = useState<'memories' | 'candidates'>('memories')
   const [memories, setMemories] = useState<MemoryRecord[]>([])
   const [candidates, setCandidates] = useState<CandidateRecord[]>([])
@@ -200,17 +231,17 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
 
   return createElement(
     'div',
-    { className: 'bm-overlay', role: 'dialog', 'aria-label': '分层记忆' },
+    { className: 'bm-overlay', role: 'dialog', 'aria-label': isZh ? '分层记忆' : 'Layered Memory' },
     createElement(
       'div',
       { className: 'bm-panel' },
       createElement(
         'div',
         { className: 'bm-panel__header' },
-        createElement('h2', null, '分层记忆'),
+        createElement('h2', null, isZh ? '分层记忆' : 'Layered Memory'),
         createElement(
           'button',
-          { type: 'button', className: 'bm-close', onClick: onClose, 'aria-label': '关闭' },
+          { type: 'button', className: 'bm-close', onClick: onClose, 'aria-label': isZh ? '关闭' : 'Close' },
           '×',
         ),
       ),
@@ -224,7 +255,7 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
             className: view === 'memories' ? 'bm-tab bm-tab--active' : 'bm-tab',
             onClick: () => setView('memories'),
           },
-          '已保存记忆',
+          isZh ? '已保存记忆' : 'Saved Memories',
         ),
         createElement(
           'button',
@@ -233,24 +264,24 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
             className: view === 'candidates' ? 'bm-tab bm-tab--active' : 'bm-tab',
             onClick: () => setView('candidates'),
           },
-          `记忆候选 (${candidates.length})`,
+          isZh ? `记忆候选 (${candidates.length})` : `Candidates (${candidates.length})`,
         ),
       ),
       createElement(
         'div',
         { className: 'bm-status-row' },
         healthy === null
-          ? createElement('span', { className: 'bm-status bm-status--pending' }, '检查服务…')
+          ? createElement('span', { className: 'bm-status bm-status--pending' }, isZh ? '检查服务…' : 'Checking service…')
           : healthy
             ? createElement(
                 'span',
                 { className: 'bm-status bm-status--ok' },
-                'Butler 记忆服务在线',
+                isZh ? 'Butler 记忆服务在线' : 'Butler memory service online',
               )
             : createElement(
                 'span',
                 { className: 'bm-status bm-status--down' },
-                '记忆服务离线',
+                isZh ? '记忆服务离线' : 'Memory service offline',
               ),
         healthy === false
           ? createElement(
@@ -260,7 +291,9 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
                 className: 'bm-action bm-action--guide',
                 onClick: () => setShowGuide((value) => !value),
               },
-              showGuide ? '收起安装指引' : '查看安装指引',
+              showGuide
+                ? (isZh ? '收起安装指引' : 'Hide setup guide')
+                : (isZh ? '查看安装指引' : 'Show setup guide'),
             )
           : null,
       ),
@@ -268,21 +301,23 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
         ? createElement(
             'div',
             { className: 'bm-guide' },
-            createElement('div', { className: 'bm-guide__step' }, '1. 安装并配置 MCP 服务器：'),
+            createElement('div', { className: 'bm-guide__step' }, isZh ? '1. 安装并配置 MCP 服务器：' : '1. Install the MCP server:'),
             createElement('code', { className: 'bm-guide__code' }, 'pip install butler-memory-mcp'),
-            createElement('div', { className: 'bm-guide__step' }, '2. 配置环境（三选一位置均可）：'),
+            createElement('div', { className: 'bm-guide__step' }, isZh ? '2. 配置环境（三选一位置均可）：' : '2. Configure environment (choose one location):'),
             createElement(
               'code',
               { className: 'bm-guide__code' },
-              'cp .env.example ~/.config/butler-memory-mcp/.env  # 填 DATABASE_URL / USER_ID / DEVICE_ID',
+              isZh
+                ? 'cp .env.example ~/.config/butler-memory-mcp/.env  # 填 DATABASE_URL / USER_ID / DEVICE_ID'
+                : 'cp .env.example ~/.config/butler-memory-mcp/.env  # set DATABASE_URL / USER_ID / DEVICE_ID',
             ),
-            createElement('div', { className: 'bm-guide__step' }, '3. 注册桥设备（只需一次）：'),
+            createElement('div', { className: 'bm-guide__step' }, isZh ? '3. 注册桥设备（只需一次）：' : '3. Register the bridge device (once):'),
             createElement(
               'code',
               { className: 'bm-guide__code' },
               'ai-butler-admin add-device --user-id <USER_UUID> --device-name dsh-agent --device-kind agent --scope memory:read --scope memory:write',
             ),
-            createElement('div', { className: 'bm-guide__step' }, '4. 启动面板服务：'),
+            createElement('div', { className: 'bm-guide__step' }, isZh ? '4. 启动面板服务：' : '4. Start the panel service:'),
             createElement(
               'code',
               { className: 'bm-guide__code' },
@@ -291,7 +326,9 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
             createElement(
               'div',
               { className: 'bm-guide__note' },
-              '本面板不会代你执行安装或修改配置——Secret 与设备注册归你所有。',
+              isZh
+                ? '本面板不会代你执行安装或修改配置——Secret 与设备注册归你所有。'
+                : 'This panel will not install packages or modify config for you — secrets and device registration remain yours.',
             ),
           )
         : null,
@@ -309,14 +346,15 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
                 onChange: (event: { target: { checked: boolean } }) =>
                   setIncludeArchived(event.target.checked),
               }),
-              '显示已归档',
+              isZh ? '显示已归档' : 'Show archived',
             ),
             memories.length === 0
-              ? createElement('p', { className: 'bm-empty' }, '尚未读取记忆。')
+              ? createElement('p', { className: 'bm-empty' }, isZh ? '尚未读取记忆。' : 'No memories loaded yet.')
               : memories.map((memory) =>
                   createElement(MemoryRow, {
                     key: memory.memory_id,
                     memory,
+                    isZh,
                     onOpen: () => openDetail(memory),
                   }),
                 ),
@@ -327,12 +365,12 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
                   createElement(
                     'div',
                     { className: 'bm-detail__meta' },
-                    `#${shortId(expanded.memory_id)} · revision ${expanded.revision} · ${SENSITIVITY_LABELS[expanded.sensitivity] ?? expanded.sensitivity}`,
+                    `#${shortId(expanded.memory_id)} · revision ${expanded.revision} · ${sensitivityLabels[expanded.sensitivity] ?? expanded.sensitivity}`,
                   ),
                   createElement('p', null, expanded.content),
-                  createElement('div', { className: 'bm-detail__sub' }, '修订历史'),
+                  createElement('div', { className: 'bm-detail__sub' }, isZh ? '修订历史' : 'Revision History'),
                   revisions === null
-                    ? createElement('div', { className: 'bm-item__meta' }, '读取中…')
+                    ? createElement('div', { className: 'bm-item__meta' }, isZh ? '读取中…' : 'Loading…')
                     : revisions.map((revision) =>
                         createElement(
                           'div',
@@ -352,8 +390,8 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
                             { className: 'bm-revision__meta' },
                             `${revision.created_at.slice(0, 16).replace('T', ' ')} · ${
                               revision.actor_device_id
-                                ? `设备 ${shortId(revision.actor_device_id)}`
-                                : '系统'
+                                ? `${isZh ? '设备 ' : 'Device '}${shortId(revision.actor_device_id)}`
+                                : (isZh ? '系统' : 'System')
                             }`,
                           ),
                         ),
@@ -368,7 +406,7 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
                         setRevisions(null)
                       },
                     },
-                    '收起',
+                    isZh ? '收起' : 'Collapse',
                   ),
                 )
               : null,
@@ -380,12 +418,15 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
               ? createElement(
                   'p',
                   { className: 'bm-empty' },
-                  '没有待决定的候选。推断事实不会静默成为长期记忆。',
+                  isZh
+                    ? '没有待决定的候选。推断事实不会静默成为长期记忆。'
+                    : 'No pending candidates. Inferred facts never become long-term memories silently.',
                 )
               : candidates.map((candidate) =>
                   createElement(CandidateRow, {
                     key: candidate.candidate_id,
                     candidate,
+                    isZh,
                     onDecision: decide,
                   }),
                 ),
@@ -396,9 +437,9 @@ export function MemoryPanel({ onClose }: MemoryPanelProps) {
         createElement(
           'button',
           { type: 'button', className: 'bm-action', onClick: load },
-          '刷新',
+          isZh ? '刷新' : 'Refresh',
         ),
-        createElement('span', { className: 'bm-note' }, '数据来自本地 Butler 记忆服务'),
+        createElement('span', { className: 'bm-note' }, isZh ? '数据来自本地 Butler 记忆服务' : 'Data from local Butler memory service'),
       ),
     ),
   )

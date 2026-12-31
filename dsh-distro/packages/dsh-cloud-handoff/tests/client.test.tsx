@@ -271,4 +271,69 @@ describe('dsh-cloud-handoff client UI & slots', () => {
     const FooterBtn = registered.get('sidebar.footer.action')!.Component
     expect(renderToStaticMarkup(<FooterBtn />)).toContain('cloud-handoff-footer-action')
   })
+
+  it('localizes CloudHandoff UI components to English when locale is en', () => {
+    const enLocale = {
+      getSnapshot: () => ({ active: 'en' }),
+      subscribe: () => () => undefined,
+    }
+    const headerHtml = renderToStaticMarkup(
+      <CloudHandoffHeaderAction
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={LOCAL_STATUS}
+        locale={enLocale}
+      />,
+    )
+    expect(headerHtml).toContain('Sync to Cloud')
+
+    const relayHeaderHtml = renderToStaticMarkup(
+      <CloudHandoffHeaderAction
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={RELAY_STATUS}
+        locale={enLocale}
+      />,
+    )
+    expect(relayHeaderHtml).toContain('Cloud Relay · rev 3')
+
+    const envHtml = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={LOCAL_STATUS}
+        locale={enLocale}
+      />,
+    )
+    expect(envHtml).toContain('Local')
+    expect(envHtml).toContain('rev 3 · seq 7')
+    expect(envHtml).toContain('Cloud Relay')
+
+    const unsyncedEnvHtml = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={{ ...LOCAL_STATUS, sessions: [] }}
+        locale={enLocale}
+      />,
+    )
+    expect(unsyncedEnvHtml).toContain('Local')
+    expect(unsyncedEnvHtml).toContain('Not synced')
+
+    const panelHtml = renderToStaticMarkup(
+      <CloudHandoffPanel
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={RELAY_STATUS}
+        initialSessions={REMOTE_SESSIONS}
+        locale={enLocale}
+      />,
+    )
+    expect(panelHtml).toContain('Cloud Handoff')
+    expect(panelHtml).toContain('Connected')
+    expect(panelHtml).toContain('Send follow-up to cloud relay session...')
+    expect(panelHtml).toContain('Pull Local')
+    expect(panelHtml).toContain('Open Cloud')
+    expect(panelHtml).not.toMatch(/[\u4e00-\u9fff]/)
+  })
 })

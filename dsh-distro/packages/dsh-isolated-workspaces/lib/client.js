@@ -227,8 +227,30 @@
         return ()=>window.removeEventListener('storage',sync)
       }
       function languageButton(lang) {
-        return h('button',{type:'button',className:'dshws-btn dshws-btn-sm','data-ws-language':lang,
-          title:roleText('切换到英文','Switch to Chinese'),onClick:()=>changeLanguage(lang==='zh'?'en':'zh')},lang==='zh'?'EN':'中文')
+        var isZh = lang !== 'en'
+        return h('div', {
+          className: 'dshws-lang-seg',
+          role: 'group',
+          'aria-label': isZh ? '界面语言' : 'Interface language',
+          'data-ws-language': lang,
+          style: { display: 'inline-flex', alignItems: 'center', gap: 2, padding: 2, borderRadius: 7, background: 'var(--dsw-alias-bg-layer-2,rgba(15,23,42,0.06))', border: '1px solid var(--dsw-alias-border-l2,rgba(15,23,42,0.12))' },
+        },
+          h('button', {
+            type: 'button',
+            className: 'dshws-btn dshws-btn-sm',
+            'data-ws-lang-opt': 'zh',
+            'aria-pressed': isZh ? 'true' : 'false',
+            style: { minHeight: 24, padding: '0 8px', fontSize: 11, border: 'none', borderRadius: 5, background: isZh ? 'var(--dsw-alias-bg-base,#fff)' : 'transparent', color: isZh ? 'var(--dsw-alias-label-primary,#101828)' : 'var(--dsw-alias-label-secondary,#667085)', fontWeight: isZh ? 600 : 500, boxShadow: isZh ? '0 1px 2px rgba(15,23,42,0.08)' : 'none', cursor: 'pointer' },
+            onClick: function () { if (!isZh) changeLanguage('zh') },
+          }, '中文'),
+          h('button', {
+            type: 'button',
+            className: 'dshws-btn dshws-btn-sm',
+            'data-ws-lang-opt': 'en',
+            'aria-pressed': !isZh ? 'true' : 'false',
+            style: { minHeight: 24, padding: '0 8px', fontSize: 11, border: 'none', borderRadius: 5, background: !isZh ? 'var(--dsw-alias-bg-base,#fff)' : 'transparent', color: !isZh ? 'var(--dsw-alias-label-primary,#101828)' : 'var(--dsw-alias-label-secondary,#667085)', fontWeight: !isZh ? 600 : 500, boxShadow: !isZh ? '0 1px 2px rgba(15,23,42,0.08)' : 'none', cursor: 'pointer' },
+            onClick: function () { if (isZh) changeLanguage('en') },
+          }, 'EN'))
       }
 
       // Translate only known service messages. Never walk arbitrary response text:
@@ -624,7 +646,9 @@
       }
 
       function t(key) {
-        var dict = I18N[store.state.lang] || I18N.zh
+        var liveLoc = cloudLocale()
+        var liveLang = liveLoc && liveLoc.getSnapshot ? (String(liveLoc.getSnapshot().active || '').startsWith('zh') ? 'zh' : 'en') : store.state.lang
+        var dict = I18N[liveLang] || I18N.zh
         return dict[key] || I18N.zh[key] || key
       }
 

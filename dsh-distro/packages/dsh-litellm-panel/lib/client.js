@@ -465,7 +465,7 @@ window.__ModuleLoader__.load({
           !isTenantReadOnly && snapshot && activeTab === 'models' && !tabGate(snapshot, activeTab) ? h(ModelsTab, { snapshot: snapshot, reload: reload }) : null,
           !isTenantReadOnly && snapshot && activeTab === 'mcp' && !tabGate(snapshot, activeTab) ? h(McpTab, { snapshot: snapshot, reload: reload }) : null,
           !isTenantReadOnly && snapshot && activeTab === 'skills' && !tabGate(snapshot, activeTab) ? h(SkillTab, { snapshot: snapshot, reload: reload }) : null,
-          !isTenantReadOnly && snapshot && activeTab === 'spend' && !tabGate(snapshot, activeTab) ? h(SpendTab, { snapshot: snapshot }) : null))
+          !isTenantReadOnly && snapshot && activeTab === 'spend' && !tabGate(snapshot, activeTab) ? h(SpendTab, { snapshot: snapshot, tr: tr }) : null))
     }
 
     function TenantReadOnlyPanel(props) {
@@ -1317,7 +1317,8 @@ window.__ModuleLoader__.load({
             h('pre', { className: 'urc-pre' }, preview.body || ''))) : null)
     }
 
-    function SpendTab() {
+    function SpendTab(props) {
+      var tr = props.tr || function (zh) { return zh }
       var startState = React.useState(utcDay(-1))
       var endState = React.useState(utcDay(0))
       var dataState = React.useState(null)
@@ -1329,7 +1330,7 @@ window.__ModuleLoader__.load({
 
       function load(start, end) {
         if (start && end && start > end) {
-          errorState[1]('开始日期要早于结束日期')
+          errorState[1](tr('开始日期要早于结束日期', 'Start date must be before end date'))
           return
         }
         var ticket = ++loadTicket.n
@@ -1353,13 +1354,13 @@ window.__ModuleLoader__.load({
 
       return h('div', null,
         h(Banner, { text: error }),
-        h('p', { className: 'urc-meta', style: { marginBottom: 8 } }, '默认最近一个月。改日期会重新查询。Token 按每百万显示。金额来自这把 Virtual Key 自己的 spend logs。'),
+        h('p', { className: 'urc-meta', style: { marginBottom: 8 } }, tr('默认最近一个月。改日期会重新查询。Token 按每百万显示。金额来自这把 Virtual Key 自己的 spend logs。', 'Defaults to the last month. Change dates to requery. Tokens are shown per million from this Virtual Key’s spend logs.')),
         h('div', { className: 'urc-tools', style: { marginBottom: 12 } },
           h('input', {
             className: 'urc-field',
             style: { width: 150 },
             type: 'date',
-            'aria-label': '开始日期',
+            'aria-label': tr('开始日期', 'Start date'),
             value: startState[0],
             onChange: function (event) {
               startState[1](event.target.value)
@@ -1370,29 +1371,29 @@ window.__ModuleLoader__.load({
             className: 'urc-field',
             style: { width: 150 },
             type: 'date',
-            'aria-label': '结束日期',
+            'aria-label': tr('结束日期', 'End date'),
             value: endState[0],
             onChange: function (event) {
               endState[1](event.target.value)
               load(startState[0], event.target.value)
             },
           }),
-          h('button', { type: 'button', className: 'urc-button', onClick: function () { load(startState[0], endState[0]) } }, '刷新')),
+          h('button', { type: 'button', className: 'urc-button', onClick: function () { load(startState[0], endState[0]) } }, tr('刷新', 'Refresh'))),
         summary ? h('div', { className: 'urc-kpis' },
-          h(Kpi, { label: '请求', value: String(summary.requests) }),
+          h(Kpi, { label: tr('请求', 'Requests'), value: String(summary.requests) }),
           h(Kpi, { label: 'Token', value: millionTokens(summary.tokens) }),
-          h(Kpi, { label: '花费', value: money(summary.spend) })) : null,
+          h(Kpi, { label: tr('花费', 'Spend'), value: money(summary.spend) })) : null,
         summary ? h('section', { className: 'urc-card' },
-          h('h2', null, '按模型'),
-          summary.byModel.length === 0 ? h('p', { className: 'urc-empty' }, '这段时间没有模型调用。') : null,
+          h('h2', null, tr('按模型', 'By Model')),
+          summary.byModel.length === 0 ? h('p', { className: 'urc-empty' }, tr('这段时间没有模型调用。', 'No model calls in this period.')) : null,
           summary.byModel.map(function (row) {
             var width = max > 0 ? Math.max(4, Math.round(row.spend / max * 100)) : 0
             return h('div', { key: row.key, className: 'urc-row' },
               h('div', { style: { flex: 1 } },
                 h('div', { className: 'urc-name' }, row.key),
                 h('div', { className: 'urc-bar' }, h('div', { className: 'urc-fill', style: { width: width + '%' } }))),
-              h('span', { className: 'urc-meta' }, money(row.spend) + ' · ' + millionTokens(row.tokens) + ' · ' + row.requests + ' 次'))
-          })) : (!error ? h('p', { className: 'urc-empty' }, '正在向 LiteLLM 查询花费…') : null))
+              h('span', { className: 'urc-meta' }, money(row.spend) + ' · ' + millionTokens(row.tokens) + ' · ' + row.requests + tr(' 次', ' req')))
+          })) : (!error ? h('p', { className: 'urc-empty' }, tr('正在向 LiteLLM 查询花费…', 'Querying LiteLLM spend…')) : null))
     }
 
     function Kpi(props) {

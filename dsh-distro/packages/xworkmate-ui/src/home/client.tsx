@@ -178,7 +178,7 @@ function useResolvedLocale(ctx: HomeClientContext): 'zh' | 'en' {
   const locale = useSyncExternalStore(
     (listener) => ctx.locale.subscribe(listener),
     () => ctx.locale.getSnapshot().active,
-    () => 'zh',
+    () => ctx.locale.getSnapshot().active,
   )
   return locale.startsWith('zh') ? 'zh' : 'en'
 }
@@ -358,15 +358,31 @@ function ConnectedHomeInspiration({
   const controls = (
     <div className="xw-home-microbar">
       {detectXWorkmateSurface() === 'cloud-web' && (
-        <button
-          type="button"
-          className="xw-home-mini-btn"
+        <div
+          className="xw-lang-seg"
           data-xw-language
-          aria-label={isZh ? '切换到英文' : 'Switch to Chinese'}
-          onClick={() => ctx.locale.setLocale(isZh ? 'en' : 'zh')}
+          role="group"
+          aria-label={isZh ? '界面语言' : 'Interface language'}
         >
-          {isZh ? 'English' : '中文'}
-        </button>
+          <button
+            type="button"
+            className={`xw-lang-seg-opt${isZh ? ' is-active' : ''}`}
+            data-xw-lang-opt="zh"
+            aria-pressed={isZh}
+            onClick={() => { if (!isZh) ctx.locale.setLocale('zh') }}
+          >
+            中文
+          </button>
+          <button
+            type="button"
+            className={`xw-lang-seg-opt${!isZh ? ' is-active' : ''}`}
+            data-xw-lang-opt="en"
+            aria-pressed={!isZh}
+            onClick={() => { if (isZh) ctx.locale.setLocale('en') }}
+          >
+            EN
+          </button>
+        </div>
       )}
       <button
         type="button"
