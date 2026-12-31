@@ -10,16 +10,31 @@
  * ascending. The component receives session-standard props; this one ignores
  * them.
  */
-import { createElement, useState } from 'react'
+import { createElement, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { MemoryPanel } from './MemoryPanel'
 import { setRpc } from './hostClient'
+
+interface LocaleServiceLike {
+  subscribe?(listener: () => void): () => void
+  getSnapshot?(): { readonly active?: string }
+}
+
+function useIsZh(locale?: LocaleServiceLike): boolean {
+  const active = useSyncExternalStore(
+    (listener) => (locale?.subscribe ? locale.subscribe(listener) : () => undefined),
+    () => locale?.getSnapshot?.()?.active ?? 'zh',
+    () => locale?.getSnapshot?.()?.active ?? 'zh',
+  )
+  return active.startsWith('zh')
+}
 
 export const name = 'dsh-butler-memory-panel'
 
 export const inject = ['connection', 'slots']
 
-function MemoryButton() {
+function MemoryButton({ locale }: { locale?: LocaleServiceLike }) {
+  const isZh = useIsZh(locale)
   const [open, setOpen] = useState(false)
   return createElement(
     'span',
@@ -29,18 +44,26 @@ function MemoryButton() {
       {
         type: 'button',
         className: 'bm-trigger',
-        title: '查看长期记忆',
+        title: isZh ? '查看长期记忆' : 'View long-term memory',
         onClick: () => setOpen((value) => !value),
       },
-      '记忆',
+      isZh ? '记忆' : 'Memory',
     ),
-    open ? createElement(MemoryPanel, { onClose: () => setOpen(false) }) : null,
+    open ? createElement(MemoryPanel, { onClose: () => setOpen(false), isZh }) : null,
   )
 }
 
 export function apply(ctx: Context) {
   setRpc(ctx.connection.rpc)
   installStyles()
+  const getLocale = () => {
+    try {
+      const getter = (ctx as unknown as { get?: (k: string) => unknown }).get
+      return typeof getter === 'function' ? (getter.call(ctx, 'locale') as LocaleServiceLike | undefined) : undefined
+    } catch {
+      return undefined
+    }
+  }
   ctx.slots.inject('conversation.session.header.actions', () =>
     ctx.slots.register(
       {
@@ -48,7 +71,7 @@ export function apply(ctx: Context) {
         id: 'butler-memory',
         order: 30,
       },
-      MemoryButton,
+      () => createElement(MemoryButton, { locale: getLocale() }),
     ),
   )
 }

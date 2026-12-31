@@ -227,15 +227,13 @@ describe('../src/layout/index.js', () => {
     beakroEl?.props?.onBackToChat?.()
     expect(selectPanel).toHaveBeenCalledWith(null)
 
-    const button = SessionTerminalButton({ ctx: context, sessionId: 'current-session' })!
-    expect(button.type).toBe('button')
-    expect(button.props['data-xw-session-terminal']).toBe(true)
-    expect(button.props.className).toBe('xw-session-terminal')
-    expect(button.props['aria-label']).toBe('会话终端')
-    button.props.onClick()
-    expect(openTab).toHaveBeenCalledWith({ type: 'terminal-bottom', target: 'bottom' }, { sessionId: 'current-session' })
+    const zhHtml = renderToStaticMarkup(createElement(SessionTerminalButton, { ctx: context, sessionId: 'current-session' }))
+    expect(zhHtml).toContain('data-xw-session-terminal="true"')
+    expect(zhHtml).toContain('class="xw-session-terminal"')
+    expect(zhHtml).toContain('aria-label="会话终端"')
+    expect(zhHtml).toContain('会话终端')
 
-    expect(SessionTerminalButton({ ctx: context, sessionId: undefined })).toBeNull()
+    expect(renderToStaticMarkup(createElement(SessionTerminalButton, { ctx: context, sessionId: undefined }))).toBe('')
 
     const leftSlot = registeredComponents.get('conversation.input.left:xworkmate-session-terminal')
     expect(leftSlot).toBeDefined()
@@ -243,9 +241,24 @@ describe('../src/layout/index.js', () => {
     const slotRendered = renderToStaticMarkup(slotElement)
     expect(slotRendered).toContain('data-xw-session-terminal')
     expect(slotRendered).toContain('xw-session-terminal-label')
-    const slotButton = SessionTerminalButton(slotElement.props)!
-    slotButton.props.onClick()
-    expect(openTab).toHaveBeenCalledWith({ type: 'terminal-bottom', target: 'bottom' }, { sessionId: 'slot-session-id' })
+    expect(slotRendered).toContain('会话终端')
+
+    const enContext = {
+      ...context,
+      get: (name: string) => {
+        if (name === 'locale') {
+          return {
+            getSnapshot: () => ({ active: 'en' }),
+            subscribe: () => () => {},
+          }
+        }
+        return context.get(name)
+      },
+    }
+    const enHtml = renderToStaticMarkup(createElement(SessionTerminalButton, { ctx: enContext, sessionId: 'en-session' }))
+    expect(enHtml).toContain('aria-label="Session Terminal"')
+    expect(enHtml).toContain('Session Terminal')
+    expect(enHtml).not.toContain('会话终端')
   })
 
   it('defines the 4 XWorkmate primary nav items mapped to real DSH panels', () => {

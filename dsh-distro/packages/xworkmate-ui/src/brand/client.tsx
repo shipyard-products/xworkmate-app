@@ -54,7 +54,7 @@ function useActiveLocale(locale?: BrandClientContext['locale']): 'zh' | 'en' {
   const active = useSyncExternalStore(
     (listener) => locale?.subscribe(listener) ?? (() => {}),
     () => locale?.getSnapshot().active ?? 'zh',
-    () => 'zh',
+    () => locale?.getSnapshot().active ?? 'zh',
   )
   return active.startsWith('zh') ? 'zh' : 'en'
 }
@@ -67,19 +67,50 @@ function SidebarLanguageButton({
   wide: boolean
 }): ReactElement {
   const language = useActiveLocale(locale)
-  const label = language === 'zh' ? '切换到英文' : 'Switch to Chinese'
+  if (!wide) {
+    const switchTo = language === 'zh' ? 'en' : 'zh'
+    const label = language === 'zh' ? '当前语言：中文（点击切换为 English）' : 'Language: English (click to switch to 中文)'
+    return (
+      <button
+        type="button"
+        className="xw-sidebar-language-compact"
+        data-xw-sidebar-language
+        data-compact
+        data-lang={language}
+        title={label}
+        aria-label={label}
+        onClick={() => locale.setLocale(switchTo)}
+      >
+        {language === 'zh' ? '中' : 'EN'}
+      </button>
+    )
+  }
   return (
-    <button
-      type="button"
+    <div
       className="xw-sidebar-language"
       data-xw-sidebar-language
-      data-compact={wide ? undefined : true}
-      title={label}
-      aria-label={label}
-      onClick={() => locale.setLocale(language === 'zh' ? 'en' : 'zh')}
+      role="group"
+      aria-label={language === 'zh' ? '界面语言' : 'Interface language'}
     >
-      {language === 'zh' ? 'EN' : '中文'}
-    </button>
+      <button
+        type="button"
+        className={`xw-sidebar-language-opt${language === 'zh' ? ' is-active' : ''}`}
+        data-xw-lang-opt="zh"
+        aria-pressed={language === 'zh'}
+        onClick={() => { if (language !== 'zh') locale.setLocale('zh') }}
+      >
+        中文
+      </button>
+      <button
+        type="button"
+        className={`xw-sidebar-language-opt${language === 'en' ? ' is-active' : ''}`}
+        data-xw-lang-opt="en"
+        aria-pressed={language === 'en'}
+        onClick={() => { if (language !== 'en') locale.setLocale('en') }}
+      >
+        EN
+      </button>
+    </div>
   )
 }
 
@@ -159,33 +190,117 @@ export function apply(ctx: BrandClientContext): void {
       mobileStyleEl.dataset.plugin = '@ai-workspace-lab/xworkmate-ui-cloud-mobile'
       mobileStyleEl.textContent = CLOUD_WEB_MOBILE_CSS + `
         .xw-sidebar-language {
-          min-width: 40px;
-          min-height: 40px;
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
           flex: none;
-          padding: 0 5px;
+          padding: 2px;
+          border-radius: 8px;
+          background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.06));
+          border: 1px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.1));
+        }
+        .xw-sidebar-language-opt {
+          min-width: 34px;
+          min-height: 26px;
+          padding: 0 7px;
           border: 0;
           border-radius: 6px;
           background: transparent;
+          color: var(--dsw-alias-label-secondary, #667085);
+          font: inherit;
+          font-size: 11px;
+          font-weight: 500;
+          line-height: 1;
+          cursor: pointer;
+          transition: background-color 120ms ease, color 120ms ease;
+        }
+        .xw-sidebar-language-opt:hover {
+          color: var(--dsw-alias-label-primary, inherit);
+        }
+        .xw-sidebar-language-opt.is-active {
+          background: var(--dsw-alias-bg-base, #fff);
+          color: var(--dsw-alias-label-primary, #101828);
+          font-weight: 600;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+        }
+        .xw-sidebar-language-compact {
+          min-width: 32px;
+          min-height: 32px;
+          flex: none;
+          padding: 0 4px;
+          border: 1px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.1));
+          border-radius: 7px;
+          background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.06));
           color: var(--dsw-alias-label-primary, inherit);
           font: inherit;
-          font-size: 12px;
+          font-size: 11px;
           font-weight: 600;
           cursor: pointer;
         }
-        :has(> .xw-sidebar-language[data-compact]) {
+        :has(> .xw-sidebar-language-compact[data-compact]) {
           flex-direction: column;
           align-items: center;
         }
-        .xw-sidebar-language:hover {
+        .xw-sidebar-language-compact:hover {
           background: var(--dsw-alias-interactive-bg-hover, transparent);
         }
-        .xw-sidebar-language:focus-visible {
+        .xw-sidebar-language-opt:focus-visible,
+        .xw-sidebar-language-compact:focus-visible {
           outline: 2px solid var(--dsw-focus-ring-color, currentColor);
           outline-offset: -2px;
         }
+        .xw-lang-seg {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          padding: 2px;
+          border-radius: 8px;
+          background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.06));
+          border: 1px solid var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.1));
+        }
+        .xw-lang-seg-opt {
+          min-width: 32px;
+          min-height: 24px;
+          padding: 0 7px;
+          border: 0;
+          border-radius: 6px;
+          background: transparent;
+          color: var(--dsw-alias-label-secondary, #667085);
+          font: inherit;
+          font-size: 11px;
+          font-weight: 500;
+          line-height: 1;
+          cursor: pointer;
+        }
+        .xw-lang-seg-opt.is-active {
+          background: var(--dsw-alias-bg-base, #fff);
+          color: var(--dsw-alias-label-primary, #101828);
+          font-weight: 600;
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+        }
+        @media (max-width: 768px) {
+          .xw-sidebar-language-opt,
+          .xw-lang-seg-opt {
+            min-width: 40px;
+            min-height: 36px;
+            font-size: 12px;
+          }
+          .xw-sidebar-language-compact {
+            min-width: 40px;
+            min-height: 40px;
+          }
+        }
       `
       document.head.appendChild(mobileStyleEl)
+      const syncHtmlLang = (): void => {
+        if (!ctx.locale || typeof document === 'undefined') return
+        const active = ctx.locale.getSnapshot().active
+        document.documentElement.lang = active.startsWith('zh') ? 'zh-CN' : 'en'
+      }
+      syncHtmlLang()
+      const unsubHtmlLang = ctx.locale?.subscribe(syncHtmlLang)
       return () => {
+        unsubHtmlLang?.()
         mobileStyleEl.remove()
         restoreLocale?.()
         restoreTitleGuard()
@@ -304,7 +419,7 @@ function ConnectedAboutSettingsPage({
   const active = useSyncExternalStore(
     (listener) => locale?.subscribe(listener) ?? (() => {}),
     () => locale?.getSnapshot().active ?? 'zh',
-    () => 'zh',
+    () => locale?.getSnapshot().active ?? 'zh',
   )
   return <AboutSettingsPage locale={active.startsWith('zh') ? 'zh' : 'en'} />
 }

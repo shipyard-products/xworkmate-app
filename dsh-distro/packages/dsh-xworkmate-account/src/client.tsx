@@ -1,9 +1,23 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   DEFAULT_ACCOUNTS_BASE_URL,
   type SvcPlusAccountPublicState,
 } from './types.js'
+
+interface LocaleServiceLike {
+  subscribe?(listener: () => void): () => void
+  getSnapshot?(): { readonly active?: string }
+}
+
+function useIsZh(locale?: LocaleServiceLike): boolean {
+  const active = useSyncExternalStore(
+    (listener) => (locale?.subscribe ? locale.subscribe(listener) : () => undefined),
+    () => locale?.getSnapshot?.()?.active ?? 'zh',
+    () => locale?.getSnapshot?.()?.active ?? 'zh',
+  )
+  return active.startsWith('zh')
+}
 
 export interface SvcPlusAccountClientTransport {
   getState(): Promise<SvcPlusAccountPublicState>
@@ -478,13 +492,15 @@ function AccountConnector({ initiallyOpen }: { initiallyOpen: boolean }) {
   )
 }
 
-function SettingsLauncher({ openSettings, settingsOpen, wide, openAccount, bindOpenSettings }: {
+function SettingsLauncher({ openSettings, settingsOpen, wide, openAccount, bindOpenSettings, locale }: {
   openSettings: (sectionId?: string) => void
   settingsOpen: boolean
   wide: boolean
   openAccount: () => void
   bindOpenSettings: (open: (sectionId?: string) => void) => () => void
+  locale?: LocaleServiceLike
 }) {
+  const isZh = useIsZh(locale)
   const [connected, setConnected] = useState(false)
   useEffect(() => bindOpenSettings(openSettings), [bindOpenSettings, openSettings])
   useEffect(() => {
@@ -498,7 +514,10 @@ function SettingsLauncher({ openSettings, settingsOpen, wide, openAccount, bindO
     return () => { active = false }
   }, [settingsOpen])
 
-  const accountLabel = connected ? 'accounts.svc.plus · 已连接' : 'accounts.svc.plus · 未连接'
+  const accountLabel = isZh
+    ? (connected ? 'accounts.svc.plus · 已连接' : 'accounts.svc.plus · 未连接')
+    : (connected ? 'accounts.svc.plus · Connected' : 'accounts.svc.plus · Disconnected')
+  const settingsLabel = isZh ? '设置' : 'Settings'
   return (
     <div className="xw-settings-launcher" data-xw-collapsed={!wide}>
       <button type="button" title={accountLabel} aria-label={accountLabel}
@@ -509,7 +528,7 @@ function SettingsLauncher({ openSettings, settingsOpen, wide, openAccount, bindO
         </svg>
         <span className="xw-account-dot" data-connected={connected} />
       </button>
-      <button type="button" title="设置" aria-label="设置" onClick={() => openSettings()}>
+      <button type="button" title={settingsLabel} aria-label={settingsLabel} onClick={() => openSettings()}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
           <path d="M3 4h10M3 8h10M3 12h10M6 2.5v3M10 6.5v3M7 10.5v3" strokeLinecap="round" />
         </svg>
@@ -560,9 +579,18 @@ export function apply(ctx: Context): void {
     ),
   )
 
+  const getLocale = () => {
+    try {
+      const getter = (ctx as unknown as { get?: (k: string) => unknown }).get
+      return typeof getter === 'function' ? (getter.call(ctx, 'locale') as LocaleServiceLike | undefined) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   slots.inject('settings.launcher', () =>
-    slots.register({ name: 'settings.launcher' }, (props: Omit<Parameters<typeof SettingsLauncher>[0], 'openAccount' | 'bindOpenSettings'>) => (
-      <SettingsLauncher {...props} openAccount={openAccount} bindOpenSettings={bindOpenSettings} />
+    slots.register({ name: 'settings.launcher' }, (props: Omit<Parameters<typeof SettingsLauncher>[0], 'openAccount' | 'bindOpenSettings' | 'locale'>) => (
+      <SettingsLauncher {...props} openAccount={openAccount} bindOpenSettings={bindOpenSettings} locale={getLocale()} />
     )),
   )
 
