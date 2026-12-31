@@ -72,12 +72,24 @@ export interface HandoffEnvPreflightResult {
   readonly warning?: string
 }
 
+export interface HandoffMaterializationSummary {
+  readonly action: 'created' | 'appended' | 'noop' | 'skipped'
+  readonly target: 'live-session' | 'persisted-session' | 'none'
+  readonly sessionId: string
+  readonly appendedCount: number
+  readonly totalSeq: number
+  readonly reason?: string
+}
+
+export type HandoffMergeStrategy = 'fail' | 'pull-and-push' | 'force'
+
 export interface HandoffPushInput {
   readonly sessionId: string
   readonly title?: string
   readonly metadata?: Record<string, unknown>
   readonly events?: readonly SyncEventRecord[]
   readonly force?: boolean
+  readonly mergeStrategy?: HandoffMergeStrategy
   readonly expectedRevision?: number
   readonly includeWorkspace?: boolean
   readonly workspaceId?: string
@@ -93,6 +105,8 @@ export interface HandoffPushResult {
   readonly record: HandoffSessionRecord
   readonly tenantId: string
   readonly cloudUrl: string
+  readonly mergedFromCloud?: boolean
+  readonly materialized?: HandoffMaterializationSummary
   readonly workspaceSync?: HandoffWorkspaceSyncSummary
   readonly memorySync?: HandoffMemorySyncSummary
   readonly envPreflight?: HandoffEnvPreflightResult
@@ -102,6 +116,7 @@ export interface HandoffPullInput {
   readonly sessionId: string
   readonly afterSeq?: number
   readonly full?: boolean
+  readonly hydrateLocal?: boolean
   readonly pullWorkspace?: boolean
   readonly workspaceId?: string
   readonly workspaceDir?: string
@@ -119,6 +134,7 @@ export interface HandoffPullResult {
   readonly metadata: Record<string, unknown>
   readonly events: SyncEventRecord[]
   readonly record: HandoffSessionRecord
+  readonly materialized?: HandoffMaterializationSummary
   readonly workspacePull?: HandoffWorkspacePullSummary
 }
 

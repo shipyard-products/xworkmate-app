@@ -8,6 +8,7 @@ import {
 import { CloudHandoffError } from './session-collector.js'
 import type { CloudHandoffService, HandoffCallOptions } from './service.js'
 import type {
+  HandoffMergeStrategy,
   HandoffPullInput,
   HandoffPushInput,
   HandoffRelayTurnInput,
@@ -232,6 +233,9 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
               : {}),
             ...(Array.isArray(body.events) ? { events: body.events as HandoffPushInput['events'] } : {}),
             ...(typeof body.force === 'boolean' ? { force: body.force } : {}),
+            ...(body.mergeStrategy === 'fail' || body.mergeStrategy === 'pull-and-push' || body.mergeStrategy === 'force'
+              ? { mergeStrategy: body.mergeStrategy as HandoffMergeStrategy }
+              : {}),
             ...(typeof body.expectedRevision === 'number' ? { expectedRevision: body.expectedRevision } : {}),
             ...(typeof body.includeWorkspace === 'boolean' ? { includeWorkspace: body.includeWorkspace } : {}),
             ...(typeof body.workspaceId === 'string' ? { workspaceId: body.workspaceId } : {}),
@@ -267,6 +271,7 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
             sessionId: typeof body.sessionId === 'string' ? body.sessionId : '',
             ...(typeof body.afterSeq === 'number' ? { afterSeq: body.afterSeq } : {}),
             ...(typeof body.full === 'boolean' ? { full: body.full } : {}),
+            ...(typeof body.hydrateLocal === 'boolean' ? { hydrateLocal: body.hydrateLocal } : {}),
             ...(typeof body.pullWorkspace === 'boolean' ? { pullWorkspace: body.pullWorkspace } : {}),
             ...(typeof body.workspaceId === 'string' ? { workspaceId: body.workspaceId } : {}),
             ...(typeof body.workspaceDir === 'string' ? { workspaceDir: body.workspaceDir } : {}),
@@ -297,6 +302,7 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
             sessionId: typeof body.sessionId === 'string' ? body.sessionId : '',
             ...(typeof body.afterSeq === 'number' ? { afterSeq: body.afterSeq } : {}),
             ...(typeof body.full === 'boolean' ? { full: body.full } : {}),
+            ...(typeof body.hydrateLocal === 'boolean' ? { hydrateLocal: body.hydrateLocal } : {}),
           }
           const result = await service.pullSession(input, undefined, callOptions)
           sendJson(res, 200, result)

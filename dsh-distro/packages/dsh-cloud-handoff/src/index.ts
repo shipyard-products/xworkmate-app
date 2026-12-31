@@ -56,6 +56,18 @@ export {
   CloudHandoffError,
   buildCloudHandoffUrl,
   collectLocalSessionSnapshot,
+  collectLocalSessionSnapshotAsync,
+  sanitizeDshHeader,
+  sanitizeLosslessJson,
   validateSessionId,
 } from './session-collector.js'
+export {
+  convertSyncEventsToDshEvents,
+  inspectLocalSessionLength,
+  materializePulledSession,
+  type DshEventEnvelope,
+  type DshEventInputTuple,
+  type LocalSessionInspection,
+  type MaterializePulledSessionParams,
+} from './host-session-sync.js'
 export * from './types.js'

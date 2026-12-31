@@ -5,16 +5,22 @@ import { type Context, Service } from '@deepseek-ai/cordis'
 import {
   CloudHandoffError,
   buildCloudHandoffUrl,
-  collectLocalSessionSnapshot,
+  collectLocalSessionSnapshotAsync,
   validateSessionId,
 } from './session-collector.js'
+import {
+  inspectLocalSessionLength,
+  materializePulledSession,
+} from './host-session-sync.js'
 import { runHandoffEnvPreflight, type EnvSyncPreflightLike } from './env-preflight.js'
 import {
   DEFAULT_CLOUD_URL,
   type CloudHandoffConfig,
   type ExecutionMode,
   type HandoffCloudSessionSummary,
+  type HandoffMaterializationSummary,
   type HandoffMemorySyncSummary,
+  type HandoffMergeStrategy,
   type HandoffPullInput,
   type HandoffPullResult,
   type HandoffPushInput,
@@ -446,7 +452,7 @@ export class CloudHandoffService extends Service {
       })
     }
 
-    const snapshot = collectLocalSessionSnapshot(this.ctx, input.sessionId, {
+    let snapshot = await collectLocalSessionSnapshotAsync(this.ctx, input.sessionId, {
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.metadata ? { metadata: input.metadata } : {}),
       ...(input.events ? { events: input.events } : {}),
@@ -458,6 +464,7 @@ export class CloudHandoffService extends Service {
     const edition = status.edition ?? resolveRuntimeEdition()
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
     const cloudUrl = buildCloudHandoffUrl(cloudBaseUrl, snapshot.sessionId)
+    const mergeStrategy: HandoffMergeStrategy = input.force ? 'force' : (input.mergeStrategy ?? 'fail')
 
     const envPreflight = input.skipEnvPreflight
       ? undefined
@@ -470,29 +477,102 @@ export class CloudHandoffService extends Service {
           redactMessage: (msg) => this.redactMessage(msg),
         })
 
-    const params: Record<string, unknown> = {
-      sessionId: snapshot.sessionId,
-      title: snapshot.title,
-      metadata: {
-        ...snapshot.metadata,
-        executionMode: 'cloud-relay',
-        handoffSource: edition,
-        handoffAt: nowIso,
-      },
-      events: snapshot.events,
+    const buildPushParams = (expectedRevision?: number): Record<string, unknown> => {
+      const p: Record<string, unknown> = {
+        sessionId: snapshot.sessionId,
+        title: snapshot.title,
+        metadata: {
+          ...snapshot.metadata,
+          executionMode: 'cloud-relay',
+          handoffSource: edition,
+          handoffAt: nowIso,
+        },
+        events: snapshot.events,
+      }
+      if (expectedRevision !== undefined) {
+        p.expectedRevision = expectedRevision
+      }
+      return p
     }
 
-    if (input.expectedRevision !== undefined) {
-      params.expectedRevision = input.expectedRevision
-    } else if (existing && !input.force) {
-      params.expectedRevision = existing.revision
-    }
+    const initialExpectedRev = mergeStrategy === 'force'
+      ? undefined
+      : input.expectedRevision !== undefined
+        ? input.expectedRevision
+        : existing?.revision
 
     let pushed: BridgePushSessionResponse
+    let mergedFromCloud = false
+    let materialized: HandoffMaterializationSummary | undefined
     try {
-      pushed = await account.invokeCloudSync<BridgePushSessionResponse>('xworkmate.sync.session.push', params)
+      pushed = await account.invokeCloudSync<BridgePushSessionResponse>(
+        'xworkmate.sync.session.push',
+        buildPushParams(initialExpectedRev),
+      )
     } catch (error) {
-      throw normalizeBridgeError(error)
+      const normalized = normalizeBridgeError(error)
+      if (normalized.statusCode === 409 && normalized.errorCode === 'sync_conflict' && mergeStrategy === 'pull-and-push') {
+        let pulledRemote: BridgePullSessionResponse
+        try {
+          pulledRemote = await account.invokeCloudSync<BridgePullSessionResponse>('xworkmate.sync.session.pull', {
+            sessionId: snapshot.sessionId,
+            afterSeq: 0,
+          })
+        } catch (pullErr) {
+          throw normalizeBridgeError(pullErr)
+        }
+        const remoteEvents = Array.isArray(pulledRemote.events) ? pulledRemote.events : []
+        const remoteRevision = typeof pulledRemote.revision === 'number'
+          ? pulledRemote.revision
+          : Number(normalized.details?.serverRevision ?? 0)
+
+        materialized = await materializePulledSession(this.ctx, {
+          sessionId: snapshot.sessionId,
+          title: (typeof pulledRemote.title === 'string' && pulledRemote.title.trim()) || snapshot.title,
+          metadata: pulledRemote.metadata ?? snapshot.metadata,
+          events: remoteEvents,
+          workspaceDir: input.workspaceDir ?? snapshot.workspacePath,
+        })
+
+        // Re-collect merged local snapshot if available; otherwise merge remote + explicit events by seq.
+        if (input.events) {
+          const mergedBySeq = new Map<number, SyncEventRecord>()
+          for (const ev of remoteEvents) {
+            if (ev && typeof ev.seq === 'number') mergedBySeq.set(Math.trunc(ev.seq), ev)
+          }
+          for (const ev of snapshot.events) {
+            if (ev && typeof ev.seq === 'number' && !mergedBySeq.has(Math.trunc(ev.seq))) {
+              mergedBySeq.set(Math.trunc(ev.seq), ev)
+            }
+          }
+          const mergedEvents = [...mergedBySeq.entries()].sort((a, b) => a[0] - b[0]).map(([, ev]) => ev)
+          snapshot = {
+            ...snapshot,
+            title: (typeof pulledRemote.title === 'string' && pulledRemote.title.trim()) || snapshot.title,
+            metadata: { ...(pulledRemote.metadata ?? {}), ...snapshot.metadata },
+            events: mergedEvents,
+          }
+        } else {
+          snapshot = await collectLocalSessionSnapshotAsync(this.ctx, input.sessionId, {
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(pulledRemote.metadata || input.metadata
+              ? { metadata: { ...(pulledRemote.metadata ?? {}), ...(input.metadata ?? {}) } }
+              : {}),
+          })
+        }
+
+        try {
+          pushed = await account.invokeCloudSync<BridgePushSessionResponse>(
+            'xworkmate.sync.session.push',
+            buildPushParams(remoteRevision),
+          )
+          mergedFromCloud = true
+        } catch (retryErr) {
+          throw normalizeBridgeError(retryErr)
+        }
+      } else {
+        throw normalized
+      }
     }
 
     const revision = typeof pushed.revision === 'number' ? pushed.revision : (existing?.revision ?? 0) + 1
@@ -593,6 +673,8 @@ export class CloudHandoffService extends Service {
       record,
       tenantId: typeof pushed.tenantId === 'string' ? pushed.tenantId : (status.tenantId ?? ''),
       cloudUrl,
+      ...(mergedFromCloud ? { mergedFromCloud: true } : {}),
+      ...(materialized ? { materialized } : {}),
       ...(workspaceSyncSummary ? { workspaceSync: workspaceSyncSummary } : {}),
       ...(memorySyncSummary ? { memorySync: memorySyncSummary } : {}),
       ...(envPreflight ? { envPreflight } : {}),
@@ -618,11 +700,20 @@ export class CloudHandoffService extends Service {
 
     const sessionId = validateSessionId(input.sessionId)
     const existing = sessionMap.get(sessionId)
-    const afterSeq = input.full
-      ? 0
-      : typeof input.afterSeq === 'number' && input.afterSeq >= 0
-        ? Math.trunc(input.afterSeq)
-        : (existing?.lastSeq ?? 0)
+    const localInfo = await inspectLocalSessionLength(this.ctx, sessionId)
+
+    let afterSeq: number
+    if (input.full) {
+      afterSeq = 0
+    } else if (typeof input.afterSeq === 'number' && input.afterSeq >= 0) {
+      afterSeq = Math.trunc(input.afterSeq)
+    } else if (localInfo.storeAvailable) {
+      // On hosts with a DSH session store, trust the actual local log length:
+      // missing local sessions must pull from 0 so they hydrate cleanly in place.
+      afterSeq = localInfo.exists ? localInfo.eventCount : 0
+    } else {
+      afterSeq = existing?.lastSeq ?? 0
+    }
 
     let pulled: BridgePullSessionResponse
     try {
@@ -634,6 +725,18 @@ export class CloudHandoffService extends Service {
       throw normalizeBridgeError(error)
     }
 
+    // If bridge reports a truncated incremental range, retry once from seq 0.
+    if (pulled.truncated && afterSeq > 0) {
+      try {
+        pulled = await account.invokeCloudSync<BridgePullSessionResponse>('xworkmate.sync.session.pull', {
+          sessionId,
+          afterSeq: 0,
+        })
+      } catch (error) {
+        throw normalizeBridgeError(error)
+      }
+    }
+
     const nowMs = this.#now()
     const edition = status.edition ?? resolveRuntimeEdition()
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
@@ -642,6 +745,7 @@ export class CloudHandoffService extends Service {
     const lastSeq = typeof pulled.lastSeq === 'number' ? pulled.lastSeq : (existing?.lastSeq ?? 0)
     const title = (typeof pulled.title === 'string' && pulled.title.trim()) || existing?.title || sessionId
     const updatedAt = typeof pulled.updatedAt === 'string' ? pulled.updatedAt : new Date(nowMs).toISOString()
+    const pulledEvents = Array.isArray(pulled.events) ? pulled.events : []
 
     const shouldPullWorkspace = input.pullWorkspace ?? Boolean(nextMode === 'local' && input.workspaceDir && (input.workspaceId ?? existing?.workspaceId))
     let workspacePull: HandoffWorkspacePullSummary | undefined
@@ -655,6 +759,17 @@ export class CloudHandoffService extends Service {
           localDir: targetWorkspaceDir,
         })
       }
+    }
+
+    let materialized: HandoffMaterializationSummary | undefined
+    if (input.hydrateLocal !== false) {
+      materialized = await materializePulledSession(this.ctx, {
+        sessionId,
+        title,
+        metadata: pulled.metadata ?? {},
+        events: pulledEvents,
+        ...(targetWorkspaceDir ? { workspaceDir: targetWorkspaceDir } : {}),
+      })
     }
 
     const record: HandoffSessionRecord = {
@@ -689,8 +804,9 @@ export class CloudHandoffService extends Service {
       updatedAt,
       truncated: Boolean(pulled.truncated),
       metadata: pulled.metadata ?? {},
-      events: Array.isArray(pulled.events) ? pulled.events : [],
+      events: pulledEvents,
       record,
+      ...(materialized ? { materialized } : {}),
       ...(workspacePull ? { workspacePull } : {}),
     }
   }
@@ -749,6 +865,7 @@ export class CloudHandoffService extends Service {
       createdAt: nowIso,
     }
 
+    const nextEvents = [...existingEvents, appended]
     let pushed: BridgePushSessionResponse
     try {
       pushed = await account.invokeCloudSync<BridgePushSessionResponse>('xworkmate.sync.session.push', {
@@ -761,10 +878,25 @@ export class CloudHandoffService extends Service {
           lastRelayEdition: edition,
           lastRelayAt: nowIso,
         },
-        events: [...existingEvents, appended],
+        events: nextEvents,
       })
     } catch (error) {
       throw normalizeBridgeError(error)
+    }
+
+    // Best-effort in-place sync to local DSH session if present on this host.
+    const localInfo = await inspectLocalSessionLength(this.ctx, sessionId)
+    if (localInfo.exists) {
+      try {
+        await materializePulledSession(this.ctx, {
+          sessionId,
+          title: (typeof pulled.title === 'string' && pulled.title.trim()) || sessionId,
+          metadata: pulled.metadata ?? {},
+          events: nextEvents,
+        })
+      } catch {
+        // Relay push succeeded remotely; keep local sync failure non-fatal here.
+      }
     }
 
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
