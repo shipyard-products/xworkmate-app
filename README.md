@@ -10,7 +10,7 @@
 
 > 好用的 AI 生产力工具，不是把所有功能硬焊进一个 App，而是站在活跃的插件内核上，把身份、内网、模型、记忆、连接器和工程规范拧成一套开箱即用、又能自由生长的发行版。
 
-XWorkmate (`v1.2.7`) is an AI workspace distribution built around **DeepSeek Harness (`dsh@0.4.0-rc.1`)** (`dsh-distro/`) hosted by a cross-platform **Flutter thin shell** (`lib/shell/`).
+XWorkmate (`v1.2.10`) is an AI workspace distribution built around **DeepSeek Harness (`dsh@0.4.0-rc.1`)** (`dsh-distro/`) hosted by a cross-platform **Flutter thin shell** (`lib/shell/`).
 
 ## 🤖 一句话让 AI 帮你配置（Human + AI）
 
@@ -56,8 +56,22 @@ flutter pub get && flutter analyze && flutter test && flutter run -d macos
 cd dsh-distro && pnpm install && pnpm run build && pnpm run test && pnpm run verify:distro
 ```
 
+## 🧩 17 个 DSH 生态插件（awesome-dsh-plugin 收录）
+
+2026 年 12 月 30 日，围绕 XWorkmate / Shipyard 生态打造的 **17 个 DSH 插件** 正式完成 [awesome-dsh-plugin](https://awesome-dsh-plugin.com) 商店仓库收录，全部仓库已迁移至 [`shipyard-products`](https://github.com/shipyard-products) 组织（npm scope 保持 `@ai-workspace-lab`），并提供预构建 `.tgz` 一行命令安装：
+
+- **工作台与界面体验（2）**：`dsh-workbench-analytics`、`xworkmate-ui`
+- **云端模型接入（2）**：`dsh-aistudio-cloud-provider`、`dsh-nvidia-cloud-provider`
+- **子智能体与协作（2）**：`dsh-subagent-acp`、`dsh-subagent-antigravity`
+- **可观测与连接器（3）**：`dsh-connector-otel-prom`、`dsh-connector-owl`、`dsh-connectors`
+- **多端同步与远程连接（4）**：`dsh-bridge-connector`、`dsh-cloud-handoff`、`dsh-env-sync`、`dsh-xconnect-one`
+- **SRE 闭环、配置备份与发布编排（4）**：`dsh-sre-agent-loop`、`dsh-profile-backup-rollback-and-cloud-sync`、`dsh-release-agent-loop`、`dsh-release-orchestrator#dsh-plugin`
+
+👉 查看完整仓库链接、版本与一行安装命令：**[docs/dsh-plugin-ecosystem.md](./docs/dsh-plugin-ecosystem.md)** · [awesome-dsh-plugin.com](https://awesome-dsh-plugin.com) · [github.com/shipyard-products](https://github.com/shipyard-products)
+
 ## 📚 文档索引
 
+- **[DSH 生态 17 插件目录（awesome-dsh-plugin）](./docs/dsh-plugin-ecosystem.md)**（全部仓库链接、版本与 `.tgz` 一行安装命令）
 - **[API Key 与 AI 协同配置指南](./docs/howto/api-keys-and-ai-setup.md)**（凭据优先级、全量矩阵、YAML 示例、排障）
 - **[公共部署 Skill](./.agents/skills/xworkmate-dsh-distro-setup/SKILL.md)**（上游 DSH 一键复现与验收）
 - **[DSH Distribution Manifest](./dsh-distro/distro.manifest.json)**

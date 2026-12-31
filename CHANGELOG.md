@@ -12,6 +12,20 @@
   Main, tag, and manual release lanes require the Vault-backed upload keystore;
   pull request verification builds retain an explicit debug-signing fallback.
 
+## 1.2.10 (1.2.10+15) — 2026-12-31
+
+发版分支：`main` · Tag：`v1.2.10` · `pubspec.yaml`: `1.2.10+15` · 开源协议：`Apache-2.0 AND LicenseRef-MITNC-1.0`（上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
+
+### Highlights
+
+- **17 个 XWorkmate / Shipyard DSH 插件正式收录 `awesome-dsh-plugin`**：新增 [`docs/dsh-plugin-ecosystem.md`](./docs/dsh-plugin-ecosystem.md) 并在 `README.md` 补充入口，覆盖工作台体验、云端模型接入、子智能体协作、可观测连接器、多端同步远程连接及 SRE / 五平台发布编排共 6 大类 17 个插件（仓库统一迁移至 `shipyard-products`，npm scope 保持 `@ai-workspace-lab`，提供 GitHub Release `.tgz` 一行安装命令）。
+- **直观分段式 `中文 | EN` 语言切换器与一方插件汉英全量对齐**：将侧边栏底部及首页 microbar 的反直觉单按钮替换为分段式 `中文 | EN`（高亮当前语言、`role="group"`、`aria-pressed`、同步 `document.documentElement.lang`），修复 `useSyncExternalStore` 的 `getServerSnapshot` 硬编码 `'zh'` 导致的 SSR/首帧回退缺陷，并完成 `xworkmate-ui`、`dsh-isolated-workspaces`、`dsh-cloud-handoff`、`dsh-butler-memory`、`dsh-xworkmate-account`、`dsh-litellm-panel`（含 `SpendTab`）与 `dsh-env-sync`（`#392`、`#393`、`#394`）的中英文同步。
+
+### Fixes
+
+- **工作空间子实例集成 `dsh-xworkmate-account` 与代理会话同步（`#400`、`#399`）**：正常子空间自动挂载 `@ai-workspace-lab/dsh-xworkmate-account` 并禁用 `ui-account-notifications`，代理请求统一走主端同源账户会话，避免子进程 Cookie 转发与「登录失败」弹窗。
+- **Cloud-Web 移动端 UI/UX 隔离适配与工作空间体验修复（`#382`、`#383`、`#384`、`#391`）**：修复工作空间全屏视图裁切、补充 `/space-proxy/` WebSocket upgrade 代理与 XWorkmate 品牌自动挂载、支持过期子 Cookie 自动重鉴权，并以 `data-xw-surface="cloud-web"` 隔离移动端样式；同步补充 About 页 XWork Technologies 致谢（`#385`–`#390`）。
+
 ## 1.2.9 (1.2.9+14) — 2026-12-30
 
 发版分支：`main` · Tag：`v1.2.9` · `pubspec.yaml`: `1.2.9+14` · 开源协议：`Apache-2.0`（开源 DeepSeek Harness 发行版，上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
