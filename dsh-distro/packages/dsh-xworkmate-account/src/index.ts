@@ -739,12 +739,13 @@ export function apply(ctx: Context, config: Partial<SvcPlusAccountConfig> = {}):
   })
   onServiceAvailable(ctx, 'webServer', (webCtx) => {
     const disposeRoutes = applyAccountRoutes(webCtx, { service })
-    const disposeSso = applyReverseSsoMiddleware(webCtx, {
+    // The main host owns browser SSO and admits each workspace proxy request.
+    const disposeSso = process.env.DSH_WORKSPACES_MODE === 'space' ? undefined : applyReverseSsoMiddleware(webCtx, {
       getConnection: () => connectionRef,
       getAuthService: () => authSvcRef,
     })
     return () => {
-      disposeSso()
+      disposeSso?.()
       disposeRoutes()
     }
   })

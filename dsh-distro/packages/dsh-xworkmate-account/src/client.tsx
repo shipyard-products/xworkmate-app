@@ -19,7 +19,10 @@ export interface SvcPlusAccountClientTransport {
 }
 
 async function requestRoute<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  // A proxied workspace uses the main app's account session. An absolute
+  // same-origin URL keeps account calls out of the child fetch rewrite.
+  const endpoint = new URL(url, window.location.origin).href
+  const response = await fetch(endpoint, {
     credentials: 'same-origin',
     headers: {
       'content-type': 'application/json',

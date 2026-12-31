@@ -7,11 +7,11 @@ import test from 'node:test'
 import { generateSpaceProfile, readSpaceExclusivePlugins } from '../lib/generator.js'
 import { assertNoTenantLinkSpecs } from '../lib/tenant-workspace.js'
 
-function createFakeXworkmateUi(root) {
-  const uiDir = join(root, 'xworkmate-ui')
+function createFakeBundle(root, name) {
+  const uiDir = join(root, name)
   mkdirSync(join(uiDir, 'lib'), { recursive: true })
   writeFileSync(join(uiDir, 'package.json'), JSON.stringify({
-    name: '@ai-workspace-lab/xworkmate-ui',
+    name: '@ai-workspace-lab/' + name,
     version: '1.2.0',
     dsh: { bundle: { patch: './cordis.patch.yml' } },
   }, null, 2))
@@ -34,7 +34,9 @@ test('generateSpaceProfile mounts @ai-workspace-lab/xworkmate-ui in normal mode,
       dsh: { profile: { bundles: [] } },
     }, null, 2))
 
-    const xworkmateUiRoot = createFakeXworkmateUi(root)
+    const xworkmateUiRoot = createFakeBundle(root, 'xworkmate-ui')
+    const xworkmateAccountRoot = createFakeBundle(root, 'dsh-xworkmate-account')
+    const accountBundle = '@ai-workspace-lab/dsh-xworkmate-account'
     const space = {
       id: 'default-workspace',
       name: '默认工作空间',
@@ -48,6 +50,7 @@ test('generateSpaceProfile mounts @ai-workspace-lab/xworkmate-ui in normal mode,
       space,
       mainHome,
       xworkmateUiRoot,
+      xworkmateAccountRoot,
       createSnapshot: false,
     })
     const pkgPath = join(res.profileDir, 'package.json')
@@ -57,6 +60,8 @@ test('generateSpaceProfile mounts @ai-workspace-lab/xworkmate-ui in normal mode,
       pkg.dependencies['@ai-workspace-lab/xworkmate-ui'],
       `link:${realpathSync.native(xworkmateUiRoot).replace(/\\/g, '/')}`,
     )
+    assert.ok(pkg.dsh.profile.bundles.includes(accountBundle))
+    assert.equal(realpathSync.native(join(res.profileDir, 'node_modules', accountBundle)), realpathSync.native(xworkmateAccountRoot))
     const linkPath = join(res.profileDir, 'node_modules', '@ai-workspace-lab', 'xworkmate-ui')
     assert.ok(lstatSync(linkPath).isSymbolicLink())
     assert.equal(realpathSync.native(linkPath), realpathSync.native(xworkmateUiRoot))
@@ -70,12 +75,16 @@ test('generateSpaceProfile mounts @ai-workspace-lab/xworkmate-ui in normal mode,
       space,
       mainHome,
       xworkmateUiRoot,
+      xworkmateAccountRoot,
       safeMode: true,
       createSnapshot: false,
     })
     const safePkg = JSON.parse(readFileSync(join(safeRes.profileDir, 'package.json'), 'utf8'))
     assert.equal(safePkg.dsh.profile.bundles.includes('@ai-workspace-lab/xworkmate-ui'), false)
     assert.equal(safePkg.dependencies['@ai-workspace-lab/xworkmate-ui'], undefined)
+
+    assert.equal(safePkg.dsh.profile.bundles.includes(accountBundle), false)
+    assert.equal(safePkg.dependencies[accountBundle], undefined)
 
     // 3. Tenant link: guard remains strictly enforced for user-supplied exclusivePlugins
     assert.throws(
