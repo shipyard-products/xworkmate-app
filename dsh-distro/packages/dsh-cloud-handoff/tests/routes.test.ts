@@ -484,4 +484,89 @@ describe('applyCloudHandoffRoutes', () => {
 
     dispose()
   })
+
+  it('forwards mergeStrategy on /handoff and hydrateLocal on /pull and /resume-local', async () => {
+    const seen: Array<{ method: string; params?: Record<string, unknown> }> = []
+    let pushCalls = 0
+    const { routes, dispose } = createRouteHarness({
+      verifyDesktop: true,
+      invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+        seen.push({ method, params })
+        if (method === 'xworkmate.sync.session.push') {
+          pushCalls += 1
+          if (pushCalls === 1) {
+            throw Object.assign(new Error('sync_conflict: server revision is 4'), { statusCode: 409, errorCode: 'sync_conflict' })
+          }
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId: 'sess-fwd-1',
+            revision: 5,
+            lastSeq: 1,
+            updatedAt: '2026-12-31T06:40:00Z',
+          } as T
+        }
+        if (method === 'xworkmate.sync.session.pull') {
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId: 'sess-fwd-1',
+            title: 'Fwd',
+            revision: 4,
+            lastSeq: 1,
+            updatedAt: '2026-12-31T06:39:00Z',
+            truncated: false,
+            metadata: {},
+            events: [{ seq: 1, type: 'message', role: 'user', content: 'hi' }],
+          } as T
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      },
+    })
+
+    const handoffRes = makeRes()
+    await routes.get('/api/cloud-handoff/handoff')!(
+      makeReq({
+        method: 'POST',
+        url: '/api/cloud-handoff/handoff',
+        body: {
+          sessionId: 'sess-fwd-1',
+          mergeStrategy: 'pull-and-push',
+          includeWorkspace: false,
+          includeMemory: false,
+          skipEnvPreflight: true,
+        },
+      }),
+      handoffRes.res,
+    )
+    expect(handoffRes.getStatus()).toBe(200)
+    expect(handoffRes.getJson()).toMatchObject({ ok: true, mergedFromCloud: true, record: { revision: 5 } })
+
+    const pullRes = makeRes()
+    await routes.get('/api/cloud-handoff/pull')!(
+      makeReq({
+        method: 'POST',
+        url: '/api/cloud-handoff/pull',
+        body: { sessionId: 'sess-fwd-1', full: true, hydrateLocal: false },
+      }),
+      pullRes.res,
+    )
+    expect(pullRes.getStatus()).toBe(200)
+    expect(pullRes.getJson().materialized).toBeUndefined()
+
+    const resumeRes = makeRes()
+    await routes.get('/api/cloud-handoff/resume-local')!(
+      makeReq({
+        method: 'POST',
+        url: '/api/cloud-handoff/resume-local',
+        body: { sessionId: 'sess-fwd-1', hydrateLocal: false },
+      }),
+      resumeRes.res,
+    )
+    expect(resumeRes.getStatus()).toBe(200)
+    expect(resumeRes.getJson().materialized).toBeUndefined()
+    expect(seen.some((s) => s.method === 'xworkmate.sync.session.pull')).toBe(true)
+
+    dispose()
+  })
 })

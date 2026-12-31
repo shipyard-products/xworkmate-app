@@ -1,6 +1,6 @@
 import type React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   CloudHandoffEnvironmentRow,
   CloudHandoffHeaderAction,
@@ -10,6 +10,8 @@ import {
   INITIAL_HANDOFF_STATUS,
   apply,
   createHandoffStore,
+  formatMaterializationHint,
+  maybeAutoHydrateFromUrl,
   type CloudHandoffClientTransport,
 } from '../src/client.js'
 import type {
@@ -332,8 +334,115 @@ describe('dsh-cloud-handoff client UI & slots', () => {
     expect(panelHtml).toContain('Cloud Handoff')
     expect(panelHtml).toContain('Connected')
     expect(panelHtml).toContain('Send follow-up to cloud relay session...')
-    expect(panelHtml).toContain('Pull Local')
+    expect(panelHtml).toContain('Pull / Resume')
     expect(panelHtml).toContain('Open Cloud')
     expect(panelHtml).not.toMatch(/[\u4e00-\u9fff]/)
+  })
+
+  it('shows compact signed-out header pill without error overflow and exposes merge + force buttons on conflict', () => {
+    const disconnectedHtml = renderToStaticMarkup(
+      <CloudHandoffHeaderAction
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={{ ...LOCAL_STATUS, connected: false }}
+      />,
+    )
+    expect(disconnectedHtml).toContain('未登录账号')
+    expect(disconnectedHtml).not.toContain('Managed bridge is disconnected')
+
+    const enLocale = {
+      getSnapshot: () => ({ active: 'en' }),
+      subscribe: () => () => undefined,
+    }
+    const enDisconnectedHtml = renderToStaticMarkup(
+      <CloudHandoffHeaderAction
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={{ ...LOCAL_STATUS, connected: false }}
+        locale={enLocale}
+      />,
+    )
+    expect(enDisconnectedHtml).toContain('Sign in')
+
+    const conflictHtml = renderToStaticMarkup(
+      <CloudHandoffPanel
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={RELAY_STATUS}
+        initialSessions={REMOTE_SESSIONS}
+        initialError="sync_conflict: server revision is 5"
+        initialConflictRevision={5}
+      />,
+    )
+    expect(conflictHtml).toContain('cloud-handoff-merge-btn')
+    expect(conflictHtml).toContain('拉取云端增量并同步')
+    expect(conflictHtml).toContain('cloud-handoff-force-btn')
+    expect(conflictHtml).toContain('强制覆盖云端版本')
+  })
+
+  it('maybeAutoHydrateFromUrl pulls full session once, updates store, refreshes sessions, and opens drawer', async () => {
+    const store = createHandoffStore(LOCAL_STATUS)
+    const pullSpy = vi.fn(async () => ({
+      ok: true as const,
+      sessionId: 'sess-url-1',
+      title: 'URL Session',
+      tenantId: 'tenant-alpha',
+      revision: 2,
+      lastSeq: 4,
+      updatedAt: '2026-12-31T06:50:00Z',
+      truncated: false,
+      metadata: {},
+      events: [],
+      record: {
+        sessionId: 'sess-url-1',
+        title: 'URL Session',
+        mode: 'cloud-relay' as const,
+        revision: 2,
+        lastSeq: 4,
+        updatedAt: '2026-12-31T06:50:00Z',
+        sourceEdition: 'cloud-web' as const,
+        cloudUrl: 'https://xworkmate-cloud.svc.plus/?handoffSession=sess-url-1',
+        lastSyncedAtMs: 1_766_934_000_000,
+      },
+      materialized: {
+        action: 'created' as const,
+        target: 'persisted-session' as const,
+        sessionId: 'sess-url-1',
+        appendedCount: 4,
+        totalSeq: 4,
+      },
+    }))
+    const onOpenDrawer = vi.fn()
+    const onSessionsMutated = vi.fn()
+    const handledSet = new Set<string>()
+    const transport: CloudHandoffClientTransport = { ...noopTransport, pull: pullSpy }
+
+    const first = await maybeAutoHydrateFromUrl({
+      transport,
+      store,
+      onOpenDrawer,
+      onSessionsMutated,
+      handoffParam: 'sess-url-1',
+      handledSet,
+    })
+    const second = await maybeAutoHydrateFromUrl({
+      transport,
+      store,
+      onOpenDrawer,
+      onSessionsMutated,
+      handoffParam: 'sess-url-1',
+      handledSet,
+    })
+
+    expect(first?.sessionId).toBe('sess-url-1')
+    expect(second).toBeNull()
+    expect(pullSpy).toHaveBeenCalledTimes(1)
+    expect(pullSpy).toHaveBeenCalledWith({ sessionId: 'sess-url-1', full: true, hydrateLocal: true })
+    expect(onSessionsMutated).toHaveBeenCalledTimes(1)
+    expect(onOpenDrawer).toHaveBeenCalledWith('sess-url-1')
+    expect(store.getSnapshot().status.sessions.some((s) => s.sessionId === 'sess-url-1')).toBe(true)
+
+    expect(formatMaterializationHint(first?.materialized, true)).toContain('无重复会话')
+    expect(formatMaterializationHint(first?.materialized, false)).toContain('no duplicate')
   })
 })

@@ -580,4 +580,256 @@ describe('CloudHandoffService', () => {
     expect(errRes.envPreflight?.warning).not.toContain('bridge_tok_super_secret_xyz')
     await ctx4.fiber.dispose()
   })
+
+  it('supports alternating Desktop <-> Cloud-Web relay on exact same sessionId with zero duplicates', async () => {
+    // Shared in-memory mock xworkmate-bridge store
+    const bridgeStore = new Map<string, {
+      sessionId: string
+      title: string
+      revision: number
+      lastSeq: number
+      metadata: Record<string, unknown>
+      events: Array<{ seq: number; type?: string; role?: string; content?: unknown; payload?: Record<string, unknown>; createdAt?: string }>
+    }>()
+
+    const makeBridgeAccount = (edition: 'desktop' | 'cloud-web') => createMockAccount({
+      edition,
+      invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+        if (method === 'xworkmate.sync.session.push') {
+          const sessionId = String(params?.sessionId)
+          const existing = bridgeStore.get(sessionId)
+          const expected = params?.expectedRevision as number | undefined
+          if (expected !== undefined && (existing?.revision ?? 0) !== expected) {
+            throw Object.assign(
+              new Error(`sync_conflict: server revision is ${existing?.revision ?? 0}`),
+              { statusCode: 409, errorCode: 'sync_conflict' },
+            )
+          }
+          const events = (params?.events as typeof bridgeStore extends Map<string, infer V> ? V['events'] : never) ?? []
+          const next = {
+            sessionId,
+            title: String(params?.title ?? sessionId),
+            revision: (existing?.revision ?? 0) + 1,
+            lastSeq: events.length,
+            metadata: (params?.metadata as Record<string, unknown>) ?? {},
+            events: [...events],
+          }
+          bridgeStore.set(sessionId, next)
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId,
+            revision: next.revision,
+            lastSeq: next.lastSeq,
+            updatedAt: '2026-12-31T06:30:00.000Z',
+          } as T
+        }
+        if (method === 'xworkmate.sync.session.pull') {
+          const sessionId = String(params?.sessionId)
+          const afterSeq = Number(params?.afterSeq ?? 0)
+          const stored = bridgeStore.get(sessionId)
+          if (!stored) {
+            throw Object.assign(new Error('not found'), { statusCode: 404, errorCode: 'not_found' })
+          }
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId,
+            title: stored.title,
+            revision: stored.revision,
+            lastSeq: stored.lastSeq,
+            updatedAt: '2026-12-31T06:30:00.000Z',
+            truncated: false,
+            metadata: stored.metadata,
+            events: stored.events.filter((ev) => ev.seq > afterSeq),
+          } as T
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      },
+    })
+
+    const makePersistHost = (initial?: Map<string, { header: Record<string, unknown>; events: Array<Record<string, unknown>> }>) => {
+      const persisted = initial ?? new Map<string, { header: Record<string, unknown>; events: Array<Record<string, unknown>> }>()
+      const ctx = new Context()
+      const origGet = ctx.get.bind(ctx)
+      ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) => {
+        if (key === 'sessionPersistence') {
+          return {
+            formatVersion: 4,
+            open: async (id: string) => {
+              const entry = persisted.get(id)
+              if (!entry) throw new Error('not found')
+              return {
+                header: entry.header,
+                read: async (offset = 0) => ({ events: entry.events.slice(offset) }),
+                append: async (batch: Array<Record<string, unknown>>) => {
+                  entry.events.push(...batch)
+                },
+                flush: async () => undefined,
+                close: async () => undefined,
+              }
+            },
+            create: async (header: Record<string, unknown>) => {
+              const id = String(header.id)
+              const entry = { header: { ...header }, events: [] as Array<Record<string, unknown>> }
+              persisted.set(id, entry)
+              return {
+                header: entry.header,
+                read: async (offset = 0) => ({ events: entry.events.slice(offset) }),
+                append: async (batch: Array<Record<string, unknown>>) => {
+                  entry.events.push(...batch)
+                },
+                flush: async () => undefined,
+                close: async () => undefined,
+              }
+            },
+          }
+        }
+        return origGet(key as never)
+      }
+      return { ctx, persisted }
+    }
+
+    const mkUser = (seq: number, text: string) => ({
+      type: 'user/message',
+      seq,
+      time: 1_766_934_000_000 + seq * 1000,
+      surfaceOp: 'append',
+      data: { id: `u-${seq}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] },
+    })
+    const mkAsst = (seq: number, text: string) => ({
+      type: 'assistant/message',
+      seq,
+      time: 1_766_934_000_000 + seq * 1000,
+      surfaceOp: 'append',
+      data: {
+        turn: seq,
+        step: 1,
+        stream: [],
+        message: {
+          id: `a-${seq}`,
+          role: 'assistant',
+          source: { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' },
+          content: [{ type: 'text', text }],
+        },
+      },
+    })
+
+    const sessionId = 'sess-alt-01'
+    const desktop = makePersistHost(new Map([
+      [sessionId, {
+        header: { version: 4, id: sessionId, createdAt: 1_766_934_000_000, isSeeded: false, delegationDepth: 0 },
+        events: [mkUser(0, 'd1'), mkAsst(1, 'd2'), mkUser(2, 'd3')],
+      }],
+    ]))
+    const cloud = makePersistHost()
+    const desktopSvc = new CloudHandoffService(desktop.ctx, {}, { accountService: makeBridgeAccount('desktop').account, inMemoryOnly: true })
+    const cloudSvc = new CloudHandoffService(cloud.ctx, {}, { accountService: makeBridgeAccount('cloud-web').account, inMemoryOnly: true })
+
+    // 1) Desktop -> Cloud (rev 1, 3 events)
+    const p1 = await desktopSvc.handoffToCloud({ sessionId, includeWorkspace: false, includeMemory: false, skipEnvPreflight: true })
+    expect(p1.record.revision).toBe(1)
+    expect(p1.record.lastSeq).toBe(3)
+
+    // 2) Cloud pulls & creates exact same sessionId (3 events)
+    const cPull1 = await cloudSvc.pullSession({ sessionId })
+    expect(cPull1.materialized).toMatchObject({ action: 'created', sessionId, appendedCount: 3, totalSeq: 3 })
+    expect([...cloud.persisted.keys()]).toEqual([sessionId])
+
+    // 3) Cloud appends 2 turns and pushes (rev 2, 5 events)
+    cloud.persisted.get(sessionId)!.events.push(mkAsst(3, 'c4'), mkUser(4, 'c5'))
+    const p2 = await cloudSvc.handoffToCloud({ sessionId, includeWorkspace: false, includeMemory: false, skipEnvPreflight: true })
+    expect(p2.record.revision).toBe(2)
+    expect(p2.record.lastSeq).toBe(5)
+
+    // 4) Desktop resumes locally: pulls ONLY the 2 new turns and appends in place (5 total, 0 duplicates!)
+    const dResume1 = await desktopSvc.resumeLocal({ sessionId })
+    expect(dResume1.events.map((e) => e.seq)).toEqual([4, 5])
+    expect(dResume1.materialized).toMatchObject({ action: 'appended', sessionId, appendedCount: 2, totalSeq: 5 })
+    expect([...desktop.persisted.keys()]).toEqual([sessionId])
+    expect(desktop.persisted.get(sessionId)!.events).toHaveLength(5)
+
+    // 5) Desktop appends 2 more turns and pushes (rev 3, 7 events)
+    desktop.persisted.get(sessionId)!.events.push(mkAsst(5, 'd6'), mkUser(6, 'd7'))
+    const p3 = await desktopSvc.handoffToCloud({ sessionId, includeWorkspace: false, includeMemory: false, skipEnvPreflight: true })
+    expect(p3.record.revision).toBe(3)
+    expect(p3.record.lastSeq).toBe(7)
+
+    // 6) Cloud pulls ONLY the 2 new turns and appends in place (7 total, 0 duplicates!)
+    const cPull2 = await cloudSvc.pullSession({ sessionId })
+    expect(cPull2.events.map((e) => e.seq)).toEqual([6, 7])
+    expect(cPull2.materialized).toMatchObject({ action: 'appended', sessionId, appendedCount: 2, totalSeq: 7 })
+    expect([...cloud.persisted.keys()]).toEqual([sessionId])
+    expect(cloud.persisted.get(sessionId)!.events).toHaveLength(7)
+
+    await desktop.ctx.fiber.dispose()
+    await cloud.ctx.fiber.dispose()
+  })
+
+  it('handoffToCloud with mergeStrategy pull-and-push recovers cleanly from 409 sync_conflict', async () => {
+    const bridgeEvents = [
+      { seq: 1, type: 'message', role: 'user', content: 'base' },
+      { seq: 2, type: 'message', role: 'assistant', content: 'cloud update' },
+    ]
+    let pushAttempt = 0
+    const { account } = createMockAccount({
+      invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+        if (method === 'xworkmate.sync.session.push') {
+          pushAttempt += 1
+          if (pushAttempt === 1) {
+            return { ok: true, tenantId: 'tenant-alpha', sessionId: 'sess-merge-1', revision: 1, lastSeq: 1, updatedAt: '2026-12-31T06:00:00Z' } as T
+          }
+          if (pushAttempt === 2) {
+            throw Object.assign(new Error('sync_conflict: server revision is 2'), { statusCode: 409, errorCode: 'sync_conflict' })
+          }
+          expect(params?.expectedRevision).toBe(2)
+          expect((params?.events as Array<{ seq: number }>).map((e) => e.seq)).toEqual([1, 2, 3])
+          return { ok: true, tenantId: 'tenant-alpha', sessionId: 'sess-merge-1', revision: 3, lastSeq: 3, updatedAt: '2026-12-31T06:05:00Z' } as T
+        }
+        if (method === 'xworkmate.sync.session.pull') {
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId: 'sess-merge-1',
+            title: 'Merge Session',
+            revision: 2,
+            lastSeq: 2,
+            updatedAt: '2026-12-31T06:02:00Z',
+            truncated: false,
+            metadata: {},
+            events: bridgeEvents,
+          } as T
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      },
+    })
+
+    const ctx = new Context()
+    const svc = new CloudHandoffService(ctx, {}, { accountService: account, inMemoryOnly: true })
+    await svc.handoffToCloud({
+      sessionId: 'sess-merge-1',
+      events: [{ seq: 1, type: 'message', role: 'user', content: 'base' }],
+      includeWorkspace: false,
+      includeMemory: false,
+      skipEnvPreflight: true,
+    })
+
+    const merged = await svc.handoffToCloud({
+      sessionId: 'sess-merge-1',
+      events: [
+        { seq: 1, type: 'message', role: 'user', content: 'base' },
+        { seq: 3, type: 'message', role: 'user', content: 'local extra' },
+      ],
+      mergeStrategy: 'pull-and-push',
+      includeWorkspace: false,
+      includeMemory: false,
+      skipEnvPreflight: true,
+    })
+
+    expect(merged.ok).toBe(true)
+    expect(merged.mergedFromCloud).toBe(true)
+    expect(merged.record.revision).toBe(3)
+    expect(merged.record.lastSeq).toBe(3)
+    await ctx.fiber.dispose()
+  })
 })
