@@ -10,6 +10,9 @@
 - id: ui-settings-account
   disabled: true
 
+- id: ui-account-notifications
+  disabled: true
+
 - insert:
     - id: svcplus-account
       name: "@ai-workspace-lab/dsh-xworkmate-account"

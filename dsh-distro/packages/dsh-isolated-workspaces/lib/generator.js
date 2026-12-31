@@ -390,8 +390,10 @@ function dataEntries(root) {
 
 const XWORKMATE_UI_BUNDLE = '@ai-workspace-lab/xworkmate-ui'
 
-function resolveXworkmateUiRoot(overrideRoot) {
-  const candidate = overrideRoot || path.resolve(PLUGIN_ROOT, '..', 'xworkmate-ui')
+const XWORKMATE_ACCOUNT_BUNDLE = '@ai-workspace-lab/dsh-xworkmate-account'
+
+function resolveBundledPluginRoot(bundle, overrideRoot) {
+  const candidate = overrideRoot || path.resolve(PLUGIN_ROOT, '..', bundle.split('/').at(-1))
   const pkgPath = path.join(candidate, 'package.json')
   if (
     !fs.existsSync(pkgPath)
@@ -401,7 +403,7 @@ function resolveXworkmateUiRoot(overrideRoot) {
     return null
   }
   const pkg = readJsonSafe(pkgPath, null)
-  if (pkg?.name !== XWORKMATE_UI_BUNDLE) return null
+  if (pkg?.name !== bundle) return null
   try {
     return fs.realpathSync.native(candidate)
   } catch {
@@ -410,7 +412,7 @@ function resolveXworkmateUiRoot(overrideRoot) {
 }
 
 function shareable(id) {
-  return validPluginName(id) && !id.includes('..') && !id.endsWith('.') && !BRIDGE_MANAGED_PLUGINS.has(id) && !['dsh-workspaces','dsh-isolated-workspaces',XWORKMATE_UI_BUNDLE].includes(id)
+  return validPluginName(id) && !id.includes('..') && !id.endsWith('.') && !BRIDGE_MANAGED_PLUGINS.has(id) && !['dsh-workspaces','dsh-isolated-workspaces',XWORKMATE_UI_BUNDLE,XWORKMATE_ACCOUNT_BUNDLE].includes(id)
 }
 
 export function inspectPluginSharing({mainHome,spaceHome,sharedPluginData=[]}) {
@@ -1379,7 +1381,7 @@ export function applyTemplateAppSettings({ mainHome, spaceId, appSettings, tenan
             isPoolSpec(ep.spec) || Object.hasOwn(curPkg.dshPoolPlugins || {}, pName.toLowerCase())) continue
         if (!validPluginName(pName) || CORE_WEB_BUNDLES.includes(pName) || DEFAULT_OPEN_OFFICIAL_BUNDLES.includes(pName)
           || DESKTOP_ONLY_BUNDLES.has(pName) || pName === 'dsh-isolated-workspaces' || pName === 'dsh-workspaces'
-          || pName === XWORKMATE_UI_BUNDLE) continue
+          || pName === XWORKMATE_UI_BUNDLE || pName === XWORKMATE_ACCOUNT_BUNDLE) continue
         if (ep.spec && typeof ep.spec === 'string') {
           curPkg.dependencies[pName] = ep.spec
           if (!tenantScope?.enforceRoot && ep.spec.trim().toLowerCase().startsWith('link:')) {
@@ -1459,6 +1461,7 @@ export function readSpaceExclusivePlugins({ mainHome, spaceId }) {
     'dsh-isolated-workspaces',
     'dsh-workspaces',
     XWORKMATE_UI_BUNDLE,
+    XWORKMATE_ACCOUNT_BUNDLE,
   ])
 
   const allNames = new Set([...Object.keys(deps), ...bundles])
@@ -3483,10 +3486,18 @@ export function generateSpaceProfile(opts) {
   bundles.push('dsh-isolated-workspaces')
 
   // 非安全模式下自动挂载宿主同级 @ai-workspace-lab/xworkmate-ui，确保子空间保持 XWorkmate 品牌与主题
-  const xworkmateUiRoot = !safeMode ? resolveXworkmateUiRoot(opts.xworkmateUiRoot) : null
-  if (xworkmateUiRoot) {
-    dependencies[XWORKMATE_UI_BUNDLE] = `link:${xworkmateUiRoot.replace(/\\/g, '/')}`
-    bundles.push(XWORKMATE_UI_BUNDLE)
+  const bundledPlugins = new Map()
+  if (!safeMode) {
+    for (const [bundle, overrideRoot] of [
+      [XWORKMATE_UI_BUNDLE, opts.xworkmateUiRoot],
+      [XWORKMATE_ACCOUNT_BUNDLE, opts.xworkmateAccountRoot],
+    ]) {
+      const root = resolveBundledPluginRoot(bundle, overrideRoot)
+      if (!root) continue
+      bundledPlugins.set(bundle, root)
+      dependencies[bundle] = `link:${root.replace(/\\/g, '/')}`
+      bundles.push(bundle)
+    }
   }
 
   const managedBundles = [...bundles]
@@ -3609,15 +3620,10 @@ export function generateSpaceProfile(opts) {
     throw new Error(`无法在空间 profile 建立 dsh-isolated-workspaces junction 联接: ${err?.message || err}`, { cause: err })
   }
 
-  if (xworkmateUiRoot) {
-    const brandScopeDir = path.join(nodeModulesDir, '@ai-workspace-lab')
-    const brandModuleLink = path.join(brandScopeDir, 'xworkmate-ui')
-    try {
-      ensureDir(brandScopeDir)
-      ensureSelfLink(brandModuleLink, xworkmateUiRoot)
-    } catch (err) {
-      throw new Error(`无法在空间 profile 建立 ${XWORKMATE_UI_BUNDLE} junction 联接: ${err?.message || err}`, { cause: err })
-    }
+  for (const [bundle, root] of bundledPlugins) {
+    const moduleLink = path.join(nodeModulesDir, ...bundle.split('/'))
+    ensureDir(path.dirname(moduleLink))
+    ensureSelfLink(moduleLink, root)
   }
 
   // 清理已移除插件在空间 node_modules 与 isolated-plugins 中残留的联接或副本（仅摘除链接本身，绝不穿透删除源目录）
@@ -3640,7 +3646,7 @@ export function generateSpaceProfile(opts) {
   const mainNodeModules = path.join(mainProfileDir, 'node_modules')
   const physicalCopyPlugins = []
   for (const pkgName of bundles) {
-    if (localPlugins.has(pkgName)) continue
+    if (localPlugins.has(pkgName) || bundledPlugins.has(pkgName)) continue
     if (!validPluginName(pkgName) || pkgName.startsWith('@deepseek-ai/') || pkgName === 'dsh-isolated-workspaces' || pkgName === 'dsh-workspaces' || pkgName === XWORKMATE_UI_BUNDLE) continue
     const srcPkgDir = path.join(mainNodeModules, ...pkgName.split('/'))
     const destPkgDir = path.join(nodeModulesDir, ...pkgName.split('/'))
