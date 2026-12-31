@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { errorText, bindLocale, useChinese } from './locale.js'
+import { useMemo, useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   DEFAULT_XCONNECT_CONTROLLER_URL,
@@ -77,7 +78,8 @@ export function XConnectOneSettingsPanel({
   transport,
   initialStatus,
 }: XConnectOneSettingsPanelProps) {
-  const client = transport ?? createHttpXConnectOneTransport()
+  const zh = useChinese()
+  const client = useMemo(() => transport ?? createHttpXConnectOneTransport(), [transport])
   const [status, setStatus] = useState<XConnectOneStatus | null>(initialStatus ?? null)
   const [controllerUrl, setControllerUrl] = useState(
     initialStatus?.controllerUrl ?? DEFAULT_XCONNECT_CONTROLLER_URL,
@@ -158,30 +160,30 @@ export function XConnectOneSettingsPanel({
       data-user-toggleable="true"
     >
       <header>
-        <h3>XConnect-One 远程互联</h3>
+        <h3>{zh ? 'XConnect-One 远程互联' : 'XConnect-One remote access'}</h3>
         <p>
-          配置控制面和 Gateway，连接远程设备。
+          {zh ? '配置控制面和 Gateway，连接远程设备。' : 'Configure the controller and gateway to connect remote devices.'}
         </p>
       </header>
 
       <div className="xw-xconnect-controls">
-        <span role="status">{status ? (status.enabled ? (status.connected ? '已连接' : '已启用（待连接）') : '已停用') : '加载中...'}</span>
+        <span role="status">{status ? (status.enabled ? (status.connected ? (zh ? '已连接' : 'Connected') : (zh ? '已启用（待连接）' : 'Enabled (waiting for connection)')) : (zh ? '已停用' : 'Disabled')) : (zh ? '加载中...' : 'Loading…')}</span>
         <button
           type="button"
           data-testid="xconnect-one-toggle"
           role="switch"
-          aria-label="启用 XConnect-One"
+          aria-label={zh ? '启用 XConnect-One' : 'Enable XConnect-One'}
           aria-checked={status?.enabled ?? false}
           disabled={busy || !status}
           onClick={() => void handleToggle()}
         >
-          {status?.enabled ? '关闭插件' : '启用插件'}
+          {status?.enabled ? (zh ? '关闭插件' : 'Disable plugin') : (zh ? '启用插件' : 'Enable plugin')}
         </button>
       </div>
 
       <form onSubmit={(e) => void handleSave(e)}>
         <label>
-          控制面（accounts.svc.plus）
+          {zh ? '控制面（accounts.svc.plus）' : 'Controller (accounts.svc.plus)'}
           <input
             type="url"
             value={controllerUrl}
@@ -190,7 +192,7 @@ export function XConnectOneSettingsPanel({
           />
         </label>
         <label>
-          Gateway 地址
+          {zh ? 'Gateway 地址' : 'Gateway URL'}
           <input
             type="url"
             value={gatewayUrl}
@@ -198,21 +200,22 @@ export function XConnectOneSettingsPanel({
             placeholder="https://ph-xconnect-gateway-01.svc.plus"
           />
         </label>
-        <button type="submit" disabled={busy}>保存配置</button>
+        <button type="submit" disabled={busy}>{zh ? '保存配置' : 'Save settings'}</button>
         <button type="button" disabled={busy} onClick={() => void handleDiagnose()}>
-          运行诊断
+          {zh ? '运行诊断' : 'Run diagnostics'}
         </button>
       </form>
 
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p role="alert">{errorText(error, zh)}</p> : null}
       {diag ? <pre>{diag.summary}: {diag.details}</pre> : null}
     </section>
   )
 }
 
-export const inject = ['slots']
+export const inject = ['slots', 'locale']
 
 export function apply(ctx: Context): void {
+  bindLocale(ctx)
   const slots = (ctx as unknown as {
     slots?: {
       inject: (name: string, cb: () => () => void) => () => void
@@ -233,7 +236,7 @@ export function apply(ctx: Context): void {
       },
       () => (
         <details className="xw-connector-option" name="xworkmate-connectors">
-          <summary>XConnect-One <span>内置</span></summary>
+          <summary>XConnect-One <span>{useChinese() ? '内置' : 'Built in'}</span></summary>
           <XConnectOneSettingsPanel />
         </details>
       ),
