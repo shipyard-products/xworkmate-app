@@ -457,12 +457,12 @@ window.__ModuleLoader__.load({
             usageData: usageData,
             reload: reload,
           }) : null,
-          !isTenantReadOnly && snapshot && activeTab === 'litellm' ? h(LiteLLMTab, { snapshot: snapshot, reload: reload, roleInfo: roleInfo }) : null,
+          !isTenantReadOnly && snapshot && activeTab === 'litellm' ? h(LiteLLMTab, { snapshot: snapshot, reload: reload, roleInfo: roleInfo, tr: tr }) : null,
           !isTenantReadOnly && snapshot && tabGate(snapshot, activeTab) ? h(GatewayGate, {
             mode: tabGate(snapshot, activeTab),
             onOpen: function () { setTab('litellm') },
           }) : null,
-          !isTenantReadOnly && snapshot && activeTab === 'models' && !tabGate(snapshot, activeTab) ? h(ModelsTab, { snapshot: snapshot, reload: reload }) : null,
+          !isTenantReadOnly && snapshot && activeTab === 'models' && !tabGate(snapshot, activeTab) ? h(ModelsTab, { snapshot: snapshot, reload: reload, tr: tr }) : null,
           !isTenantReadOnly && snapshot && activeTab === 'mcp' && !tabGate(snapshot, activeTab) ? h(McpTab, { snapshot: snapshot, reload: reload }) : null,
           !isTenantReadOnly && snapshot && activeTab === 'skills' && !tabGate(snapshot, activeTab) ? h(SkillTab, { snapshot: snapshot, reload: reload }) : null,
           !isTenantReadOnly && snapshot && activeTab === 'spend' && !tabGate(snapshot, activeTab) ? h(SpendTab, { snapshot: snapshot, tr: tr }) : null))
@@ -492,7 +492,7 @@ window.__ModuleLoader__.load({
 
       var banner = h('div', { className: 'urc-banner', role: 'status' },
         h('div', { className: 'urc-name' }, tr('只读租户模式（', 'Read-only tenant mode (') + email + tr('）', ')')),
-        h('p', { className: 'urc-desc' }, tr('仅允许只读查看 LiteLLM 网关状态、模型目录、已接入 MCP、可用技能及个人消耗/配额；修改与密钥同步需 admin / operator 角色。', 'You can view resources and your own usage and limits. Only administrators and operators can change settings or sync keys.')))
+        h('p', { className: 'urc-desc' }, tr('平台网关与 MCP 配置仅限 admin / operator 修改；下方 Vault KV 可安全管理你本人隔离路径下的专属外部 API Key（不回显明文）。', 'Platform gateway and MCP settings are managed by admins. You can safely manage your own isolated Vault KV API key names below (plaintext is never returned).')))
 
       if (activeTab === 'litellm') {
         return h('div', null,
@@ -527,7 +527,8 @@ window.__ModuleLoader__.load({
               gw && gw.syncedAt ? h('div', { className: 'urc-attr' },
                 h('dt', null, tr('最近同步时间', 'Last synced')),
                 h('dd', null, gw.syncedAt)) : null),
-            h('p', { className: 'urc-foot' }, tr('出于多租户安全隔离，普通租户不展示 Virtual Key 与 Vault KV 外部 API Key 写入面板。', 'Virtual Key and Vault API key settings are restricted to administrators and operators.'))))
+            h('p', { className: 'urc-foot' }, tr('平台公共 Virtual Key 对普通租户隐藏；以下仅同步你个人隔离路径下的专属 API Key。', 'The shared platform Virtual Key is hidden for tenants; use the card below for your own isolated Vault KV keys.')),
+            h(VaultApiKeySyncCard, { roleInfo: props.roleInfo, tr: tr, isTenant: true })))
       }
 
       if (activeTab === 'models') {
@@ -560,8 +561,8 @@ window.__ModuleLoader__.load({
               : filteredModels.map(function (model) {
                   var tags = []
                   if (model.ownedBy) tags.push(model.ownedBy)
-                  if (model.contextWindow) tags.push('ctx ' + number(model.contextWindow))
-                  if (model.maxTokens) tags.push('max ' + number(model.maxTokens))
+                  if (model.contextWindow) tags.push('ctx ' + Number(model.contextWindow).toLocaleString())
+                  if (model.maxTokens) tags.push('max ' + Number(model.maxTokens).toLocaleString())
                   if (model.supportsReasoning) tags.push('reasoning')
                   if (Array.isArray(model.input) && model.input.length) tags.push(model.input.join('/'))
                   return h('div', { key: model.id, className: 'urc-row' },
@@ -798,19 +799,38 @@ window.__ModuleLoader__.load({
             },
           }, '取消') : null) : null,
         yaml ? h('pre', { className: 'urc-pre' }, yaml) : null,
-        h(VaultApiKeySyncCard, { roleInfo: props.roleInfo }))
+        h(VaultApiKeySyncCard, { roleInfo: props.roleInfo, tr: props.tr }))
     }
 
+    function requestVault(op, payload) {
+      var body = Object.assign({ op: op }, payload || {})
+      return fetch(ROUTE + '/vault', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body),
+      }).then(function (res) {
+        return res.json().then(function (data) {
+          if (!res.ok || !data || data.ok === false) {
+            throw new Error((data && data.error) || ('HTTP ' + res.status))
+          }
+          return data
+        })
+      })
+    }
+
+    // Optional quick-fill presets; custom uppercase KEY_NAME entries remain accepted.
     var PRESET_VAULT_KEYS = [
       'LITELLM_API_KEY',
       'GEMINI_API_KEY',
-      'GOOGLE_AI_STUDIO_API_KEY',
+      'NVIDIA_API_KEY',
+      'OLLAMA_API_KEY',
       'OPENAI_API_KEY',
       'OPENROUTER_API_KEY',
-      'ANTHROPIC_API_KEY',
     ]
 
     function VaultApiKeySyncCard(props) {
+      var tr = props.tr || function (zh) { return zh }
+      var isTenant = Boolean(props.isTenant)
       var envState = React.useState('prod')
       var keyState = React.useState('LITELLM_API_KEY')
       var valState = React.useState('')
@@ -828,12 +848,12 @@ window.__ModuleLoader__.load({
       var busy = busyState[0]
       var note = noteState[0]
       var tone = toneState[0]
-      var email = (props.roleInfo && props.roleInfo.email) || 'admin@svc.plus'
+      var email = (props.roleInfo && props.roleInfo.email) || (isTenant ? tr('当前登录账号', 'Current account') : 'admin@svc.plus')
 
       function loadKeys(targetEnv) {
         var useEnv = targetEnv || env
         busyState[1]('list')
-        request('vault.list', { env: useEnv }).then(function (body) {
+        requestVault('vault.list', { env: useEnv }).then(function (body) {
           listState[1](Array.isArray(body.items) ? body.items : [])
           pathState[1](body.vaultPath || '')
           noteState[1]('')
@@ -851,14 +871,14 @@ window.__ModuleLoader__.load({
       function saveKey() {
         var normalized = String(keyName || '').trim().toUpperCase()
         if (!normalized || !String(value || '').trim()) {
-          noteState[1]('请填写键名和 API Key 值')
+          noteState[1](tr('请填写键名和 API Key 值', 'Enter both key name and API key value'))
           toneState[1]('')
           return
         }
         busyState[1]('put')
-        noteState[1]('正在同步写入 Vault KV…')
+        noteState[1](tr('正在同步写入 Vault KV…', 'Syncing to Vault KV…'))
         toneState[1]('busy')
-        request('vault.put', { env: env, key: normalized, value: value }).then(function (body) {
+        requestVault('vault.put', { env: env, key: normalized, value: value }).then(function (body) {
           valState[1]('')
           if (body && body.vaultPath) pathState[1](body.vaultPath)
           if (body && body.warning) {
@@ -868,7 +888,7 @@ window.__ModuleLoader__.load({
             noteState[1](body.notice)
             toneState[1]('ok')
           } else {
-            noteState[1]('已同步写入 ' + normalized + ' 到 Vault KV（' + env + '），前端不保留明文。')
+            noteState[1](tr('已同步写入 ', 'Synced ') + normalized + tr(' 到 Vault KV（', ' to Vault KV (') + env + tr('），前端不保留明文。', '); plaintext is not retained.'))
             toneState[1]('ok')
           }
           loadKeys(env)
@@ -880,8 +900,8 @@ window.__ModuleLoader__.load({
 
       function removeKey(name) {
         busyState[1]('del')
-        request('vault.delete', { env: env, key: name }).then(function () {
-          noteState[1]('已从 Vault KV（' + env + '）移除键 ' + name)
+        requestVault('vault.delete', { env: env, key: name }).then(function () {
+          noteState[1](tr('已从 Vault KV（', 'Removed from Vault KV (') + env + tr('）移除键 ', '): ') + name)
           toneState[1]('ok')
           loadKeys(env)
         }).catch(function (err) {
@@ -893,13 +913,16 @@ window.__ModuleLoader__.load({
       return h('div', { style: { marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--dsw-alias-border-l2,color-mix(in srgb,currentColor 12%,transparent))' }, 'data-testid': 'litellm-vault-sync-card' },
         h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
           h('div', null,
-            h('h2', { style: { margin: 0, fontSize: 15 } }, 'Vault KV 外部 API Key 同步'),
-            h('p', { className: 'urc-desc' }, '绑定当前管理员账号（' + email + '），按 env/tenant/account 隔离写入 Vault KV；仅回显键名与状态，严禁落盘或回显明文。')),
+            h('h2', { style: { margin: 0, fontSize: 15 } }, tr('Vault KV 外部 API Key 同步', 'Vault KV API Key Sync')),
+            h('p', { className: 'urc-desc' },
+              isTenant
+                ? tr('绑定当前账号（' + email + '），仅读写本人隔离路径下的专属非明文键名与状态，严禁落盘或回显明文。', 'Bound to your account (' + email + '). Strictly scoped to your isolated Vault KV path; plaintext is never persisted or returned.')
+                : tr('绑定当前账号（' + email + '），按 env/tenant/account 隔离写入 Vault KV；仅回显键名与状态，严禁落盘或回显明文。', 'Bound to your account (' + email + '), isolated by env/tenant/account in Vault KV. Only key names and status are returned.'))),
           h('div', { className: 'urc-tools' },
             h('select', {
               className: 'urc-field',
               style: { width: 92, height: 32 },
-              'aria-label': 'Vault 环境',
+              'aria-label': tr('Vault 环境', 'Vault environment'),
               value: env,
               disabled: !!busy,
               onChange: function (e) { envState[1](e.target.value) },
@@ -911,7 +934,7 @@ window.__ModuleLoader__.load({
               className: 'urc-button',
               disabled: !!busy,
               onClick: function () { loadKeys(env) },
-            }, '刷新键名'))),
+            }, tr('刷新键名', 'Refresh keys')))),
         vaultPath ? h('p', { className: 'urc-meta', style: { marginTop: 6 } }, vaultPath) : null,
         h(Banner, { text: note, tone: tone }),
         items.length > 0 ? h('div', { style: { marginTop: 8 } },
@@ -919,15 +942,15 @@ window.__ModuleLoader__.load({
             return h('div', { key: item.key, className: 'urc-row' },
               h('div', null,
                 h('div', { className: 'urc-name' }, item.key),
-                h('div', { className: 'urc-meta' }, (item.configured ? '已配置' : '未配置') + (item.updatedAt ? ' · ' + item.updatedAt : ''))),
+                h('div', { className: 'urc-meta' }, (item.configured ? tr('已配置', 'Configured') : tr('未配置', 'Not configured')) + (item.updatedAt ? ' · ' + item.updatedAt : ''))),
               h('div', { className: 'urc-tools' },
                 h('button', {
                   type: 'button',
                   className: 'urc-button urc-button-danger',
                   disabled: !!busy,
                   onClick: function () { removeKey(item.key) },
-                }, '移除')))
-          })) : h('p', { className: 'urc-empty' }, busy === 'list' ? '正在读取 Vault 键名…' : '当前环境下尚未同步外部 API Key。'),
+                }, tr('移除', 'Remove'))))
+          })) : h('p', { className: 'urc-empty' }, busy === 'list' ? tr('正在读取 Vault 键名…', 'Loading Vault key names…') : tr('当前环境下尚未同步外部 API Key。', 'No external API keys synced for this environment yet.')),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 } },
           PRESET_VAULT_KEYS.map(function (preset) {
             return h('button', {
@@ -942,8 +965,8 @@ window.__ModuleLoader__.load({
         h('div', { className: 'urc-vault-form', style: { display: 'grid', gridTemplateColumns: 'minmax(160px,1fr) minmax(200px,1.6fr) auto', gap: 8, marginTop: 8, alignItems: 'center' } },
           h('input', {
             className: 'urc-field',
-            'aria-label': 'API Key 键名',
-            placeholder: 'OPENAI_API_KEY',
+            'aria-label': tr('API Key 键名', 'API key name'),
+            placeholder: 'CUSTOM_OR_PRESET_KEY',
             value: keyName,
             disabled: !!busy,
             onChange: function (e) { keyState[1](e.target.value) },
@@ -952,8 +975,8 @@ window.__ModuleLoader__.load({
             className: 'urc-field',
             type: 'password',
             autoComplete: 'off',
-            'aria-label': 'API Key 值',
-            placeholder: '粘贴外部 API Key（提交后立即清空）',
+            'aria-label': tr('API Key 值', 'API key value'),
+            placeholder: tr('粘贴外部 API Key（提交后立即清空）', 'Paste API key (cleared immediately on submit)'),
             value: value,
             disabled: !!busy,
             onChange: function (e) { valState[1](e.target.value) },
@@ -963,7 +986,119 @@ window.__ModuleLoader__.load({
             className: 'urc-button urc-button-primary',
             disabled: !!busy || !String(keyName || '').trim() || !String(value || '').trim(),
             onClick: saveKey,
-          }, busy === 'put' ? '同步中…' : '同步写入 Vault KV')))
+          }, busy === 'put' ? tr('同步中…', 'Syncing…') : tr('同步写入 Vault KV', 'Sync to Vault KV'))))
+    }
+
+    function DirectProvidersSection(props) {
+      var tr = props.tr || function (zh) { return zh }
+      var providers = Array.isArray(props.providers) ? props.providers : []
+      var busyState = React.useState('')
+      var noteState = React.useState('')
+      var toneState = React.useState('')
+      var pickedMapState = React.useState({})
+      var busy = busyState[0]
+      var note = noteState[0]
+      var tone = toneState[0]
+      var pickedMap = pickedMapState[0]
+
+      function getPicked(provider) {
+        if (Object.prototype.hasOwnProperty.call(pickedMap, provider.id)) {
+          return pickedMap[provider.id]
+        }
+        return Array.isArray(provider.enabledModelIds) ? provider.enabledModelIds : []
+      }
+
+      function toggleModel(provider, modelId) {
+        var current = getPicked(provider)
+        var next = current.indexOf(modelId) >= 0
+          ? current.filter(function (id) { return id !== modelId })
+          : current.concat([modelId])
+        var updated = Object.assign({}, pickedMap)
+        updated[provider.id] = next
+        pickedMapState[1](updated)
+      }
+
+      function syncProvider(provider) {
+        busyState[1]('sync:' + provider.id)
+        noteState[1](tr('正在拉取 ' + provider.displayName + ' 模型目录…', 'Fetching ' + provider.displayName + ' models…'))
+        toneState[1]('busy')
+        request('direct.sync', { providerId: provider.id }).then(function () {
+          noteState[1](tr('已同步 ' + provider.displayName + ' 模型目录。', 'Synced ' + provider.displayName + ' catalog.'))
+          toneState[1]('ok')
+          props.reload()
+        }).catch(function (err) {
+          noteState[1](err.message)
+          toneState[1]('')
+        }).then(function () { busyState[1]('') })
+      }
+
+      function saveProvider(provider, modelIds) {
+        busyState[1]('save:' + provider.id)
+        noteState[1](tr('正在更新 ' + provider.displayName + '…', 'Updating ' + provider.displayName + '…'))
+        toneState[1]('busy')
+        var op = modelIds.length === 0 ? 'direct.disable' : 'direct.save'
+        request(op, { providerId: provider.id, modelIds: modelIds, apply: true }).then(function (body) {
+          if (body.applied && body.applied.reason && !body.applied.applied) {
+            noteState[1](body.applied.reason)
+            toneState[1]('')
+          } else {
+            noteState[1](modelIds.length === 0
+              ? tr('已停用 ' + provider.displayName, 'Disabled ' + provider.displayName)
+              : tr('已写入 ' + provider.displayName + '（' + modelIds.length + ' 个模型）。', 'Applied ' + provider.displayName + ' (' + modelIds.length + ' models).'))
+            toneState[1]('ok')
+          }
+          props.reload()
+        }).catch(function (err) {
+          noteState[1](err.message)
+          toneState[1]('')
+        }).then(function () { busyState[1]('') })
+      }
+
+      if (providers.length === 0) return null
+
+      return h('section', { className: 'urc-card', style: { marginTop: 14 }, 'data-testid': 'litellm-direct-providers' },
+        h('h2', null, tr('直连云供应商（聚合替代独立 Provider 插件）', 'Direct Cloud Providers')),
+        h('p', { className: 'urc-desc' }, tr('直接读取上方 Vault KV 同步到内存的 API Key（GEMINI_API_KEY / NVIDIA_API_KEY / OLLAMA_API_KEY），无需再安装独立的 provider 插件。', 'Uses API keys hydrated from Vault KV into memory (GEMINI_API_KEY / NVIDIA_API_KEY / OLLAMA_API_KEY), replacing the standalone built-in provider plugins.')),
+        h(Banner, { text: note, tone: tone }),
+        providers.map(function (provider) {
+          var picked = getPicked(provider)
+          var catalog = Array.isArray(provider.catalog) ? provider.catalog : []
+          return h('div', { key: provider.id, className: 'urc-model', style: { marginTop: 10 } },
+            h('div', { className: 'urc-row' },
+              h('div', null,
+                h('div', { className: 'urc-name' }, provider.displayName + ' (' + provider.id + ')'),
+                h('div', { className: 'urc-meta' }, provider.envKey + ' · ' + provider.baseUrl + (provider.syncedAt ? ' · ' + provider.syncedAt : ''))),
+              h('div', { className: 'urc-tools' },
+                h('span', { className: 'urc-pill ' + (provider.keyConfigured ? 'urc-pill-ok' : 'urc-pill-warn') },
+                  provider.keyConfigured ? tr('密钥就绪', 'Key ready') : tr('未配置密钥', 'Key missing')),
+                h('button', {
+                  type: 'button',
+                  className: 'urc-button',
+                  disabled: !!busy || !provider.keyConfigured,
+                  onClick: function () { syncProvider(provider) },
+                }, busy === 'sync:' + provider.id ? tr('同步中…', 'Syncing…') : tr('拉取模型', 'Sync models')))),
+            catalog.length > 0 ? h('div', { style: { marginTop: 6 } },
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+                catalog.slice(0, 40).map(function (model) {
+                  var checked = picked.indexOf(model.id) >= 0
+                  return h('label', { key: model.id, className: 'urc-check', style: { fontSize: 12 } },
+                    h('input', { type: 'checkbox', checked: checked, onChange: function () { toggleModel(provider, model.id) } }),
+                    h('span', null, model.id))
+                })),
+              h('div', { className: 'urc-tools', style: { marginTop: 8 } },
+                h('button', {
+                  type: 'button',
+                  className: 'urc-button urc-button-primary',
+                  disabled: !!busy,
+                  onClick: function () { saveProvider(provider, picked) },
+                }, tr('写入对话', 'Apply')),
+                provider.enabled ? h('button', {
+                  type: 'button',
+                  className: 'urc-button urc-button-danger',
+                  disabled: !!busy,
+                  onClick: function () { saveProvider(provider, []) },
+                }, tr('停用', 'Disable')) : null)) : null)
+        }))
     }
 
     function ModelsTab(props) {
@@ -1001,59 +1136,61 @@ window.__ModuleLoader__.load({
         }).then(function (body) { busyState[1](''); return body })
       }
 
-      return h('section', { className: 'urc-card' },
-        h('h2', null, '对话里的模型'),
-        h(Banner, { text: note, tone: bannerTone(note) }),
-        h(Progress, { on: !!busy, label: note || busy }),
-        h('p', { className: 'urc-desc' }, '勾选后点「写入对话」。一个都不选再写入，会从对话里去掉 LiteLLM。点「详情」查看属性，这里不提供修改。'),
-        litellm.syncedAt ? h('p', { className: 'urc-meta' }, '上次同步 ' + litellm.syncedAt) : null,
-        litellm.catalog.length === 0
-          ? h('p', { className: 'urc-empty' }, '还没有模型。先在 LiteLLM 里连接网关。')
-          : litellm.catalog.map(function (model) {
-            var on = picked.indexOf(model.id) >= 0
-            var shown = open === model.id
-            var facts = [
-              '上下文 ' + formatCount(model.contextWindow),
-              '最大输出 ' + formatCount(model.maxTokens),
-              '输入 ' + inputText(model),
-              '思考 ' + reasoningText(model),
-            ]
-            if (model.defaultReasoningEffort) facts.push('默认 ' + model.defaultReasoningEffort)
-            if (model.thinkingAlwaysOn === true) facts.push('思考默认开启')
-            if (model.thinkingFormat) facts.push('格式 ' + model.thinkingFormat)
-            var price = [perMillion(model.inputCostPerToken), perMillion(model.outputCostPerToken)].filter(Boolean).join(' · ')
-            var rows = detailRows(model)
-            return h('div', { key: model.id, className: 'urc-model' },
-              h('div', { className: 'urc-row' },
-                h('label', { className: 'urc-check' },
-                  h('input', { type: 'checkbox', checked: on, onChange: function () { toggle(model.id) } }),
-                  h('span', { className: 'urc-name' }, model.id)),
-                h('button', {
-                  type: 'button',
-                  className: 'urc-button',
-                  'aria-expanded': shown ? 'true' : 'false',
-                  onClick: function () { openState[1](shown ? '' : model.id) },
-                }, shown ? '收起' : '详情')),
-              h('p', { className: 'urc-desc' }, facts.join(' · ')),
-              price ? h('p', { className: 'urc-meta' }, price) : null,
-              shown ? h('div', { className: 'urc-detail' },
-                h('p', { className: 'urc-meta' }, detailNote(model)),
-                rows.length ? h('dl', { className: 'urc-attrs' }, rows.map(function (row) {
-                  return h('div', { key: row.key, className: 'urc-attr' },
-                    h('dt', null, row.key),
-                    h('dd', null, formatAttr(row.value)))
-                })) : null) : null)
-          }),
-        litellm.catalog.length ? h('div', { className: 'urc-tools', style: { marginTop: 12 } },
-          h('button', {
-            type: 'button',
-            className: 'urc-button urc-button-primary',
-            disabled: !!busy,
-            onClick: function () {
-              run('写入', 'litellm.save', { baseUrl: litellm.baseUrl, providerId: litellm.providerId || 'litellm', modelIds: picked, apply: true })
-            },
-          }, '写入对话')) : null,
-        yaml ? h('pre', { className: 'urc-pre' }, yaml) : null)
+      return h('div', null,
+        h('section', { className: 'urc-card' },
+          h('h2', null, '对话里的模型'),
+          h(Banner, { text: note, tone: bannerTone(note) }),
+          h(Progress, { on: !!busy, label: note || busy }),
+          h('p', { className: 'urc-desc' }, '勾选后点「写入对话」。一个都不选再写入，会从对话里去掉 LiteLLM。点「详情」查看属性，这里不提供修改。'),
+          litellm.syncedAt ? h('p', { className: 'urc-meta' }, '上次同步 ' + litellm.syncedAt) : null,
+          litellm.catalog.length === 0
+            ? h('p', { className: 'urc-empty' }, '还没有模型。先在 LiteLLM 里连接网关。')
+            : litellm.catalog.map(function (model) {
+              var on = picked.indexOf(model.id) >= 0
+              var shown = open === model.id
+              var facts = [
+                '上下文 ' + formatCount(model.contextWindow),
+                '最大输出 ' + formatCount(model.maxTokens),
+                '输入 ' + inputText(model),
+                '思考 ' + reasoningText(model),
+              ]
+              if (model.defaultReasoningEffort) facts.push('默认 ' + model.defaultReasoningEffort)
+              if (model.thinkingAlwaysOn === true) facts.push('思考默认开启')
+              if (model.thinkingFormat) facts.push('格式 ' + model.thinkingFormat)
+              var price = [perMillion(model.inputCostPerToken), perMillion(model.outputCostPerToken)].filter(Boolean).join(' · ')
+              var rows = detailRows(model)
+              return h('div', { key: model.id, className: 'urc-model' },
+                h('div', { className: 'urc-row' },
+                  h('label', { className: 'urc-check' },
+                    h('input', { type: 'checkbox', checked: on, onChange: function () { toggle(model.id) } }),
+                    h('span', { className: 'urc-name' }, model.id)),
+                  h('button', {
+                    type: 'button',
+                    className: 'urc-button',
+                    'aria-expanded': shown ? 'true' : 'false',
+                    onClick: function () { openState[1](shown ? '' : model.id) },
+                  }, shown ? '收起' : '详情')),
+                h('p', { className: 'urc-desc' }, facts.join(' · ')),
+                price ? h('p', { className: 'urc-meta' }, price) : null,
+                shown ? h('div', { className: 'urc-detail' },
+                  h('p', { className: 'urc-meta' }, detailNote(model)),
+                  rows.length ? h('dl', { className: 'urc-attrs' }, rows.map(function (row) {
+                    return h('div', { key: row.key, className: 'urc-attr' },
+                      h('dt', null, row.key),
+                      h('dd', null, formatAttr(row.value)))
+                  })) : null) : null)
+            }),
+          litellm.catalog.length ? h('div', { className: 'urc-tools', style: { marginTop: 12 } },
+            h('button', {
+              type: 'button',
+              className: 'urc-button urc-button-primary',
+              disabled: !!busy,
+              onClick: function () {
+                run('写入', 'litellm.save', { baseUrl: litellm.baseUrl, providerId: litellm.providerId || 'litellm', modelIds: picked, apply: true })
+              },
+            }, '写入对话')) : null,
+          yaml ? h('pre', { className: 'urc-pre' }, yaml) : null),
+        h(DirectProvidersSection, { providers: props.snapshot.directProviders, reload: props.reload, tr: props.tr }))
     }
 
     function McpTab(props) {

@@ -198,6 +198,14 @@ export function isTenantReadableLitellmUsageRoute(method: string | undefined, pa
   return pathname === '/litellm-panel/usage'
 }
 
+export function isTenantPersonalVaultRoute(method: string | undefined, pathname: string): boolean {
+  const normalizedMethod = (method ?? 'GET').toUpperCase()
+  if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD' && normalizedMethod !== 'POST') {
+    return false
+  }
+  return pathname === '/litellm-panel/vault'
+}
+
 const ADMIN_ROLE_TOKENS = new Set([
   'admin',
   'superadmin',
@@ -730,12 +738,13 @@ export function applyReverseSsoMiddleware(
         return
       }
       const role = normalizeUserRole(verified.user, config.adminEmails)
-      if (isTenantReadableLitellmUsageRoute(req.method, url.pathname)) {
-        // Attach verified non-sensitive tenant identity headers for downstream loopback handler.
+      if (isTenantReadableLitellmUsageRoute(req.method, url.pathname) || isTenantPersonalVaultRoute(req.method, url.pathname)) {
+        // Attach verified non-sensitive tenant identity headers + SSO session for downstream handlers.
         req.headers['x-xworkmate-role'] = role
         if (verified.user?.email) {
           req.headers['x-xworkmate-user-email'] = verified.user.email
         }
+        attachVerifiedCloudSsoSession(req, toCloudSsoVerifiedSession(verified.user, config.adminEmails))
         await next()
         return
       }

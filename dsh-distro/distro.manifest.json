@@ -45,10 +45,7 @@
         "dsh-chat-import",
         "@ai-workspace-lab/dsh-subagent-antigravity",
         "@ai-workspace-lab/dsh-browser-use-bundle",
-        "@ai-workspace-lab/dsh-xconnect-one",
-        "@goodandready/dsh-ollama-cloud-provider",
-        "@ai-workspace-lab/dsh-nvidia-cloud-provider",
-        "@ai-workspace-lab/dsh-aistudio-cloud-provider"
+        "@ai-workspace-lab/dsh-xconnect-one"
       ],
       "disabledEntries": [
         "ui-cua",
@@ -343,88 +340,6 @@
       "bundleLayer": true,
       "editions": [
         "desktop"
-      ],
-      "platforms": [
-        "darwin",
-        "linux",
-        "win32"
-      ],
-      "visibility": "tenant",
-      "visibleToRoles": [
-        "tenant",
-        "admin",
-        "operator"
-      ]
-    },
-    {
-      "name": "@goodandready/dsh-ollama-cloud-provider",
-      "version": "0.1.46",
-      "source": "npm",
-      "distroPackageDir": "packages/dsh-ollama-cloud-provider",
-      "orgRepository": "https://github.com/ai-workspace-lab/dsh-ollama-cloud-provider",
-      "builtIn": true,
-      "enabled": true,
-      "userToggleable": true,
-      "removable": false,
-      "bundleLayer": true,
-      "editions": [
-        "desktop",
-        "cloud-web"
-      ],
-      "platforms": [
-        "darwin",
-        "linux",
-        "win32"
-      ],
-      "visibility": "tenant",
-      "visibleToRoles": [
-        "tenant",
-        "admin",
-        "operator"
-      ]
-    },
-    {
-      "name": "@ai-workspace-lab/dsh-nvidia-cloud-provider",
-      "legacyAlias": "@haitaopanhq/dsh-nvidia-cloud-provider",
-      "version": "workspace:*",
-      "source": "workspace:packages/dsh-nvidia-cloud-provider",
-      "distroPackageDir": "packages/dsh-nvidia-cloud-provider",
-      "orgRepository": "https://github.com/ai-workspace-lab/dsh-nvidia-cloud-provider",
-      "builtIn": true,
-      "enabled": true,
-      "userToggleable": true,
-      "removable": false,
-      "bundleLayer": true,
-      "editions": [
-        "desktop",
-        "cloud-web"
-      ],
-      "platforms": [
-        "darwin",
-        "linux",
-        "win32"
-      ],
-      "visibility": "tenant",
-      "visibleToRoles": [
-        "tenant",
-        "admin",
-        "operator"
-      ]
-    },
-    {
-      "name": "@ai-workspace-lab/dsh-aistudio-cloud-provider",
-      "version": "workspace:*",
-      "source": "workspace:packages/dsh-aistudio-cloud-provider",
-      "distroPackageDir": "packages/dsh-aistudio-cloud-provider",
-      "orgRepository": "https://github.com/ai-workspace-lab/dsh-aistudio-cloud-provider",
-      "builtIn": true,
-      "enabled": true,
-      "userToggleable": true,
-      "removable": false,
-      "bundleLayer": true,
-      "editions": [
-        "desktop",
-        "cloud-web"
       ],
       "platforms": [
         "darwin",
@@ -877,6 +792,88 @@
         "xworkmate-vault-user-kv-enabled",
         "xworkmate-pqc-archive-v2",
         "xworkmate-storage-quota-enforce"
+      ]
+    },
+    {
+      "name": "@goodandready/dsh-ollama-cloud-provider",
+      "version": "0.1.46",
+      "source": "npm",
+      "distroPackageDir": "packages/dsh-ollama-cloud-provider",
+      "orgRepository": "https://github.com/ai-workspace-lab/dsh-ollama-cloud-provider",
+      "builtIn": false,
+      "enabled": false,
+      "userToggleable": true,
+      "removable": true,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ]
+    },
+    {
+      "name": "@ai-workspace-lab/dsh-nvidia-cloud-provider",
+      "legacyAlias": "@haitaopanhq/dsh-nvidia-cloud-provider",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-nvidia-cloud-provider",
+      "distroPackageDir": "packages/dsh-nvidia-cloud-provider",
+      "orgRepository": "https://github.com/ai-workspace-lab/dsh-nvidia-cloud-provider",
+      "builtIn": false,
+      "enabled": false,
+      "userToggleable": true,
+      "removable": true,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
+      ]
+    },
+    {
+      "name": "@ai-workspace-lab/dsh-aistudio-cloud-provider",
+      "version": "workspace:*",
+      "source": "workspace:packages/dsh-aistudio-cloud-provider",
+      "distroPackageDir": "packages/dsh-aistudio-cloud-provider",
+      "orgRepository": "https://github.com/ai-workspace-lab/dsh-aistudio-cloud-provider",
+      "builtIn": false,
+      "enabled": false,
+      "userToggleable": true,
+      "removable": true,
+      "bundleLayer": true,
+      "editions": [
+        "desktop",
+        "cloud-web"
+      ],
+      "platforms": [
+        "darwin",
+        "linux",
+        "win32"
+      ],
+      "visibility": "tenant",
+      "visibleToRoles": [
+        "tenant",
+        "admin",
+        "operator"
       ]
     }
   ]

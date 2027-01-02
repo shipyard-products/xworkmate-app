@@ -408,4 +408,111 @@ describe('dsh-xworkmate-account cloud sync RPC & host routes', () => {
       else process.env.XWORKMATE_BRIDGE_URL = prevBridge
     }
   })
+
+  it('resolves per-request Cloud-Web xc_session bridge auth for vault RPC, caches it, isolates users, and redacts secrets on error', async () => {
+    const fetchFn = vi.fn<typeof fetch>()
+    const ctx = new Context()
+    const service = new SvcPlusAccountService(
+      ctx,
+      {},
+      { store: new SvcPlusCredentialStore({ inMemoryOnly: true }), fetchFn },
+    )
+
+    const userACookie = 'xc_user_a_secret_cookie_123'
+    const userBCookie = 'xc_user_b_secret_cookie_456'
+    const userABridgeTok = 'bridge_tok_a_999'
+    const userBBridgeTok = 'bridge_tok_b_888'
+    const rawApiKey = 'nvapi-super-secret-value-xyz'
+
+    fetchFn.mockImplementation(async (input, init) => {
+      const url = String(input)
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      if (url.endsWith('/api/auth/xworkmate/profile/sync')) {
+        if (headers.cookie === `xc_session=${userACookie}`) {
+          return jsonResponse({
+            bridgeServerUrl: 'https://bridge-a.svc.plus',
+            bridgeCredential: { token: userABridgeTok },
+          })
+        }
+        if (headers.cookie === `xc_session=${userBCookie}`) {
+          return jsonResponse({
+            bridgeServerUrl: 'https://bridge-b.svc.plus',
+            bridgeCredential: { token: userBBridgeTok },
+          })
+        }
+        return new Response('unauthorized', { status: 401 })
+      }
+      if (url === 'https://bridge-a.svc.plus/acp/rpc') {
+        expect(headers.authorization).toBe(`Bearer ${userABridgeTok}`)
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: 'rpc-a',
+          result: { ok: true, vaultPath: 'vault://kv/prod/users/t-a/u-a/cli#NVIDIA_API_KEY' },
+        })
+      }
+      if (url === 'https://bridge-b.svc.plus/acp/rpc') {
+        expect(headers.authorization).toBe(`Bearer ${userBBridgeTok}`)
+        return new Response(`Upstream rejected ${rawApiKey} with token ${userBBridgeTok} cookie ${userBCookie}`, { status: 500 })
+      }
+      return new Response('unexpected', { status: 500 })
+    })
+
+    const reqA = makeFakeReq('POST', {}, 'xworkmate-cloud.svc.plus')
+    reqA.headers.cookie = `xc_session=${userACookie}`
+    attachVerifiedCloudSsoSession(reqA, {
+      authenticated: true,
+      userId: 'u-a',
+      tenantId: 't-a',
+      email: 'a@example.com',
+      name: 'User A',
+      role: 'tenant',
+      roles: ['tenant'],
+    })
+
+    // First call hits profile/sync + bridge-a; second call reuses cached bridge auth for User A
+    const putA1 = await service.invokeCloudSync<{ ok: boolean; vaultPath: string }>(
+      'xworkmate.vault.secret.put',
+      { env: 'prod', category: 'cli', key: 'NVIDIA_API_KEY', value: rawApiKey },
+      { req: reqA },
+    )
+    expect(putA1.ok).toBe(true)
+    await service.invokeCloudSync('xworkmate.vault.secret.list', { env: 'prod', category: 'cli' }, { req: reqA })
+    const profileSyncCallsA = fetchFn.mock.calls.filter(([u]) => String(u).endsWith('/profile/sync')).length
+    expect(profileSyncCallsA).toBe(1)
+
+    // User B gets isolated credentials and secret values are redacted on error
+    const reqB = makeFakeReq('POST', {}, 'xworkmate-cloud.svc.plus')
+    reqB.headers.cookie = `xc_session=${userBCookie}`
+    attachVerifiedCloudSsoSession(reqB, {
+      authenticated: true,
+      userId: 'u-b',
+      tenantId: 't-b',
+      email: 'b@example.com',
+      name: 'User B',
+      role: 'tenant',
+      roles: ['tenant'],
+    })
+    let errB: unknown
+    try {
+      await service.invokeCloudSync(
+        'xworkmate.vault.secret.put',
+        { env: 'prod', category: 'cli', key: 'NVIDIA_API_KEY', value: rawApiKey },
+        { req: reqB },
+      )
+    } catch (err) {
+      errB = err
+    }
+    expect(errB).toBeInstanceOf(AccountsSvcPlusError)
+    const msg = (errB as AccountsSvcPlusError).message
+    expect(msg).not.toContain(rawApiKey)
+    expect(msg).not.toContain(userBBridgeTok)
+    expect(msg).not.toContain(userBCookie)
+    expect(msg).toContain('[REDACTED]')
+
+    // Desktop store remains untouched
+    expect(service.getState().status).toBe('signed-out')
+    expect(service.getManagedBridgeAuth()).toBeNull()
+
+    await ctx.fiber.dispose()
+  })
 })

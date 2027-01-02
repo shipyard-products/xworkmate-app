@@ -35,6 +35,7 @@ export function defaultState(env = process.env) {
       catalog: [],
       syncedAt: null,
     },
+    directProviders: {},
     mcpServers: [],
     hub: [],
   }
@@ -120,6 +121,12 @@ export function createStore(rootDir) {
         return true
       })
     },
+    clearKey() {
+      return locked(async () => {
+        await rm(keyFile, { force: true })
+        return true
+      })
+    },
     appendTrace(row) {
       return locked(async () => {
         await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -181,9 +188,25 @@ export function normalizeState(input) {
       catalog: Array.isArray(litellm.catalog) ? litellm.catalog.filter(isCatalogRow) : [],
       syncedAt: typeof litellm.syncedAt === 'string' ? litellm.syncedAt : null,
     },
+    directProviders: normalizeDirectProviders(source.directProviders),
     mcpServers: Array.isArray(source.mcpServers) ? source.mcpServers.filter(isServerDraft) : [],
     hub: Array.isArray(source.hub) ? source.hub.filter(isHubRow) : [],
   }
+}
+
+function normalizeDirectProviders(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out = {}
+  for (const [id, value] of Object.entries(raw)) {
+    if (!id || !value || typeof value !== 'object' || Array.isArray(value)) continue
+    out[id] = {
+      enabled: value.enabled === true,
+      enabledModelIds: stringList(value.enabledModelIds),
+      catalog: Array.isArray(value.catalog) ? value.catalog.filter(isCatalogRow) : [],
+      syncedAt: typeof value.syncedAt === 'string' ? value.syncedAt : null,
+    }
+  }
+  return out
 }
 
 function stringList(value) {

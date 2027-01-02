@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { AccountsSvcPlusClient, AccountsSvcPlusError } from './accounts-client.js'
 import { SvcPlusCredentialStore, type SvcPlusNativeKeychain } from './credential-store.js'
 import { applyAccountRoutes } from './routes.js'
-import { applyReverseSsoMiddleware } from './reverse-sso.js'
+import { applyReverseSsoMiddleware, getVerifiedCloudSsoSession, parseCookieValue } from './reverse-sso.js'
 import { invokeManagedBridgeSync, resolveRpcEndpoint } from './sync-rpc.js'
 import {
   DEFAULT_ACCOUNTS_BASE_URL,
@@ -38,6 +40,7 @@ export {
   getVerifiedCloudSsoSession,
   isAdminOrOperatorRole,
   isIdentityAllowed,
+  isTenantPersonalVaultRoute,
   isTenantReadableLitellmUsageRoute,
   normalizeUserRole,
   parseCookieValue,
@@ -108,12 +111,21 @@ function onServiceAvailable(
   }
 }
 
+const CLOUD_BRIDGE_CACHE_TTL_MS = 30_000
+const CLOUD_BRIDGE_CACHE_MAX = 128
+
+interface CloudBridgeCacheEntry {
+  readonly expiresAt: number
+  readonly auth: ManagedBridgeAuth
+}
+
 interface AccountServiceInternals {
   readonly store: SvcPlusCredentialStore
   readonly fetchFn: typeof fetch | undefined
   readonly clientFactory: ((baseUrl: string) => AccountsSvcPlusClient) | undefined
   readonly requestTimeoutMs: number
   readonly listeners: Set<(state: SvcPlusAccountPublicState) => void>
+  readonly cloudBridgeCache: Map<string, CloudBridgeCacheEntry>
   accountsBaseUrl: string
   status: SvcPlusAccountStatus
   syncStatus: SvcPlusSyncStatus
@@ -198,6 +210,7 @@ export class SvcPlusAccountService extends Service {
       clientFactory: deps.clientFactory,
       requestTimeoutMs: config.requestTimeoutMs ?? 10_000,
       listeners: new Set(),
+      cloudBridgeCache: new Map(),
       accountsBaseUrl: validateServiceUrl(
         config.accountsBaseUrl ?? DEFAULT_ACCOUNTS_BASE_URL,
         { label: 'Accounts' },
@@ -221,6 +234,7 @@ export class SvcPlusAccountService extends Service {
       internals.syncedSessionContext = null
       internals.lastCloudSyncAtMs = null
       internals.lastCloudSyncError = null
+      internals.cloudBridgeCache.clear()
       internals.listeners.clear()
     }, 'dsh-xworkmate-account: dispose')
   }
@@ -383,17 +397,168 @@ export class SvcPlusAccountService extends Service {
   }
 
   /**
-   * Invokes a `xworkmate.sync.*` JSON-RPC method through the managed bridge
-   * `/acp/rpc` endpoint. Fails closed when signed out or missing
-   * `BRIDGE_AUTH_TOKEN`.
+   * Resolves per-request Cloud-Web bridge credentials from a verified `xc_session`
+   * cookie via `/api/auth/xworkmate/profile/sync`, caching by SHA-256 cookie hash.
+   * Never mutates the Desktop credential store.
+   */
+  async #resolveCloudSsoBridgeAuth(
+    s: AccountServiceInternals,
+    xcSession: string,
+    timeoutMs: number,
+  ): Promise<ManagedBridgeAuth> {
+    const cacheKey = createHash('sha256').update(xcSession).digest('hex')
+    const now = Date.now()
+    const cached = s.cloudBridgeCache.get(cacheKey)
+    if (cached && cached.expiresAt > now) {
+      return cached.auth
+    }
+
+    const accountsBaseUrl = validateServiceUrl(
+      (process.env.DSH_ACCOUNTS_SSO_BASE_URL ?? '').trim() || s.accountsBaseUrl,
+      { label: 'Accounts' },
+    )
+    const defaultBridgeBaseUrl = (process.env.XWORKMATE_BRIDGE_URL ?? '').trim().replace(/\/+$/, '')
+    const fetchImpl = s.fetchFn ?? globalThis.fetch
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    timer.unref?.()
+
+    let resp: Response
+    try {
+      resp = await fetchImpl(`${accountsBaseUrl}/api/auth/xworkmate/profile/sync`, {
+        method: 'GET',
+        headers: {
+          accept: 'application/json',
+          cookie: `xc_session=${xcSession}`,
+        },
+        signal: controller.signal,
+      })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      throw new AccountsSvcPlusError({
+        statusCode: 502,
+        errorCode: 'cloud_bridge_sync_failed',
+        message: redactSecrets(`Failed to sync Cloud Bridge credentials: ${msg}`, [xcSession]),
+        knownSecrets: [xcSession],
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+
+    if (!resp.ok) {
+      throw new AccountsSvcPlusError({
+        statusCode: resp.status === 401 ? 401 : 502,
+        errorCode: 'cloud_bridge_sync_failed',
+        message: `Failed to sync Cloud Bridge credentials from accounts service (HTTP ${resp.status})`,
+        knownSecrets: [xcSession],
+      })
+    }
+
+    const payload = (await resp.json().catch(() => null)) as Record<string, unknown> | null
+    const obj = payload && typeof payload === 'object' ? payload : {}
+    const creds = obj.credentials && typeof obj.credentials === 'object'
+      ? (obj.credentials as Record<string, unknown>)
+      : {}
+    const bridgeCred = obj.bridgeCredential && typeof obj.bridgeCredential === 'object'
+      ? (obj.bridgeCredential as Record<string, unknown>)
+      : creds.bridge && typeof creds.bridge === 'object'
+        ? (creds.bridge as Record<string, unknown>)
+        : {}
+    const services = obj.services && typeof obj.services === 'object'
+      ? (obj.services as Record<string, unknown>)
+      : {}
+    const endpoints = obj.endpoints && typeof obj.endpoints === 'object'
+      ? (obj.endpoints as Record<string, unknown>)
+      : {}
+    const profile = obj.profile && typeof obj.profile === 'object'
+      ? (obj.profile as Record<string, unknown>)
+      : {}
+
+    const bridgeToken = [
+      bridgeCred.token,
+      obj.bridgeToken,
+      obj.BRIDGE_AUTH_TOKEN,
+      creds.bridgeToken,
+    ].find((v): v is string => typeof v === 'string' && v.trim().length > 0)?.trim() ?? ''
+    if (!bridgeToken) {
+      throw new AccountsSvcPlusError({
+        statusCode: 401,
+        errorCode: 'missing_bridge_token',
+        message: 'Accounts profile/sync did not return BRIDGE_AUTH_TOKEN',
+        knownSecrets: [xcSession],
+      })
+    }
+
+    const rawBase = [
+      obj.bridgeServerUrl,
+      obj.BRIDGE_SERVER_URL,
+      services.bridge,
+      endpoints.bridge,
+      profile.bridgeServerUrl,
+      defaultBridgeBaseUrl,
+    ].find((v): v is string => typeof v === 'string' && v.trim().length > 0)?.trim() ?? ''
+    if (!rawBase) {
+      throw new AccountsSvcPlusError({
+        statusCode: 502,
+        errorCode: 'missing_bridge_url',
+        message: 'Bridge server URL is unavailable in synced profile',
+        knownSecrets: [xcSession, bridgeToken],
+      })
+    }
+
+    const auth: ManagedBridgeAuth = {
+      bridgeServerUrl: validateServiceUrl(rawBase, { label: 'Bridge' }),
+      bridgeToken,
+    }
+    if (s.cloudBridgeCache.size >= CLOUD_BRIDGE_CACHE_MAX) {
+      for (const [key, entry] of s.cloudBridgeCache.entries()) {
+        if (entry.expiresAt <= now) s.cloudBridgeCache.delete(key)
+      }
+      if (s.cloudBridgeCache.size >= CLOUD_BRIDGE_CACHE_MAX) {
+        const oldestKey = s.cloudBridgeCache.keys().next().value
+        if (oldestKey !== undefined) s.cloudBridgeCache.delete(oldestKey)
+      }
+    }
+    s.cloudBridgeCache.set(cacheKey, { auth, expiresAt: now + CLOUD_BRIDGE_CACHE_TTL_MS })
+    return auth
+  }
+
+  /**
+   * Invokes a `xworkmate.sync.*`, `xworkmate.env.*`, or `xworkmate.vault.*`
+   * JSON-RPC method through the managed bridge `/acp/rpc` endpoint.
+   * Supports both Desktop credential-store auth and per-request Cloud-Web SSO (`options.req`).
+   * Fails closed when signed out or missing `BRIDGE_AUTH_TOKEN`.
    */
   async invokeCloudSync<T>(
     method: string,
     params: Record<string, unknown> = {},
-    options?: { readonly timeoutMs?: number },
+    options?: { readonly timeoutMs?: number; readonly req?: IncomingMessage },
   ): Promise<T> {
     const s = getInternals(this)
-    const auth = this.getManagedBridgeAuth()
+    const timeoutMs = options?.timeoutMs ?? s.requestTimeoutMs
+    const secretValues: string[] = []
+    if (typeof params.value === 'string' && params.value.length > 0) {
+      secretValues.push(params.value)
+    }
+
+    let auth: ManagedBridgeAuth | null = null
+    let isPerRequestCloudSso = false
+    const req = options?.req
+    if (req) {
+      const sso = getVerifiedCloudSsoSession(req)
+      const xcSession = parseCookieValue(req.headers?.cookie, 'xc_session')
+      if (sso?.authenticated === true && xcSession) {
+        isPerRequestCloudSso = true
+        secretValues.push(xcSession)
+        auth = await this.#resolveCloudSsoBridgeAuth(s, xcSession, timeoutMs)
+        secretValues.push(auth.bridgeToken)
+      }
+    }
+
+    if (!auth) {
+      auth = this.getManagedBridgeAuth()
+      if (auth) secretValues.push(auth.bridgeToken)
+    }
     if (!auth) {
       throw new AccountsSvcPlusError({
         statusCode: 401,
@@ -405,16 +570,29 @@ export class SvcPlusAccountService extends Service {
     try {
       const result = await invokeManagedBridgeSync<T>(auth, method, params, {
         ...(s.fetchFn ? { fetchFn: s.fetchFn } : {}),
-        timeoutMs: options?.timeoutMs ?? s.requestTimeoutMs,
+        timeoutMs,
       })
-      s.lastCloudSyncAtMs = Date.now()
-      s.lastCloudSyncError = null
-      this.ctx.emit('svcplus-account/cloud-sync-activity', this.getCloudSyncStatus())
+      if (!isPerRequestCloudSso) {
+        s.lastCloudSyncAtMs = Date.now()
+        s.lastCloudSyncError = null
+        this.ctx.emit('svcplus-account/cloud-sync-activity', this.getCloudSyncStatus())
+      }
       return result
     } catch (error) {
-      s.lastCloudSyncError = this.#formatError(error)
-      this.ctx.emit('svcplus-account/cloud-sync-activity', this.getCloudSyncStatus())
-      throw error
+      const safeMessage = this.#formatError(error, secretValues)
+      if (!isPerRequestCloudSso) {
+        s.lastCloudSyncError = safeMessage
+        this.ctx.emit('svcplus-account/cloud-sync-activity', this.getCloudSyncStatus())
+      }
+      if (error instanceof AccountsSvcPlusError) {
+        throw new AccountsSvcPlusError({
+          statusCode: error.statusCode,
+          errorCode: error.errorCode,
+          message: safeMessage,
+          knownSecrets: secretValues,
+        })
+      }
+      throw new Error(safeMessage)
     }
   }
 
@@ -681,6 +859,7 @@ export class SvcPlusAccountService extends Service {
     s.lastCloudSyncAtMs = null
     s.lastCloudSyncError = null
     s.lastError = null
+    s.cloudBridgeCache.clear()
 
     await s.store.clearAll()
 

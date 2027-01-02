@@ -1,6 +1,6 @@
 {
   "name": "dsh-litellm-panel",
-  "version": "0.2.6",
+  "version": "0.3.0",
   "description": "DeepSeek Harness sidebar panel for LiteLLM models, MCP servers, skills, and spend.",
   "license": "MIT",
   "author": "backtomyfuture",

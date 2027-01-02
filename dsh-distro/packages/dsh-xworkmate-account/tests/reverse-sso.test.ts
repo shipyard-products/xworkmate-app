@@ -343,6 +343,20 @@ describe('applyReverseSsoMiddleware', () => {
     expect(JSON.parse(plainMe.body)).toMatchObject({ role: 'tenant', isAdminOrOperator: false })
     const plainState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=plain_tok' } })
     expect(plainState.status).toBe(403)
+    const plainRoot = await dispatch({ method: 'GET', url: '/litellm-panel', headers: { cookie: 'xc_session=plain_tok' } })
+    expect(plainRoot.status).toBe(403)
+
+    // Regular tenant IS allowed to call their own scoped personal Vault route (/litellm-panel/vault)
+    // and receives a verified CloudSsoVerifiedSession.
+    const vaultReq = { method: 'POST', url: '/litellm-panel/vault', headers: { cookie: 'xc_session=plain_tok' } } as unknown as IncomingMessage
+    const plainVault = await dispatch(vaultReq)
+    expect(plainVault.next).toHaveBeenCalledTimes(1)
+    expect(getVerifiedCloudSsoSession(vaultReq)).toMatchObject({
+      authenticated: true,
+      role: 'tenant',
+    })
+    const unauthVault = await dispatch({ method: 'POST', url: '/litellm-panel/vault', headers: {} })
+    expect(unauthVault.status).toBe(401)
 
     // Group-based admin / operator and explicit adminEmails allowlist pass.
     const gaState = await dispatch({ method: 'GET', url: '/litellm-panel/state', headers: { cookie: 'xc_session=group_admin_tok' } })
