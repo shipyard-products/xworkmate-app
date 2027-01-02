@@ -2080,6 +2080,26 @@ export function apply(ctx, config = {}) {
             const spaceId = decodeURIComponent(m[1])
             const subPath = m[2] || '/'
             const svc = await resolveTenantServices(req)
+            if (svc.isCloudScoped || svc.tenantScope?.enforceRoot) {
+              let decodedSubPath = subPath
+              try {
+                decodedSubPath = decodeURIComponent(subPath)
+              } catch (err) {
+                console.debug('[%s] space-proxy subpath decode failed: %s', name, err?.message || err)
+                return sendJson(res, 400, { ok: false, error: 'invalid space-proxy subpath' })
+              }
+              const normalizedSubPath = decodedSubPath.toLowerCase()
+              if (
+                (normalizedSubPath === '/litellm-panel' || normalizedSubPath.startsWith('/litellm-panel/'))
+                && svc.session?.isAdminOrOperator !== true
+              ) {
+                return sendJson(res, 403, {
+                  ok: false,
+                  code: 'forbidden_in_tenant_mode',
+                  error: 'litellm-panel is restricted to admin/operator sessions in tenant mode',
+                })
+              }
+            }
             const sp = svc.registry.get(spaceId)
             if (!sp || sp.archived) {
               return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${spaceId}` })
@@ -2714,6 +2734,7 @@ export function apply(ctx, config = {}) {
                 const syncRes = syncAppSettingsFromMain({
                   space: sp,
                   mainHome: svc.registry.mainHome,
+                  hostMainHome: svc.registry.hostMainHome || mainHome,
                   installAnchor: installInfo.installAnchor,
                 })
                 let reloaded = false
@@ -2998,6 +3019,7 @@ export function apply(ctx, config = {}) {
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const refRes = refreshIsolatedAssetsFromMain({
               mainHome: targetMainHome,
+              hostMainHome: svc.registry.hostMainHome || mainHome,
               space,
               allSpaces: svc.registry.list({ includeArchived: true }),
               installAnchor: installInfo.installAnchor,

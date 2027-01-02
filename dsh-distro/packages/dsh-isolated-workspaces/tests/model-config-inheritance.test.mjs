@@ -6,14 +6,17 @@ import { join } from 'node:path'
 import test from 'node:test'
 import yaml from 'yaml'
 
+import { WorkspaceCredentialsProvider } from '../lib/credentials-ro.js'
 import { finishCreation } from '../lib/creation.js'
 import {
   generateSpaceProfile,
   listSyncableMainPluginConfigs,
   readMainLlmConfigs,
   readMainProfileManifest,
+  syncAppSettingsFromMain,
   syncPluginConfigsFromMain,
 } from '../lib/generator.js'
+import { resolveChildLitellmKey } from '../lib/host-manager.js'
 import { apply } from '../lib/index.js'
 import { resolveMainProfileDir, resolveMainProfileName, resolveSpaceHome } from '../lib/paths.js'
 import { sanitizeProviderPluginConfig } from '../lib/plugin-settings.js'
@@ -322,10 +325,10 @@ test('Desktop scenario-finops-cost-governance instantiation inherits xworkmate-d
       '@ai-workspace-lab/dsh-aistudio-cloud-provider',
       '@ai-workspace-lab/dsh-nvidia-cloud-provider',
       '@goodandready/dsh-ollama-cloud-provider',
-      'dsh-litellm-panel',
     ]) {
       assert.ok(pkg.dsh.profile.bundles.includes(providerPkg), `expected ${providerPkg} mounted in bundles`)
     }
+    assert.equal(pkg.dsh.profile.bundles.includes('dsh-litellm-panel'), false, 'admin UI panel dsh-litellm-panel must not auto-mount in child spaces')
 
     const patchText = readFileSync(join(spaceHome, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
     assert.equal(patchText.includes('sk-must-never-leak'), false, 'literal API keys must never be written to child cordis.patch.yml')
@@ -618,8 +621,11 @@ test('Cloud-Web decouples hostMainHome from tenantStorageRoot and enforces stric
     '    model: gpt-5',
     '',
   ].join('\n'))
-  // Host-level secret file that tenant workspaces MUST NEVER read or reference
-  writeFileSync(join(hostMainHome, '.credentials.yaml'), 'version: 1\nrefs:\n  HOST_ADMIN_SECRET: sk-host-admin-do-not-expose-1234567890\n')
+  // Host-level secret file: DSH_LITELLM_KEY may be allowlisted for child inference, while HOST_ADMIN_SECRET MUST NEVER leak
+  writeFileSync(
+    join(hostMainHome, '.credentials.yaml'),
+    'version: 1\nrefs:\n  DSH_LITELLM_KEY: sk-litellm-gateway-allowlisted-123456\n  HOST_ADMIN_SECRET: sk-host-admin-do-not-expose-1234567890\n',
+  )
 
   const { ctx, getHandler } = createMockHttpCtx(hostMainHome)
   const dispose = apply(ctx, { mainHome: hostMainHome, autoStartKeepAlive: false })
@@ -651,12 +657,43 @@ test('Cloud-Web decouples hostMainHome from tenantStorageRoot and enforces stric
 
     const manifestA = JSON.parse(readFileSync(join(spaceAHome, 'profiles', 'web', 'manifest.json'), 'utf8'))
     assert.notEqual(manifestA.mainProfileFingerprint, 'missing')
-    assert.ok(manifestA.bundles.includes('dsh-litellm-panel'))
+    assert.equal(manifestA.bundles.includes('dsh-litellm-panel'), false, 'dsh-litellm-panel admin UI must NEVER auto-mount in Cloud-Web tenant spaces')
     assert.equal(manifestA.bundles.includes('@ai-workspace-lab/dsh-aistudio-cloud-provider'), false)
+
+    // Defense-in-depth: /space-proxy/<id>/litellm-panel is blocked for non-admin Cloud-Web tenants (including URL-encoded bypass)
+    for (const blockedPath of [
+      `/dsh-isolated-workspaces/space-proxy/${spaceA.id}/litellm-panel`,
+      `/dsh-isolated-workspaces/space-proxy/${spaceA.id}/litellm-panel/api/status`,
+      `/dsh-isolated-workspaces/space-proxy/${spaceA.id}/%6citellm-panel`,
+    ]) {
+      const blocked = await invokeHttp(handler, {
+        method: 'GET',
+        url: blockedPath,
+        ssoSession: ssoA,
+      })
+      assert.equal(blocked.status, 403, `expected 403 for ${blockedPath}, got ${blocked.status}`)
+      assert.equal(blocked.json?.code, 'forbidden_in_tenant_mode')
+    }
+
+    // Verify allowlist-only DSH_LITELLM_KEY resolution + WorkspaceCredentialsProvider isolation
+    const resolvedFromCredFile = resolveChildLitellmKey({ hostMainHome, env: {} })
+    assert.equal(resolvedFromCredFile, 'sk-litellm-gateway-allowlisted-123456')
+    const resolvedFromVirtualKey = resolveChildLitellmKey({
+      hostMainHome,
+      env: { XWORKMATE_TENANT_VIRTUAL_KEY: 'sk-tenant-virtual-key-7890' },
+    })
+    assert.equal(resolvedFromVirtualKey, 'sk-tenant-virtual-key-7890')
+
+    // Fallback to resource-center/litellm.key when .credentials.yaml has no DSH_LITELLM_KEY
+    const hostKeyOnlyHome = join(root, 'host-key-file-only')
+    mkdirSync(join(hostKeyOnlyHome, 'resource-center'), { recursive: true })
+    writeFileSync(join(hostKeyOnlyHome, 'resource-center', 'litellm.key'), 'sk-litellm-resource-center-file\n')
+    assert.equal(resolveChildLitellmKey({ hostMainHome: hostKeyOnlyHome, env: {} }), 'sk-litellm-resource-center-file')
 
     const patchA = readFileSync(join(spaceAHome, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
     assert.equal(patchA.includes('HOST_ADMIN_SECRET'), false)
     assert.equal(patchA.includes('TENANT_B_SECRET'), false)
+    assert.equal(patchA.includes('sk-litellm-gateway-allowlisted'), false, 'literal DSH_LITELLM_KEY must never be written into cordis.patch.yml')
     assert.equal(patchA.includes(hostMainHome), false, 'child cordis.patch.yml must not reference hostMainHome paths directly')
 
     const rowsA = parsePatchRows(patchA)
@@ -676,6 +713,55 @@ test('Cloud-Web decouples hostMainHome from tenantStorageRoot and enforces stric
     assert.ok(credCfgA.mainPath.startsWith(realTenantAHome), `expected tenant-scoped mainPath, got ${credCfgA.mainPath}`)
     assert.equal(credCfgA.mainPath.includes(realHostMainHome), false)
     assert.equal(credCfgA.mainPath.includes('user-b'), false)
+
+    // Verify live WorkspaceCredentialsProvider in child space resolves DSH_LITELLM_KEY (injected via childEnv)
+    // while strictly returning undefined for HOST_ADMIN_SECRET and TENANT_B_SECRET
+    const prevLitellmEnv = process.env.DSH_LITELLM_KEY
+    process.env.DSH_LITELLM_KEY = resolvedFromCredFile
+    const childCredProvider = new WorkspaceCredentialsProvider(ctx, {
+      mainPath: credCfgA.mainPath,
+      localPath: credCfgA.localPath,
+      isolatedLocalOnly: credCfgA.isolatedLocalOnly,
+      watch: false,
+      installAnchor: null,
+    })
+    try {
+      assert.deepEqual(await childCredProvider.resolve('DSH_LITELLM_KEY'), {
+        value: 'sk-litellm-gateway-allowlisted-123456',
+        source: 'env',
+      })
+      assert.equal(await childCredProvider.resolve('HOST_ADMIN_SECRET'), undefined)
+      assert.equal(await childCredProvider.resolve('TENANT_B_SECRET'), undefined)
+    } finally {
+      childCredProvider.dispose?.()
+      if (prevLitellmEnv === undefined) delete process.env.DSH_LITELLM_KEY
+      else process.env.DSH_LITELLM_KEY = prevLitellmEnv
+    }
+
+    // Verify Cloud-Web /spaces/refresh-isolated-assets and /spaces/sync-app-settings propagate hostMainHome
+    const refreshRes = await invokeHttp(handler, {
+      method: 'POST',
+      url: '/dsh-isolated-workspaces/spaces/refresh-isolated-assets',
+      ssoSession: ssoA,
+      body: { id: spaceA.id },
+    })
+    assert.equal(refreshRes.status, 200)
+    assert.equal(refreshRes.json?.ok, true)
+    const manifestAfterRefresh = JSON.parse(readFileSync(join(spaceAHome, 'profiles', 'web', 'manifest.json'), 'utf8'))
+    assert.notEqual(manifestAfterRefresh.mainProfileFingerprint, 'missing')
+
+    // Add an inheritable App setting (locale) to hostMainHome and sync via syncAppSettingsFromMain with hostMainHome
+    writeFileSync(
+      join(hostProfileDir, 'cordis.patch.yml'),
+      `${readFileSync(join(hostProfileDir, 'cordis.patch.yml'), 'utf8')}\n- id: locale\n  config:\n    preference: en\n`,
+    )
+    const syncAppRes = syncAppSettingsFromMain({
+      space: spaceA,
+      mainHome: tenantAHome,
+      hostMainHome,
+    })
+    assert.equal(syncAppRes.ok, true)
+    assert.ok(syncAppRes.ids.includes('locale'))
 
     // Verify Tenant B cannot access Tenant A's space
     const crossUpdate = await invokeHttp(handler, {

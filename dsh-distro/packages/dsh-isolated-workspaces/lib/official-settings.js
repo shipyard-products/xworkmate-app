@@ -103,8 +103,12 @@ export function compareOfficialSettings({ mainHome, space }) {
   const dir = resolveSpaceHome(mainHome, space?.id)
   let main, local
   const mainProfileName = resolveMainProfileName(mainHome)
-  try { main = load(mainHome, mainHome, mainProfileName) } catch {}
-  try { local = load(mainHome, dir, 'web') } catch {}
+  try { main = load(mainHome, mainHome, mainProfileName) } catch (err) {
+    console.debug('[dsh-isolated-workspaces] compareOfficialSettings main load skipped:', err?.message || err)
+  }
+  try { local = load(mainHome, dir, 'web') } catch (err) {
+    console.debug('[dsh-isolated-workspaces] compareOfficialSettings local load skipped:', err?.message || err)
+  }
   return { items: fields.map(f => describe(main, local, f)) }
 }
 

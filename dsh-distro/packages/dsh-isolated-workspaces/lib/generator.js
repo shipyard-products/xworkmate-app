@@ -933,9 +933,10 @@ function alignManagedBlockPermission(managedText, permDefaults) {
 /**
  * 显式将主界面最新的 App 通用设置（普通模式含白名单插件配置；隔离模式默认不含第三方插件配置）与 `.agent-presets` 同步到指定空间。
  */
-export function syncAppSettingsFromMain({ space, mainHome, includePlugins = null, includePermission = false, installAnchor = null }) {
+export function syncAppSettingsFromMain({ space, mainHome, hostMainHome = null, includePlugins = null, includePermission = false, installAnchor = null }) {
   if (!space || !space.id) throw new Error('缺少空间记录')
   const spaceHome = resolveSpaceHome(mainHome, space.id)
+  const sourceHome = hostMainHome ? path.resolve(hostMainHome) : path.resolve(mainHome)
 
   const shouldIncludePlugins = includePlugins !== null
     ? Boolean(includePlugins)
@@ -944,6 +945,7 @@ export function syncAppSettingsFromMain({ space, mainHome, includePlugins = null
   const privateNames = privatePluginNames(spaceHome)
   const inherited = readMainAppSettingsYaml({
     mainHome,
+    hostMainHome: sourceHome,
     allowedPlugins: (space.plugins || []).filter(id=>!privateNames.has(id.toLowerCase())),
     includePlugins: shouldIncludePlugins,
     includePermission,
@@ -954,7 +956,7 @@ export function syncAppSettingsFromMain({ space, mainHome, includePlugins = null
     const text = inherited.yamlBlock
       ? mergeAppSettings(existing, yaml, parseSettingRows(inherited.yamlBlock, yaml).doc.contents.items).text
       : undefined
-    const presets = collectPresetChanges(spaceHome, { mainHome })
+    const presets = collectPresetChanges(spaceHome, { mainHome: sourceHome })
     return { text, presets, result: { ok: true, count: inherited.ids.length, ids: inherited.ids,
       includePlugins: shouldIncludePlugins, presetsCopied: presets.length } }
   })
@@ -1433,12 +1435,14 @@ const DEFAULT_OPEN_OFFICIAL_BUNDLES = [
   '@deepseek-ai/dsh-client-ui-connectors',
 ]
 
-/** 主 profile 已激活时自动继承到非安全模式、非空白空间的云模型 Provider 插件包（尊重各版本 excludedBundles 边界） */
+/**
+ * 主 profile 已激活时自动继承到非安全模式、非空白空间的云模型 Provider 运行时适配包（尊重各版本 excludedBundles 边界）。
+ * 注意：不包含 `dsh-litellm-panel`（它是管理员控制面板，非推理适配器；LiteLLM 推理通过 `llm-pi-ai` 继承配置执行，绝不暴露给租户子空间）。
+ */
 const AUTO_INHERITED_LLM_PROVIDER_BUNDLES = Object.freeze([
   '@ai-workspace-lab/dsh-aistudio-cloud-provider',
   '@ai-workspace-lab/dsh-nvidia-cloud-provider',
   '@goodandready/dsh-ollama-cloud-provider',
-  'dsh-litellm-panel',
 ])
 
 /** 已知云模型 Provider 插件的 Cordis entry id -> npm 包名映射（兜底无 bundle patch 文件的轻量测试场景） */
@@ -1446,7 +1450,6 @@ const KNOWN_LLM_PROVIDER_CORDIS_IDS = new Map([
   ['llm-google-aistudio', '@ai-workspace-lab/dsh-aistudio-cloud-provider'],
   ['llm-nvidia-nim', '@ai-workspace-lab/dsh-nvidia-cloud-provider'],
   ['llm-ollama-cloud', '@goodandready/dsh-ollama-cloud-provider'],
-  ['dsh-litellm-panel', 'dsh-litellm-panel'],
 ])
 
 /**
