@@ -72,9 +72,11 @@ abort('prepare job must release from main.') unless prepare_text.include?('refs/
 build_job = data.fetch('jobs').fetch('build')
 matrix = build_job.fetch('strategy', {}).fetch('matrix', {}).fetch('include', [])
 platforms = matrix.map { |entry| entry['platform'] }.compact.to_h { |platform| [platform, true] }.keys
-expected_platforms = %w[linux windows macos ios android]
+expected_platforms = %w[linux windows macos cloud-web]
 missing_platforms = expected_platforms.reject { |platform| platforms.include?(platform) }
 abort("Missing build matrix platforms: #{missing_platforms.join(', ')}") unless missing_platforms.empty?
+disallowed_platforms = %w[ios android].select { |platform| platforms.include?(platform) }
+abort("Mobile platforms must not be in xworkmate-app build matrix (moved to Xworkmate-mobile): #{disallowed_platforms.join(', ')}") unless disallowed_platforms.empty?
 
 text = File.read(workflow_path)
 required_snippets = [
@@ -96,9 +98,10 @@ abort("Missing workflow references: #{missing_snippets.join(', ')}") unless miss
 release_job = data.fetch('jobs').fetch('release')
 release_targets = release_job.fetch('strategy', {}).fetch('matrix', {}).fetch('include', [])
                              .map { |entry| entry['target'] }.compact
-expected_targets = %w[github_release launchpad_ppa obs_rpm]
+expected_targets = %w[github_release launchpad_ppa obs_rpm testflight_macos]
 missing_targets = expected_targets.reject { |target| release_targets.include?(target) }
 abort("Missing release targets: #{missing_targets.join(', ')}") unless missing_targets.empty?
+abort('testflight_ios must not be in xworkmate-app release targets (moved to Xworkmate-mobile).') if release_targets.include?('testflight_ios')
 
 puts 'Workflow structure check passed.'
 RUBY

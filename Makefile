@@ -30,8 +30,7 @@ DART_DEFINES := $(APP_DART_DEFINE_VERSION) $(APP_DART_DEFINE_BUILD) $(APP_DART_D
 
 .PHONY: help \
 	package-mac build-macos-arm64 build-macos-x64 \
-	build-windows-x64 build-linux-x64 build-ios-ipa \
-	build-android-apk build-android-play \
+	build-windows-x64 build-linux-x64 \
 	analyze format clean sync-macos-config dns-check dns-flush \
 	test check run build-linux build-macos sync-version package-linux package-deb package-rpm
 
@@ -46,9 +45,8 @@ help:
 	@echo "  build-macos-x64     Build macOS x64 release + DMG"
 	@echo "  build-windows-x64   Build Windows x64 release"
 	@echo "  build-linux-x64     Build Linux x64 release"
-	@echo "  build-ios-ipa       Build iOS IPA (requires macOS)"
-	@echo "  build-android-apk   Build Android APK and Play App Bundle"
-	@echo "  build-android-play  Build and verify a Play-uploadable signed AAB"
+	@echo ""
+	@echo "Note: iOS and Android builds live in git@github.com:shipyard-products/Xworkmate-mobile.git"
 	@echo ""
 	@echo "Utility targets:"
 	@echo "  analyze             Run Flutter static analysis"
@@ -84,20 +82,6 @@ build-windows-x64: ## Build Windows x64 release
 
 build-linux-x64: ## Build Linux x64 release
 	$(FLUTTER) build linux --release --build-name=$(APP_VERSION) --build-number=$(APP_BUILD_NUMBER) $(DART_DEFINES)
-
-build-ios-ipa: ## Build iOS IPA (requires macOS)
-	@if [ "$(UNAME_S)" != "Darwin" ]; then \
-		echo "This target requires macOS"; \
-		exit 1; \
-	fi
-	bash scripts/package-ios-ipa.sh
-
-build-android-apk: ## Build Android APK and Play App Bundle
-	bash scripts/package-android-apk.sh
-
-build-android-play: ## Build and verify a Play-uploadable signed AAB
-	bash scripts/package-android-apk.sh
-	bash scripts/verify-android-release.sh
 
 analyze: ## Run Flutter static analysis
 	$(FLUTTER) analyze

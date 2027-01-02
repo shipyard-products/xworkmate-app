@@ -68,21 +68,6 @@ apple_setup_signing_keychain() {
   apple_register_cleanup "rm -rf \"$tmp_dir\""
 }
 
-apple_install_provision_profile() {
-  local profile_name="${1:-xworkmate.mobileprovision}"
-
-  apple_require_signing_vars APPLE_PROVISION_PROFILE_BASE64
-
-  local profile_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
-  local profile_path="$profile_dir/$profile_name"
-
-  mkdir -p "$profile_dir"
-  printf '%s' "$APPLE_PROVISION_PROFILE_BASE64" | apple_decode_base64 > "$profile_path"
-
-  export APPLE_SIGNING_PROFILE_PATH="$profile_path"
-  apple_register_cleanup "rm -f \"$profile_path\""
-}
-
 apple_install_base64_provision_profile() {
   local source_var="${1:?base64 source variable is required}"
   local expected_bundle_id="${2:-}"

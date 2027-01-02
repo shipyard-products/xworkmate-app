@@ -107,6 +107,134 @@ class BuildReleaseMatrixTest(unittest.TestCase):
             linux_names = {p["name"] for p in by_id["linux"]["packages"]}
             self.assertEqual(linux_names, {"xworkmate_1.2.8-1_amd64.deb"})
 
+    def test_build_matrix_preserves_existing_mobile_platforms_for_desktop_only_release(self) -> None:
+        existing_matrix = {
+            "schemaVersion": 1,
+            "product": "xworkmate",
+            "defaultChannel": "stable",
+            "channels": {
+                "stable": {
+                    "tag": "v1.2.10",
+                    "version": "1.2.10",
+                    "channel": "stable",
+                    "platforms": [
+                        {
+                            "id": "macos",
+                            "label": "macOS",
+                            "labelZh": "macOS",
+                            "supportStatus": "supported",
+                            "packages": [{"name": "XWorkmate-1.2.10-arm64.dmg"}],
+                        },
+                        {
+                            "id": "ios",
+                            "label": "iOS",
+                            "labelZh": "iOS",
+                            "supportStatus": "supported",
+                            "packages": [
+                                {
+                                    "name": "XWorkmate-1.2.10.ipa",
+                                    "format": "ipa",
+                                    "primary": True,
+                                    "audience": "sideload",
+                                }
+                            ],
+                        },
+                        {
+                            "id": "android",
+                            "label": "Android",
+                            "labelZh": "Android",
+                            "supportStatus": "supported",
+                            "packages": [
+                                {
+                                    "name": "xworkmate-1.2.10-arm64.apk",
+                                    "format": "apk",
+                                    "primary": True,
+                                    "audience": "end_user",
+                                }
+                            ],
+                        },
+                    ],
+                },
+                "latest": {
+                    "tag": "v1.2.11-rc1",
+                    "version": "1.2.11-rc1",
+                    "channel": "latest",
+                    "platforms": [
+                        {
+                            "id": "ios",
+                            "label": "iOS",
+                            "labelZh": "iOS",
+                            "supportStatus": "supported",
+                            "packages": [
+                                {
+                                    "name": "XWorkmate-1.2.11-rc1.ipa",
+                                    "format": "ipa",
+                                    "primary": True,
+                                    "audience": "sideload",
+                                }
+                            ],
+                        },
+                    ],
+                },
+            },
+            "history": [],
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            for name in (
+                "XWorkmate-1.2.12-arm64.dmg",
+                "xworkmate-1.2.12-amd64.msi",
+                "xworkmate_1.2.12-1_amd64.deb",
+                "xworkmate-cloud-web-1.2.12-linux-amd64.tar.gz",
+            ):
+                (dist / name).write_bytes(b"desktop-payload")
+
+            matrix, entry = brm.build_matrix(
+                "xworkmate",
+                "v1.2.12",
+                "stable",
+                dist,
+                repo="shipyard-products/xworkmate-app",
+                commit_sha="1234567890ab",
+                existing_matrix=existing_matrix,
+            )
+
+            stable_by_id = {p["id"]: p for p in entry["platforms"]}
+            self.assertEqual(
+                set(stable_by_id.keys()),
+                {"android", "cloud-web", "ios", "linux", "macos", "windows"},
+            )
+            self.assertEqual(
+                stable_by_id["macos"]["packages"][0]["name"],
+                "XWorkmate-1.2.12-arm64.dmg",
+            )
+            self.assertEqual(
+                stable_by_id["ios"]["packages"][0]["name"],
+                "XWorkmate-1.2.10.ipa",
+            )
+            self.assertEqual(
+                stable_by_id["android"]["packages"][0]["name"],
+                "xworkmate-1.2.10-arm64.apk",
+            )
+
+            latest_by_id = {
+                p["id"]: p for p in matrix["channels"]["latest"]["platforms"]
+            }
+            # latest channel preserves its own ios entry and falls back to stable for android
+            self.assertEqual(
+                latest_by_id["ios"]["packages"][0]["name"],
+                "XWorkmate-1.2.11-rc1.ipa",
+            )
+            self.assertEqual(
+                latest_by_id["android"]["packages"][0]["name"],
+                "xworkmate-1.2.10-arm64.apk",
+            )
+            self.assertEqual(
+                latest_by_id["macos"]["packages"][0]["name"],
+                "XWorkmate-1.2.12-arm64.dmg",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

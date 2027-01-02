@@ -69,34 +69,12 @@ case "$platform" in
 
     set_build_state "true" ""
     ;;
-  ios)
-    required_vars=(
-      APPLE_CERT_P12_BASE64
-      APPLE_CERT_PASSWORD
-      APPLE_PROVISION_PROFILE_BASE64
-      APPLE_KEYCHAIN_PASSWORD
-    )
-
-    missing=()
-    for var_name in "${required_vars[@]}"; do
-      if [[ -z "${!var_name:-}" ]]; then
-        missing+=("$var_name")
-      fi
-    done
-
-    if [[ "${#missing[@]}" -gt 0 ]]; then
-      warn_unsigned_build "${missing[*]}"
-      set_build_state "true" "missing iOS signing secrets: ${missing[*]}; will produce unsigned app bundle"
-      exit 0
-    fi
-
-    set_build_state "true" ""
-    ;;
-  android)
-    set_build_state "true" ""
-    ;;
   cloud-web)
     set_build_state "true" ""
+    ;;
+  ios|android)
+    echo "Platform '$platform' builds moved to git@github.com:shipyard-products/Xworkmate-mobile.git." >&2
+    exit 1
     ;;
   *)
     echo "Unsupported platform: $platform" >&2
