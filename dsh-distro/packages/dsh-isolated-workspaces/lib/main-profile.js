@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual as equal } from 'node:util'
 import * as yaml from 'yaml'
 import { extractMcpServersFromPatchDocs, readSettingFile } from './generator.js'
+import { resolveMainProfileDir } from './paths.js'
 import { supported } from './studio/subscriptions-profile.js'
 
 const plugin = '@deepseek-ai/dsh-mcp-manager/server'
@@ -230,7 +231,7 @@ function listing(state, kind) {
 function storage(root, kind) {
   if (typeof root !== 'string' || !path.isAbsolute(root) || !path.basename(path.resolve(root))) fail()
   root = path.resolve(root)
-  const dir = path.join(root,'profiles','desktop'), file = path.join(dir,'cordis.patch.yml')
+  const dir = resolveMainProfileDir(root), file = path.join(dir,'cordis.patch.yml')
   function guard() {
     for (const folder of [root,path.dirname(dir),dir]) {
       const st = fs.lstatSync(folder)

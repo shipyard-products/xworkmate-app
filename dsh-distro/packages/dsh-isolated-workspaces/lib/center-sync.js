@@ -6,7 +6,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { normalizeDoc } from '../vendor/session-hub/lib/router/routes.js'
-import { resolveSpaceHome, workspacesDataRoot, getYamlModule } from './paths.js'
+import { resolveMainProfileName, resolveSpaceHome, workspacesDataRoot, getYamlModule } from './paths.js'
 import { writeJsonAtomic, writeFileAtomic } from './fs-utils.js'
 import { portableValue, mergePortable, mergePluginData } from './plugin-settings.js'
 
@@ -18,8 +18,8 @@ const ADAPTERS = new Map([
   ['dsh-int-model-search', ['picker', 'favorites.json']],
 ])
 const GENERIC_FILES = ['config.json', 'settings.json', 'preferences.json', 'options.json', 'templates.json']
-const PROFILE_FILES = { main: 'profiles/desktop/cordis.patch.yml', space: 'profiles/web/cordis.patch.yml' }
-const PROFILE_PKG = { main: 'profiles/desktop/package.json', space: 'profiles/web/package.json' }
+const PROFILE_FILES = { main: (home) => `profiles/${resolveMainProfileName(home)}/cordis.patch.yml`, space: 'profiles/web/cordis.patch.yml' }
+const PROFILE_PKG = { main: (home) => `profiles/${resolveMainProfileName(home)}/package.json`, space: 'profiles/web/package.json' }
 const MAX_DATA_BYTES = 8 * 1024 * 1024
 const MAX_PRESET_BYTES = 2 * 1024 * 1024
 const MAX_PRESET_TOTAL = 16 * 1024 * 1024
@@ -746,7 +746,7 @@ function collectData(unit, forTarget) {
 
 function collectMainBundles(unit) {
   try {
-    const buf = readUnder(unit.home, PROFILE_PKG.main)
+    const buf = readUnder(unit.home, PROFILE_PKG.main(unit.home))
     if (!buf) return []
     const pkg = parseJsonText(buf)
     return Array.isArray(pkg?.dsh?.profile?.bundles) ? pkg.dsh.profile.bundles.filter((x) => typeof x === 'string' && x) : []
@@ -772,8 +772,9 @@ function collectUnit(refId, { doc, mainHome, yaml, forTarget = false, snapshot =
   }
   if (refId === 'main') {
     if (!doc) { /* main source only needs files */ }
-    const unit = emptyUnit({ id: 'main', kind: 'main', name: '主界面', home: mainHome, record: null, profileKind: 'desktop' })
-    unit.patchRaw = readUnder(mainHome, PROFILE_FILES.main)
+    const mainProfileKind = resolveMainProfileName(mainHome)
+    const unit = emptyUnit({ id: 'main', kind: 'main', name: '主界面', home: mainHome, record: null, profileKind: mainProfileKind })
+    unit.patchRaw = readUnder(mainHome, PROFILE_FILES.main(mainHome))
     ingestRows(unit, unit.patchRaw ? unit.patchRaw.toString('utf8') : '', yaml)
     unit.bundles = collectMainBundles(unit)
     unit.active = new Set(unit.bundles)

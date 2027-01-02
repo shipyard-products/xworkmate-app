@@ -45,7 +45,7 @@ import {
   STANDARD_LOCAL_TOOL_OUTPUT,
   validateLocalToolName,
 } from './local-tools-loader.js'
-import { canonicalizeDirectory } from './paths.js'
+import { canonicalizeDirectory, resolveMainProfileDir } from './paths.js'
 import { pluginExceptions } from './group-policy.js'
 import {
   createSecretInputToolSpec,
@@ -177,7 +177,7 @@ function isStrictlyInsideDir(root, target) {
  * 并建立 `node_modules` Junction 链接，使主界面与所有工作空间立即可见。
  */
 export function registerPluginIntoMainDesktop({ mainHome, pkgName, pluginDir }) {
-  const desktopDir = path.join(path.resolve(mainHome), 'profiles', 'desktop')
+  const desktopDir = resolveMainProfileDir(mainHome)
   const pkgFile = path.join(desktopDir, 'package.json')
   if (!fs.existsSync(pkgFile)) {
     throw new Error(`未找到主界面 profile 清单：${pkgFile}`)

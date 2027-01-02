@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { getYamlModule } from '../paths.js'
+import { getYamlModule, resolveMainProfileDir, resolveMainProfileName } from '../paths.js'
 import { KNOWN_PORT_PLUGINS, readMainProfileManifest, readSpaceDirectMcpServers, readSpaceExclusivePlugins } from '../generator.js'
 import { normalizeIsolationOptions, normalizeIsolatedPorts, allowsMainCredentialFallback } from '../registry.js'
 import { readSpaceScheduledTasks } from '../host-manager.js'
@@ -81,10 +81,11 @@ export function inspectProfile({mainHome,home,sp,registry,installAnchor,mcpCatal
   const dir=path.join(home,'profiles','web'), pkgFile=path.join(dir,'package.json'), pkg=json(pkgFile), patch=path.join(dir,'cordis.patch.yml')
   const manifestFile=path.join(dir,'manifest.json'), manifest=json(manifestFile), recFile=path.join(home,'workspace.json'), rec=json(recFile)
   const yaml=getYamlModule(installAnchor), bundles=arr(pkg?.dsh?.profile?.bundles), plugins=arr(sp.plugins).filter(packageId)
-  let main={pkgPath:path.join(path.resolve(mainHome),'profiles','desktop','package.json'),exists:false,corrupt:false,dependencies:{},bundles:[],fingerprint:'missing'}
+  const mainProfileName = resolveMainProfileName(mainHome)
+  let main={pkgPath:path.join(resolveMainProfileDir(mainHome),'package.json'),exists:false,corrupt:false,dependencies:{},bundles:[],fingerprint:'missing'}
   try { main=readMainProfileManifest(mainHome) } catch (err) {
     main={...main,exists:true,corrupt:true,error:String(err?.message||err),fingerprint:'corrupt'}
-    add({severity:'error',code:'main_profile_corrupt',title:'主界面 profiles/desktop/package.json 损坏（空间已降级隔离运行）',detail:main.error.slice(0,240),file:main.pkgPath,impact:'主界面启动'})
+    add({severity:'error',code:'main_profile_corrupt',title:`主界面 profiles/${mainProfileName}/package.json 损坏（空间已降级隔离运行）`,detail:main.error.slice(0,240),file:main.pkgPath,impact:'主界面启动'})
   }
   const isIso=rep.isolationMode==='isolated', isoOpts=normalizeIsolationOptions(sp.isolationOptions)
   const paths=[sp.primaryDir,...arr(sp.extraDirs)]

@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { readJsonSafe, writeJsonAtomic } from './fs-utils.js'
+import { resolveMainProfileDir, resolveMainProfileName } from './paths.js'
 
 const OFFICIAL_PREFIX = '@deepseek-ai/'
 const DESKTOP_REQUIRED = '@deepseek-ai/dsh-desktop-host'
@@ -81,9 +82,7 @@ function defaultDesktopLogsDir() {
   return path.join(cfg, 'DeepSeek Harness', 'logs')
 }
 
-function resolveMainProfileDir(mainHome) {
-  return path.join(path.resolve(mainHome), 'profiles', 'desktop')
-}
+// resolveMainProfileDir imported from ./paths.js
 
 function withDesktopProfileLock(profileDir, fn) {
   fs.mkdirSync(profileDir, { recursive: true })
@@ -166,7 +165,7 @@ function scanProfileHealth(mainHome) {
   const issues = []
   let pkg = null
   if (!isRegularFile(pkgPath)) {
-    issues.push({ file: 'package.json', code: 'missing', message: '主界面 profiles/desktop/package.json 缺失' })
+    issues.push({ file: 'package.json', code: 'missing', message: `主界面 profiles/${resolveMainProfileName(mainHome)}/package.json 缺失` })
   } else {
     try {
       const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
@@ -377,7 +376,7 @@ export function toggleMainPlugin({ mainHome, pkgName, enabled }) {
   const profileDir = resolveMainProfileDir(mainHome)
   const pkgPath = path.join(profileDir, 'package.json')
   return withDesktopProfileLock(profileDir, () => {
-    if (!isRegularFile(pkgPath)) throw new Error('主界面 profiles/desktop/package.json 不存在，无法修改插件状态')
+    if (!isRegularFile(pkgPath)) throw new Error(`主界面 profiles/${resolveMainProfileName(mainHome)}/package.json 不存在，无法修改插件状态`)
     let pkg
     try { pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) } catch {
       throw new Error('主界面 package.json 已损坏，请先在下方使用「恢复配置备份」还原')

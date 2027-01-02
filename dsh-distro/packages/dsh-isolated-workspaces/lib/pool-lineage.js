@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { resolveMainProfileDir } from './paths.js'
 
 const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const sha256 = data => createHash('sha256').update(data).digest('hex')
@@ -329,7 +330,7 @@ export function checkLocalImportPathBoundary(targetPath, { mainHome = '', hidden
   if (mainHome && path.isAbsolute(mainHome)) {
     let realMain = path.resolve(mainHome)
     try { realMain = fs.realpathSync.native(realMain) } catch {}
-    const desktopProfile = cmp(path.join(realMain, 'profiles', 'desktop'))
+    const desktopProfile = cmp(resolveMainProfileDir(realMain))
     if (isInside(realCmp, desktopProfile)) {
       return { forbidden: true, reason: '禁止从主界面档案目录直接导入 / Importing from desktop profile is forbidden' }
     }

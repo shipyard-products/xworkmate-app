@@ -32,6 +32,67 @@ export function portableValue(value) {
     !/(?:^sessions?|history|^logs?|accounts?|credentials?|cookies?|headers?|authorization|dataDir|storagePath|privateKey|password|passwd|tokens?|apiKeys?|secrets?|oauth|auth|sessionId|accessKey|keyring|keychain)$/i.test(k.replace(/[-_.\s]/g,'')) && portableValue(v))
 }
 
+const PROVIDER_SECRET_KEY_RE = /(?:^sessions?|history|^logs?|credentials?|cookies?|headers?|authorization|dataDir|storagePath|privateKey|password|passwd|tokens?|apiKeys?|secrets?|oauth|auth|sessionId|accessKey|keyring|keychain)$/i
+const CREDENTIAL_REF_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/
+
+function sanitizeSafeCredentialRef(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || !CREDENTIAL_REF_NAME_RE.test(trimmed) || !portableValue(trimmed)) return null
+  return trimmed
+}
+
+function sanitizeProviderAccountEntry(raw) {
+  if (!object(raw)) return null
+  const out = {}
+  if (typeof raw.label === 'string' && raw.label.trim() && portableValue(raw.label.trim())) {
+    out.label = raw.label.trim()
+  }
+  const apiKeyEnv = sanitizeSafeCredentialRef(raw.apiKeyEnv)
+  if (apiKeyEnv) out.apiKeyEnv = apiKeyEnv
+  if (typeof raw.enabled === 'boolean') out.enabled = raw.enabled
+  if (typeof raw.tier === 'string' && raw.tier.trim() && portableValue(raw.tier.trim())) {
+    out.tier = raw.tier.trim()
+  }
+  if (typeof raw.priority === 'number' && Number.isFinite(raw.priority)) {
+    out.priority = raw.priority
+  }
+  if (object(raw.quota) && portableValue(raw.quota)) {
+    out.quota = structuredClone(raw.quota)
+  }
+  // Never copy literal apiKey or unknown secret fields from account entries.
+  return Object.keys(out).length > 0 ? out : null
+}
+
+/**
+ * 清洗云模型 Provider 插件配置（如 llm-google-aistudio / llm-nvidia-nim / llm-ollama-cloud / dsh-litellm-panel）：
+ * - 严禁复制任何明文 apiKey / secret / token / password / headers / authorization；
+ * - 允许保留安全凭据引用名（apiKeyEnv）、非敏感运行参数以及脱敏后的多账号引用元数据（仅 label / apiKeyEnv / enabled / tier / priority / quota）。
+ */
+export function sanitizeProviderPluginConfig(rawCfg) {
+  if (!object(rawCfg)) return null
+  const out = {}
+  for (const [key, value] of Object.entries(rawCfg)) {
+    if (Object.hasOwn(Object.prototype, key)) continue
+    if (key === 'apiKeyEnv') {
+      const ref = sanitizeSafeCredentialRef(value)
+      if (ref) out.apiKeyEnv = ref
+      continue
+    }
+    if (key === 'accounts') {
+      if (Array.isArray(value)) {
+        const sanitizedAccounts = value.map(sanitizeProviderAccountEntry).filter(Boolean)
+        if (sanitizedAccounts.length > 0) out.accounts = sanitizedAccounts
+      }
+      continue
+    }
+    if (PROVIDER_SECRET_KEY_RE.test(key.replace(/[-_.\s]/g, ''))) continue
+    if (!portableValue(value)) continue
+    out[key] = structuredClone(value)
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
+
 // Local-only siblings must not disappear just because the source supplied a partial object.
 export function mergePortable(local, data) {
   if (!object(data) || !object(local)) return data

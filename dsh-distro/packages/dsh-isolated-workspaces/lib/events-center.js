@@ -28,7 +28,7 @@ import {
 import { readSpaceScheduledTasks } from './host-manager.js'
 import { roleEvents, approveRoleGroups } from './roles.js'
 import { subscriptionEvents, resolveSubscriptionEvent } from './studio/subscriptions.js'
-import { resolveDshInstall, resolveSpaceHome } from './paths.js'
+import { resolveDshInstall, resolveMainProfileDir, resolveMainProfileName, resolveSpaceHome } from './paths.js'
 
 /**
  * 扫描并生成当前所有待审批的跨主界面/跨空间联动事件列表。
@@ -42,7 +42,8 @@ import { resolveDshInstall, resolveSpaceHome } from './paths.js'
 export function scanWorkspaceEvents(opts) {
   const { mainHome, registry, hostManager, mcpCatalog, installAnchor = null, mainFailure = null, mainStatus = null } = opts
   const installInfo = resolveDshInstall({ installAnchor })
-  let mainProfile = { pkgPath: path.join(path.resolve(mainHome), 'profiles', 'desktop', 'package.json'), exists: false, dependencies: {}, bundles: [], fingerprint: 'corrupt' }
+  const mainProfileName = resolveMainProfileName(mainHome)
+  let mainProfile = { pkgPath: path.join(resolveMainProfileDir(mainHome), 'package.json'), exists: false, dependencies: {}, bundles: [], fingerprint: 'corrupt' }
   let mainProfileError = ''
   try {
     mainProfile = readMainProfileManifest(mainHome)
@@ -75,7 +76,7 @@ export function scanWorkspaceEvents(opts) {
       severity: 'danger',
       spaceId: null,
       spaceName: '主界面',
-      title: '主界面配置档案损坏，无法读取 profiles/desktop/package.json',
+      title: `主界面配置档案损坏，无法读取 profiles/${mainProfileName}/package.json`,
       detail: `${mainProfileError}。工作空间仍可在大厅中正常使用；请切换到「主界面救援」恢复配置备份。`,
       actions: [
         { id: 'open-main-rescue', label: '前往主界面救援', style: 'primary' },

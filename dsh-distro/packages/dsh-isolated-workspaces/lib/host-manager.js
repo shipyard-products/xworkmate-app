@@ -23,12 +23,77 @@ const execFileAsync = promisify(execFile)
 import { readJsonSafe } from './fs-utils.js'
 import { assertNoResident } from './studio/portable-guard.js'
 import { generateSpaceProfile } from './generator.js'
+import { hasBlankAccountCreation } from './registry.js'
 import {
+  getYamlModule,
   isValidSpaceId,
   resolveDshInstall,
   resolveSpaceAgentsHome,
   resolveSpaceHome,
 } from './paths.js'
+
+const LITELLM_KEY_ENV = 'DSH_LITELLM_KEY'
+const MAX_HOST_CRED_BYTES = 2 * 1024 * 1024
+const MAX_LITELLM_KEY_BYTES = 4096
+
+function readRegularHostFile(hostMainHome, relParts, maxBytes) {
+  try {
+    let cur = path.resolve(hostMainHome)
+    const rootSt = fs.lstatSync(cur, { throwIfNoEntry: false })
+    if (!rootSt?.isDirectory() || rootSt.isSymbolicLink()) return null
+    for (let i = 0; i < relParts.length; i++) {
+      cur = path.join(cur, relParts[i])
+      const st = fs.lstatSync(cur, { throwIfNoEntry: false })
+      if (!st || st.isSymbolicLink()) return null
+      if (i === relParts.length - 1) {
+        if (!st.isFile() || st.nlink !== 1 || st.size > maxBytes) return null
+        return fs.readFileSync(cur, 'utf8')
+      }
+      if (!st.isDirectory()) return null
+    }
+  } catch (err) {
+    console.debug('[dsh-isolated-workspaces] readRegularHostFile skipped:', err?.message || err)
+  }
+  return null
+}
+
+/**
+ * 最小权限白名单解析子空间所需的 LiteLLM 网关密钥（仅解析 `DSH_LITELLM_KEY` 单一引用，绝不读取或透传其他宿主凭据）。
+ * 优先级：env.DSH_LITELLM_KEY > env.XWORKMATE_TENANT_VIRTUAL_KEY > hostMainHome/.credentials.yaml(refs.DSH_LITELLM_KEY) > hostMainHome/resource-center/litellm.key
+ */
+export function resolveChildLitellmKey({ hostMainHome = null, env = process.env, installAnchor = null } = {}) {
+  const fromDirectEnv = typeof env?.[LITELLM_KEY_ENV] === 'string' ? env[LITELLM_KEY_ENV].trim() : ''
+  if (fromDirectEnv) return fromDirectEnv
+
+  const fromTenantVirtualKey = typeof env?.XWORKMATE_TENANT_VIRTUAL_KEY === 'string'
+    ? env.XWORKMATE_TENANT_VIRTUAL_KEY.trim()
+    : ''
+  if (fromTenantVirtualKey) return fromTenantVirtualKey
+
+  if (typeof hostMainHome === 'string' && hostMainHome.trim()) {
+    const rawCred = readRegularHostFile(hostMainHome, ['.credentials.yaml'], MAX_HOST_CRED_BYTES)
+    if (rawCred && rawCred.trim()) {
+      try {
+        const yamlMod = getYamlModule(installAnchor)
+        const parse = yamlMod?.parse || yamlMod?.default?.parse
+        if (typeof parse === 'function') {
+          const doc = parse(rawCred, { logLevel: 'silent' })
+          const refVal = doc?.refs && typeof doc.refs === 'object' ? doc.refs[LITELLM_KEY_ENV] : null
+          if (typeof refVal === 'string' && refVal.trim()) return refVal.trim()
+        }
+      } catch (err) {
+        console.debug('[dsh-isolated-workspaces] resolveChildLitellmKey .credentials.yaml parse skipped:', err?.message || err)
+      }
+    }
+
+    const rawKeyFile = readRegularHostFile(hostMainHome, ['resource-center', 'litellm.key'], MAX_LITELLM_KEY_BYTES)
+    if (rawKeyFile && rawKeyFile.trim() && !rawKeyFile.includes('\0')) {
+      return rawKeyFile.trim()
+    }
+  }
+
+  return null
+}
 
 // 就绪行可能恰好是 stdout 的最后一段（尚无尾随换行/空格），因此结尾允许是字符串末尾；
 // 否则最后一行无换行时永远匹配不到，会一直等到启动超时再被 SIGKILL，并误报成「意外退出」。
@@ -342,6 +407,7 @@ export class SpaceHostManager extends EventEmitter {
         genRes = generateSpaceProfile({
           space,
           mainHome: this.registry.mainHome,
+          hostMainHome: this.registry.hostMainHome || this.registry.mainHome,
           safeMode,
           mcpProxyUrl,
           mcpProxyToken,
@@ -422,6 +488,17 @@ export class SpaceHostManager extends EventEmitter {
         DSH_WORKSPACES_SPACE_ID: spaceId,
         DSH_WORKSPACES_MAIN_HOME: this.registry.mainHome,
         DSH_FRAME_ANCESTORS: process.env.DSH_FRAME_ANCESTORS || "'self' http://127.0.0.1:* http://localhost:*",
+      }
+      // 最小权限注入 Cloud-Web/宿主 LiteLLM 网关密钥（仅 DSH_LITELLM_KEY 单一引用，绝不挂载宿主 .credentials.yaml 给租户子空间）
+      if (!safeMode && !hasBlankAccountCreation(space) && !String(childEnv[LITELLM_KEY_ENV] || '').trim()) {
+        const resolvedLitellmKey = resolveChildLitellmKey({
+          hostMainHome: this.registry.hostMainHome || this.registry.mainHome,
+          env: childEnv,
+          installAnchor: this.install.installAnchor,
+        })
+        if (resolvedLitellmKey) {
+          childEnv[LITELLM_KEY_ENV] = resolvedLitellmKey
+        }
       }
       // 不继承管理端标记或上一个大厅地址；控制通道与共享业务桥互相独立。
       for (const key of Object.keys(childEnv)) {

@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { getYamlModule, resolveSpaceHome } from '../paths.js'
+import { getYamlModule, resolveMainProfileDir, resolveSpaceHome } from '../paths.js'
 
 const oneOf = (...options) => value => options.includes(value)
 const theme = oneOf('light', 'dark', 'system', 'auto')
@@ -148,7 +148,7 @@ export function locations(mainHome, id) {
   const root = path.resolve(mainHome), home = resolveSpaceHome(root, id)
   // Same location as workspacesDataRoot, without its legacy migration on a read.
   const state = path.join(root, 'plugin-data', 'dsh-isolated-workspaces', 'studio', 'subscriptions', id + '.json')
-  const main = path.join(root, 'profiles', 'desktop', 'cordis.patch.yml')
+  const main = path.join(resolveMainProfileDir(root), 'cordis.patch.yml')
   const local = path.join(home, 'profiles', 'web', 'cordis.patch.yml')
   function read(file) {
     if (!safe(root,file)) return null

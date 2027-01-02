@@ -43,6 +43,8 @@ import {
   canonicalizeDirectory,
   getYamlModule,
   resolveDshInstall,
+  resolveMainProfileDir,
+  resolveMainProfileName,
   resolveSpaceAgentsHome,
   resolveSpaceHome,
   resolveSpaceSnapshotsDir,
@@ -58,8 +60,8 @@ import {
 } from './registry.js'
 import { syncSpaceSkillsDirectory, WORKSPACE_MANAGEMENT_TOOLS } from './workspace-skill.js'
 import { assertNoTenantLinkSpecs } from './tenant-workspace.js'
-import { pluginFile, pluginSources, portableValue, mergePluginData, profileSelection, detachedSettings } from './plugin-settings.js'
-import { readEffectiveLlmProviders, adoptOfficialDefaultModelDrift, reconcileOfficialOverrideRows } from './official-drift.js'
+import { pluginFile, pluginSources, portableValue, sanitizeProviderPluginConfig, mergePluginData, profileSelection, detachedSettings } from './plugin-settings.js'
+import { readEffectiveLlmProviders, adoptOfficialDefaultModelDrift, normalizeDefaultModelConfig, reconcileOfficialOverrideRows } from './official-drift.js'
 
 /** 通过主 Host HTTP 桥接从属模式共享数据的插件（严禁同时挂 Junction 双进程直写磁盘，Q79/Q81） */
 export const BRIDGE_MANAGED_PLUGINS = new Set([
@@ -714,6 +716,7 @@ function readSpacePermissionDefaults(existingYaml, installAnchor) {
  */
 export function readMainAppSettingsYaml({
   mainHome,
+  hostMainHome = null,
   allowedPlugins = [],
   includePlugins = true,
   includePermission = false,
@@ -721,8 +724,9 @@ export function readMainAppSettingsYaml({
   includeCustomAgentPresets = true,
   installAnchor = null,
 }) {
-  const mainPatchPath = path.join(path.resolve(mainHome), 'profiles', 'desktop', 'cordis.patch.yml')
-  const raw = readSettingFile(mainHome, mainPatchPath)?.toString('utf8')
+  const sourceHome = hostMainHome ? path.resolve(hostMainHome) : path.resolve(mainHome)
+  const mainPatchPath = path.join(resolveMainProfileDir(sourceHome), 'cordis.patch.yml')
+  const raw = readSettingFile(sourceHome, mainPatchPath)?.toString('utf8')
   if (!raw || !raw.trim()) return { yamlBlock: '', ids: [], entries: [] }
 
   const yamlMod = getYamlModule(installAnchor)
@@ -929,9 +933,10 @@ function alignManagedBlockPermission(managedText, permDefaults) {
 /**
  * 显式将主界面最新的 App 通用设置（普通模式含白名单插件配置；隔离模式默认不含第三方插件配置）与 `.agent-presets` 同步到指定空间。
  */
-export function syncAppSettingsFromMain({ space, mainHome, includePlugins = null, includePermission = false, installAnchor = null }) {
+export function syncAppSettingsFromMain({ space, mainHome, hostMainHome = null, includePlugins = null, includePermission = false, installAnchor = null }) {
   if (!space || !space.id) throw new Error('缺少空间记录')
   const spaceHome = resolveSpaceHome(mainHome, space.id)
+  const sourceHome = hostMainHome ? path.resolve(hostMainHome) : path.resolve(mainHome)
 
   const shouldIncludePlugins = includePlugins !== null
     ? Boolean(includePlugins)
@@ -940,6 +945,7 @@ export function syncAppSettingsFromMain({ space, mainHome, includePlugins = null
   const privateNames = privatePluginNames(spaceHome)
   const inherited = readMainAppSettingsYaml({
     mainHome,
+    hostMainHome: sourceHome,
     allowedPlugins: (space.plugins || []).filter(id=>!privateNames.has(id.toLowerCase())),
     includePlugins: shouldIncludePlugins,
     includePermission,
@@ -950,7 +956,7 @@ export function syncAppSettingsFromMain({ space, mainHome, includePlugins = null
     const text = inherited.yamlBlock
       ? mergeAppSettings(existing, yaml, parseSettingRows(inherited.yamlBlock, yaml).doc.contents.items).text
       : undefined
-    const presets = collectPresetChanges(spaceHome, { mainHome })
+    const presets = collectPresetChanges(spaceHome, { mainHome: sourceHome })
     return { text, presets, result: { ok: true, count: inherited.ids.length, ids: inherited.ids,
       includePlugins: shouldIncludePlugins, presetsCopied: presets.length } }
   })
@@ -959,8 +965,10 @@ export function syncAppSettingsFromMain({ space, mainHome, includePlugins = null
 /**
  * 列出主界面中可手动同步进指定空间的第三方/可选插件配置与 `plugin-data` 摘要（Q12 弹窗勾选源）。
  */
-function pluginPlan(mainHome,space,installAnchor) {
+function pluginPlan(mainHome,space,installAnchor,hostMainHome=null) {
+  const sourceHome=hostMainHome ? path.resolve(hostMainHome) : path.resolve(mainHome)
   const spaceHome=resolveSpaceHome(mainHome,space.id), yaml=getYamlModule(installAnchor)
+  const mainProfileName=resolveMainProfileName(sourceHome)
   const profile=(root,kind,fallback)=>{
     const read=name=>readSettingFile(root,path.join(root,'profiles',kind,name))?.toString('utf8')
     const pkg=readProfileJson(root,path.join(root,'profiles',kind,'package.json'))
@@ -968,26 +976,32 @@ function pluginPlan(mainHome,space,installAnchor) {
     const bundles=pkg?.dsh?.profile?.bundles
     return {...profileSelection(Array.isArray(bundles)?bundles:fallback,rows),rows}
   }
-  const source=profile(mainHome,'desktop',[]), target=profile(spaceHome,'web',space.plugins || [])
-  const plan=pluginSources({mainHome,spaceHome,space,source,target,read:readSettingFile,safe:settingPathSafe})
+  const source=profile(sourceHome,mainProfileName,[]), target=profile(spaceHome,'web',space.plugins || [])
+  const mountedTargetPlugins=[...new Set([...(space.plugins || []), ...[...target.active].filter(id=>AUTO_INHERITED_LLM_PROVIDER_BUNDLES.includes(id))])]
+  const spaceWithProviders={...space,plugins:mountedTargetPlugins}
+  const plan=pluginSources({mainHome:sourceHome,spaceHome,space:spaceWithProviders,source,target,read:readSettingFile,safe:settingPathSafe})
   for (const name of privatePluginNames(spaceHome)) plan.delete(name)
+  const cordisIdToPkg=buildBundleCordisIdMap(resolveMainProfileDir(sourceHome),mountedTargetPlugins,yaml)
   for(const row of source.rows) {
     const id=row?.id?.trim?.(), cfg=row?.config
     if(!id || id.startsWith('mcp') || NEVER_INHERIT_SETTING_IDS.has(id) || row.disabled || row.insert || isInheritableOfficialSettingEntry(row)) continue
-    const pkg=row.name || id, item=plan.get(pkg)
-    if(!item || !space.plugins?.includes(pkg) || !cfg || typeof cfg!=='object' || Array.isArray(cfg) || !Object.keys(cfg).length) continue
-    if(!portableValue(cfg)) {item.skipped.push('protected');continue}
+    const pkg=cordisIdToPkg.get(id) || row.name || id, item=plan.get(pkg)
+    if(!item || !mountedTargetPlugins.includes(pkg) || !cfg || typeof cfg!=='object' || Array.isArray(cfg) || !Object.keys(cfg).length) continue
+    const isLlmProvider=AUTO_INHERITED_LLM_PROVIDER_BUNDLES.includes(pkg) || KNOWN_LLM_PROVIDER_CORDIS_IDS.has(id)
+    const cleanCfg=isLlmProvider ? sanitizeProviderPluginConfig(cfg) : (portableValue(cfg) ? cfg : null)
+    if(!cleanCfg) {item.skipped.push('protected');continue}
     item.configs ??= new Map()
-    item.configs.set(id,{...item.configs.get(id),...cfg})
+    item.configs.set(id,{...item.configs.get(id),...cleanCfg})
   }
   return plan
 }
 
-export function listSyncableMainPluginConfigs({mainHome,space,installAnchor=null}) {
-  const catalog = collectAllPluginsCatalog(mainHome, installAnchor)
+export function listSyncableMainPluginConfigs({mainHome,hostMainHome=null,space,installAnchor=null}) {
+  const sourceHome = hostMainHome || mainHome
+  const catalog = collectAllPluginsCatalog(sourceHome, installAnchor)
   const metaById = new Map(catalog.map((p) => [p.id, p]))
   const isolatedPorts = normalizeIsolatedPorts(space?.isolatedPorts)
-  return [...pluginPlan(mainHome,space,installAnchor).values()].map(({id,configs,files,viaHub,shared,skipped})=>({
+  return [...pluginPlan(mainHome,space,installAnchor,sourceHome).values()].map(({id,configs,files,viaHub,shared,skipped})=>({
     id,title:metaById.get(id)?.title||id,description:metaById.get(id)?.description||'',viaHub,shared,
     hasCordisConfig:!!configs?.size,cordisEntryId:configs?.keys().next().value || null,
     hasPluginData:files.length>0,pluginDataFiles:files.length,dataLabels:files.map(f=>f.label),
@@ -995,11 +1009,11 @@ export function listSyncableMainPluginConfigs({mainHome,space,installAnchor=null
   })).sort((a,b)=>a.id.localeCompare(b.id))
 }
 
-function syncSelectedSettings({mainHome,space,pluginIds,syncCordisConfig,syncPluginData,installAnchor}) {
+function syncSelectedSettings({mainHome,hostMainHome=null,space,pluginIds,syncCordisConfig,syncPluginData,installAnchor}) {
   const home=resolveSpaceHome(mainHome,space.id)
   if(!syncCordisConfig && !syncPluginData) throw Error('未选择同步内容')
   return changeAppSettings(home,existing=>{
-    const plan=pluginPlan(mainHome,space,installAnchor)
+    const plan=pluginPlan(mainHome,space,installAnchor,hostMainHome)
     if(pluginIds!==undefined && (!Array.isArray(pluginIds)||!pluginIds.length||pluginIds.some(id=>!plan.has(id)))) throw Error('插件不在本空间同步清单中或选择为空')
     const selectedPlugins=[...new Set(pluginIds??plan.keys())]
     const skipped=[],syncedDataIds=[],syncedCordisIds=[],preservedIsolatedPorts={},changes=[],incoming=[]
@@ -1043,6 +1057,7 @@ function syncSelectedSettings({mainHome,space,pluginIds,syncCordisConfig,syncPlu
  */
 export function syncPluginConfigsFromMain({
   mainHome,
+  hostMainHome = null,
   space,
   pluginIds,
   mode = 'settings',
@@ -1053,7 +1068,7 @@ export function syncPluginConfigsFromMain({
   if (!space || !space.id) throw new Error('缺少空间记录')
   // Legacy full requests are downgraded explicitly.
   if (mode !== 'settings' && (mode !== 'full' || !Array.isArray(pluginIds) || !pluginIds.length || pluginIds.some(id=>!space.plugins?.includes(id)))) throw Error('同步模式或插件选择无效 / Invalid plugin sync selection')
-  const result=syncSelectedSettings({mainHome,space,pluginIds,syncCordisConfig,syncPluginData,installAnchor})
+  const result=syncSelectedSettings({mainHome,hostMainHome,space,pluginIds,syncCordisConfig,syncPluginData,installAnchor})
   return {...result,mode:'settings',requestedMode:mode,directoryCopy:false}
 }
 
@@ -1197,12 +1212,13 @@ function readEffectiveLocalSettingConfig(existingYaml, yamlMod, settingId) {
  * 快速创建一次性复制主端官方设置（外观、官方行为、权限/审批偏好）到空间自己的 App 设置块。
  * 不复制插件白名单配置、不复制自定义 Agent 预设、不读取凭据/模型、不建立后续同步。
  */
-export function applyOfficialSettingsFromMainOnce({ mainHome, space, spaceId = null, installAnchor = null }) {
+export function applyOfficialSettingsFromMainOnce({ mainHome, hostMainHome = null, space, spaceId = null, installAnchor = null }) {
   const id = spaceId || space?.id
   if (!id) throw new Error('缺少空间 ID')
   const spaceHome = resolveSpaceHome(mainHome, id)
   const inherited = readMainAppSettingsYaml({
     mainHome,
+    hostMainHome: hostMainHome || mainHome,
     allowedPlugins: [],
     includePlugins: false,
     includePermission: true,
@@ -1419,6 +1435,60 @@ const DEFAULT_OPEN_OFFICIAL_BUNDLES = [
   '@deepseek-ai/dsh-client-ui-connectors',
 ]
 
+/**
+ * 主 profile 已激活时自动继承到非安全模式、非空白空间的云模型 Provider 运行时适配包（尊重各版本 excludedBundles 边界）。
+ * 注意：不包含 `dsh-litellm-panel`（它是管理员控制面板，非推理适配器；LiteLLM 推理通过 `llm-pi-ai` 继承配置执行，绝不暴露给租户子空间）。
+ */
+const AUTO_INHERITED_LLM_PROVIDER_BUNDLES = Object.freeze([
+  '@ai-workspace-lab/dsh-aistudio-cloud-provider',
+  '@ai-workspace-lab/dsh-nvidia-cloud-provider',
+  '@goodandready/dsh-ollama-cloud-provider',
+])
+
+/** 已知云模型 Provider 插件的 Cordis entry id -> npm 包名映射（兜底无 bundle patch 文件的轻量测试场景） */
+const KNOWN_LLM_PROVIDER_CORDIS_IDS = new Map([
+  ['llm-google-aistudio', '@ai-workspace-lab/dsh-aistudio-cloud-provider'],
+  ['llm-nvidia-nim', '@ai-workspace-lab/dsh-nvidia-cloud-provider'],
+  ['llm-ollama-cloud', '@goodandready/dsh-ollama-cloud-provider'],
+])
+
+/**
+ * 构建 Cordis entry id -> npm 包名映射：内置已知 LLM Provider 映射，并动态扫描主 profile node_modules 下各 bundle 的 cordis.patch.yml。
+ */
+function buildBundleCordisIdMap(mainProfileDir, bundles = [], yamlMod = null) {
+  const map = new Map(KNOWN_LLM_PROVIDER_CORDIS_IDS)
+  if (!mainProfileDir || !Array.isArray(bundles) || bundles.length === 0) return map
+  const nodeModulesDir = path.join(mainProfileDir, 'node_modules')
+  for (const pkgName of bundles) {
+    if (typeof pkgName !== 'string' || !pkgName.trim()) continue
+    const pkgDir = path.join(nodeModulesDir, ...pkgName.split('/'))
+    const pkgJson = readJsonSafe(path.join(pkgDir, 'package.json'), null)
+    const patchRel = typeof pkgJson?.dsh?.bundle?.patch === 'string' ? pkgJson.dsh.bundle.patch : null
+    if (!patchRel) continue
+    const patchPath = path.resolve(pkgDir, patchRel)
+    if (!patchPath.startsWith(pkgDir + path.sep) && patchPath !== pkgDir) continue
+    const raw = readTextSafe(patchPath)
+    if (!raw || !raw.trim()) continue
+    try {
+      const yaml = yamlMod || getYamlModule(null)
+      if (!yaml) continue
+      const { rows } = parseSettingRows(raw, yaml)
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') continue
+        const entries = Array.isArray(row.insert) ? row.insert : [row]
+        for (const entry of entries) {
+          if (typeof entry?.id === 'string' && entry.id.trim()) {
+            map.set(entry.id.trim(), pkgName)
+          }
+        }
+      }
+    } catch (err) {
+      console.debug('[dsh-isolated-workspaces] buildBundleCordisIdMap skipped bundle patch:', pkgName, err?.message || err)
+    }
+  }
+  return map
+}
+
 /** 不再强制封禁任何 MCP 社区插件（Q8：全面放开，允许空间独立直连与官方连接器并存） */
 const BLOCKED_NATIVE_MCP_PLUGINS = new Set()
 
@@ -1456,6 +1526,7 @@ export function readSpaceExclusivePlugins({ mainHome, spaceId }) {
   const reserved = new Set([
     ...CORE_WEB_BUNDLES,
     ...DEFAULT_OPEN_OFFICIAL_BUNDLES,
+    ...AUTO_INHERITED_LLM_PROVIDER_BUNDLES,
     ...Object.keys(spacePkg.dshOnlinePlugins || {}),
     ...Object.keys(spacePkg.dshPoolPlugins || {}),
     'dsh-isolated-workspaces',
@@ -1606,7 +1677,7 @@ export function collectMainConfiguredMcpServers(mainHome, installAnchor = null, 
 
 // 只读目录接口仍返回数组；同步时 null 表示来源不可靠，区别于成功解析的空列表 []。
 function readMainMcpCatalog(mainHome, installAnchor, forSharing = false) {
-  const mainPatchPath = path.join(path.resolve(mainHome), 'profiles', 'desktop', 'cordis.patch.yml')
+  const mainPatchPath = path.join(resolveMainProfileDir(mainHome), 'cordis.patch.yml')
   const raw = readTextSafe(mainPatchPath)
   if (!raw || !raw.trim()) return null
 
@@ -1634,7 +1705,7 @@ function readMainMcpCatalog(mainHome, installAnchor, forSharing = false) {
 
 /** 仅用于兼容目录和显式导入，不将旧插件残留记录纳入临时池。 */
 export function legacyMcpEntries(mainHome) {
-  const pkg = path.join(path.resolve(mainHome), 'profiles', 'desktop', 'package.json')
+  const pkg = path.join(resolveMainProfileDir(mainHome), 'package.json')
   if (fs.existsSync(pkg)) {
     const bundles = readJsonSafe(pkg, null)?.dsh?.profile?.bundles
     if (!Array.isArray(bundles) || !bundles.some(b => typeof b === 'string' && /(^|\/)dsh-mcp-connector$/.test(b.trim()))) return []
@@ -2123,7 +2194,7 @@ function readPluginMetadataFromDir(pkgDir, fallbackName) {
  * @returns {Array<{ id: string, name: string, title: string, description: string, version: string, source: 'official'|'community', installedInMain: boolean }>}
  */
 export function collectAllPluginsCatalog(mainHome, installAnchor) {
-  let mainProfile = { pkgPath: path.join(path.resolve(mainHome), 'profiles', 'desktop', 'package.json'), exists: false, corrupt: false, dependencies: {}, bundles: [], fingerprint: 'missing' }
+  let mainProfile = { pkgPath: path.join(resolveMainProfileDir(mainHome), 'package.json'), exists: false, corrupt: false, dependencies: {}, bundles: [], fingerprint: 'missing' }
   try {
     mainProfile = readMainProfileManifest(mainHome)
   } catch (err) {
@@ -2275,7 +2346,7 @@ function yamlField(indent, key, value) {
  * @returns {{ pkgPath: string, exists: boolean, dependencies: Record<string, string>, bundles: string[], fingerprint: string }}
  */
 export function readMainProfileManifest(mainHome) {
-  const pkgPath = path.join(path.resolve(mainHome), 'profiles', 'desktop', 'package.json')
+  const pkgPath = path.join(resolveMainProfileDir(mainHome), 'package.json')
   const raw = readSettingFile(mainHome,pkgPath)
   if (raw === null) {
     return {
@@ -2324,15 +2395,22 @@ function normalizeDependencySpec(spec, mainProfileDir) {
 }
 
 /**
- * 从主界面 desktop profile 的 `cordis.patch.yml` 读取 LLM 路由配置（`llm-pi-ai` / `llm-deepseek`），
- * 以便同步到空间配置（并按空间模型白名单裁剪），让空间内能使用主界面已配置的全部第三方模型。
+ * 从主界面活动 profile 的 `cordis.patch.yml` 读取 LLM 路由配置（`llm-pi-ai` / `llm-deepseek` / `agent-default-model` / `subagent-model-selection-settings`）
+ * 以及云模型 Provider 插件的脱敏配置（如 `llm-google-aistudio` / `llm-nvidia-nim` / `llm-ollama-cloud` / `dsh-litellm-panel`）。
  * @param {string} mainHome 主 DSH Home
  * @param {string | null} installAnchor DSH 安装锚点
- * @returns {{ piAiProviders: Record<string, any> | null, deepseekModels: any[] | null }}
+ * @returns {{ piAiProviders: Record<string, any> | null, deepseekModels: any[] | null, defaultModel: { provider?: string, model?: string, reasoningEffort?: string } | null, subagentSelection: { enabled: boolean, allowedModels: Array<{ provider: string, model: string }> } | null, providerPluginConfigs: Record<string, object> }}
  */
 export function readMainLlmConfigs(mainHome, installAnchor, fallback=null) {
-  const patchPath = path.join(path.resolve(mainHome), 'profiles', 'desktop', 'cordis.patch.yml')
-  const unavailable=()=>({ piAiProviders: fallback?.() ?? null, deepseekModels: null })
+  const mainProfileDir = resolveMainProfileDir(mainHome)
+  const patchPath = path.join(mainProfileDir, 'cordis.patch.yml')
+  const unavailable=()=>({
+    piAiProviders: fallback?.() ?? null,
+    deepseekModels: null,
+    defaultModel: null,
+    subagentSelection: null,
+    providerPluginConfigs: {},
+  })
   try {
     const raw=readSettingFile(mainHome,patchPath)?.toString('utf8')
     if (!raw?.trim()) return unavailable()
@@ -2341,17 +2419,55 @@ export function readMainLlmConfigs(mainHome, installAnchor, fallback=null) {
     if (!doc.contents) return unavailable()
     let piAiProviders = null
     let deepseekModels = null
+    let defaultModel = null
+    let subagentSelection = null
+    const rawProviderConfigs = {}
+    let mainBundles = []
+    try {
+      mainBundles = readMainProfileManifest(mainHome).bundles || []
+    } catch (err) {
+      console.debug('[dsh-isolated-workspaces] readMainLlmConfigs manifest lookup skipped:', err?.message || err)
+    }
+    const cordisIdToPkg = buildBundleCordisIdMap(mainProfileDir, mainBundles, yaml)
     for (const entry of docs) {
       if (!entry || typeof entry !== 'object') continue
-      if (entry.id==='llm-pi-ai' && entry.config?.providers!==undefined && (!entry.config.providers || typeof entry.config.providers!=='object' || Array.isArray(entry.config.providers))) return unavailable()
-      if (entry.id === 'llm-pi-ai' && entry.config?.providers && typeof entry.config.providers === 'object') {
+      if (entry.disabled === true || Array.isArray(entry.insert)) continue
+      const entryId = typeof entry.id === 'string' ? entry.id.trim() : ''
+      if (entryId === 'llm-pi-ai' && entry.config?.providers !== undefined && (!entry.config.providers || typeof entry.config.providers !== 'object' || Array.isArray(entry.config.providers))) return unavailable()
+      if (entryId === 'llm-pi-ai' && entry.config?.providers && typeof entry.config.providers === 'object') {
         piAiProviders = structuredClone(entry.config.providers)
-      } else if (entry.id === 'llm-deepseek' && Array.isArray(entry.config?.models)) {
+      } else if (entryId === 'llm-deepseek' && Array.isArray(entry.config?.models)) {
         deepseekModels = structuredClone(entry.config.models)
+      } else if (entryId === 'agent-default-model' && entry.config && typeof entry.config === 'object') {
+        defaultModel = normalizeDefaultModelConfig(entry.config)
+      } else if (entryId === 'subagent-model-selection-settings' && entry.config && typeof entry.config === 'object') {
+        const rawAllowed = Array.isArray(entry.config.allowedModels) ? entry.config.allowedModels : []
+        const allowedRoutes = []
+        for (const item of rawAllowed) {
+          if (typeof item === 'string') {
+            const parsed = toAllowedModelRoute(item)
+            if (parsed) allowedRoutes.push(parsed)
+          } else if (item && typeof item === 'object' && typeof item.provider === 'string' && typeof item.model === 'string') {
+            const provider = item.provider.trim()
+            const model = item.model.trim()
+            if (provider && model) allowedRoutes.push({ provider, model })
+          }
+        }
+        subagentSelection = {
+          enabled: Boolean(entry.config.enabled),
+          allowedModels: allowedRoutes,
+        }
+      } else if (entryId && entry.config && typeof entry.config === 'object' && !Array.isArray(entry.config)) {
+        const mappedPkg = cordisIdToPkg.get(entryId)
+        if (KNOWN_LLM_PROVIDER_CORDIS_IDS.has(entryId) || (mappedPkg && AUTO_INHERITED_LLM_PROVIDER_BUNDLES.includes(mappedPkg))) {
+          const sanitized = sanitizeProviderPluginConfig(entry.config)
+          if (sanitized) rawProviderConfigs[entryId] = { ...(rawProviderConfigs[entryId] || {}), ...sanitized }
+        }
       }
     }
-    return { piAiProviders, deepseekModels }
-  } catch {
+    return { piAiProviders, deepseekModels, defaultModel, subagentSelection, providerPluginConfigs: rawProviderConfigs }
+  } catch (err) {
+    console.debug('[dsh-isolated-workspaces] readMainLlmConfigs unavailable:', err?.message || err)
     return unavailable()
   }
 }
@@ -2420,6 +2536,7 @@ function normalizeSpaceCustomProviderDef(provId, rawCfg) {
  */
 export function computeSyncedOfficialSpaceModels({
   mainHome,
+  hostMainHome = null,
   spaceHome,
   space,
   installAnchor = null,
@@ -2454,7 +2571,8 @@ export function computeSyncedOfficialSpaceModels({
   const prevAllowed = Array.isArray(curModels.allowed) ? [...curModels.allowed] : []
   const manifest = readJsonSafe(path.join(path.resolve(spaceHome), 'profiles', 'web', 'manifest.json'), null)
   // 新创建入口创建后与主端独立（Q66）：不再把主端 Provider 当成本实例自定义来源。
-  const mainLlm = mainHome && !space?.creationMode ? readMainLlmConfigs(mainHome, installAnchor) : { piAiProviders: null }
+  const profileSourceHome = hostMainHome || mainHome
+  const mainLlm = profileSourceHome && !space?.creationMode ? readMainLlmConfigs(profileSourceHome, installAnchor) : { piAiProviders: null }
   const mainPiAiIds = Object.keys(mainLlm.piAiProviders || {})
 
   let mainSyncedSet = new Set()
@@ -2602,6 +2720,7 @@ function buildManagedYamlBlock(params) {
   const {
     space,
     mainHome,
+    hostMainHome = null,
     spaceHome,
     primaryCanonical,
     extraCanonical,
@@ -2612,7 +2731,9 @@ function buildManagedYamlBlock(params) {
     permissionDefaults,
     bundles = [],
     isolatedPorts = {},
+    initialDeepseekModels = null,
   } = params
+  const profileSourceHome = hostMainHome ? path.resolve(hostMainHome) : path.resolve(mainHome)
   const isIsolated = space?.isolationMode === 'isolated'
   const isoOpts = normalizeIsolationOptions(space?.isolationOptions)
   // Q4/Q8/Q69：quick 永不复用主凭据；copy 未显式确认账号引用前同样断开。
@@ -2629,14 +2750,33 @@ function buildManagedYamlBlock(params) {
   const allowedModels = Array.isArray(space?.models?.allowed) ? space.models.allowed : []
   const allowedRoute = (provider,model) => !allowedModels.length || allowedModels.includes(`${provider}/${model}`) ||
     (typeof model==='string' && !model.includes('/') && allowedModels.includes(model))
-  const requested = space?.models?.defaultModel, route = toAllowedModelRoute(requested)
+  // 新创建入口只在创建时复制一次初始 Provider；此后生成器绝不回读主端模型覆盖本实例官方设置（Q2/Q66）。
+  const mainLlm = independentFromMain
+    ? { piAiProviders: null, deepseekModels: initialDeepseekModels, defaultModel: null, subagentSelection: null, providerPluginConfigs: {} }
+    : readMainLlmConfigs(profileSourceHome, installAnchor, params.lastManagedProviders)
+
+  const mainDefaultRoute = (!hasBlankAccountCreation(space) && mainLlm.defaultModel)
+    ? (mainLlm.defaultModel.provider && mainLlm.defaultModel.model
+        ? `${mainLlm.defaultModel.provider}/${mainLlm.defaultModel.model}`
+        : (mainLlm.defaultModel.model || null))
+    : null
+  const requested = space?.models?.defaultModel || mainDefaultRoute
+  const route = toAllowedModelRoute(requested)
   const defaultModel = requested && (!allowedModels.length || allowedModels.includes(requested) || (route && allowedRoute(route.provider,route.model)))
     ? requested : allowedModels[0] || null
-  const defaultReasoning = space?.models?.defaultParams?.reasoningEffort || null
-  const allowSubagentOtherModels = Boolean(space?.models?.allowSubagentOtherModels)
+  const defaultReasoning = space?.models?.defaultParams?.reasoningEffort || (!space?.models?.defaultModel ? mainLlm.defaultModel?.reasoningEffort || null : null)
+  const inheritedMainSubagent = !space?.models?.allowSubagentOtherModels
+    && (!Array.isArray(space?.models?.subagentAllowedModels) || space.models.subagentAllowedModels.length === 0)
+    && !hasBlankAccountCreation(space)
+    && mainLlm.subagentSelection?.enabled === true
+    && Array.isArray(mainLlm.subagentSelection.allowedModels)
+    && mainLlm.subagentSelection.allowedModels.length > 0
+  const allowSubagentOtherModels = Boolean(space?.models?.allowSubagentOtherModels) || inheritedMainSubagent
   const subagentRawList = Array.isArray(space?.models?.subagentAllowedModels) && space.models.subagentAllowedModels.length > 0
     ? space.models.subagentAllowedModels
-    : allowedModels
+    : (inheritedMainSubagent
+        ? mainLlm.subagentSelection.allowedModels.map((r) => `${r.provider}/${r.model}`)
+        : allowedModels)
   // 官方 AllowedModelRouteSchema 严格要求 { provider, model } 对象数组且无重复
   const subagentRoutes = []
   const seenRouteKeys = new Set()
@@ -2652,10 +2792,6 @@ function buildManagedYamlBlock(params) {
     seenRouteKeys.add(rk)
     subagentRoutes.push(route)
   }
-  // 新创建入口只在创建时复制一次初始 Provider；此后生成器绝不回读主端模型覆盖本实例官方设置（Q2/Q66）。
-  const mainLlm = independentFromMain
-    ? { piAiProviders: null, deepseekModels: null }
-    : readMainLlmConfigs(mainHome, installAnchor, params.lastManagedProviders)
 
   const lines = [
     MANAGED_START,
@@ -2815,6 +2951,24 @@ function buildManagedYamlBlock(params) {
       '  config:',
       yamlField(4, 'providers', mergedPiAiProviders),
     )
+  }
+
+  if (Array.isArray(mainLlm.deepseekModels) && mainLlm.deepseekModels.length > 0) {
+    const keptDeepseek = allowedModels.length === 0
+      ? mainLlm.deepseekModels
+      : mainLlm.deepseekModels.filter((m) => {
+          const mid = typeof m === 'string' ? m : (m?.id || m?.model || m?.name || '')
+          return typeof mid === 'string' && mid.trim() && allowedRoute('deepseek', mid.trim())
+        })
+    if (keptDeepseek.length > 0) {
+      lines.push(
+        '',
+        '# 6.5 同步主界面自定义 llm-deepseek 模型列表',
+        '- id: llm-deepseek',
+        '  config:',
+        yamlField(4, 'models', keptDeepseek),
+      )
+    }
   }
 
   // 7. 若配置了空间默认模型，对齐 agent-default-model；并严格按官方 AllowedModelRouteSchema 配置子代理选模策略
@@ -3028,21 +3182,23 @@ function readProfileJson(root,file) {
   return raw===null ? null : parseProfileJson(raw,path.basename(file))
 }
 
-function preflightProfile(mainHome,spaceHome,installAnchor,skipMainManifest=false) {
+function preflightProfile(mainHome,spaceHome,installAnchor,skipMainManifest=false,hostMainHome=null) {
   const dir=path.join(spaceHome,'profiles','web')
   const pkg=readProfileJson(mainHome,path.join(dir,'package.json'))
   const manifest=readProfileJson(mainHome,path.join(dir,'manifest.json'))
   const raw=readSettingFile(mainHome,path.join(dir,'cordis.patch.yml'))
   if (raw) parseSettingBlocks(raw.toString('utf8'),getYamlModule(installAnchor))
   if (manifest?.spaceId && manifest.spaceId!==path.basename(spaceHome)) throw Error('档案归属不匹配 / Wrong profile owner')
+  const profileSourceHome = hostMainHome ? path.resolve(hostMainHome) : path.resolve(mainHome)
+  const mainProfileName = resolveMainProfileName(profileSourceHome)
   let main
   if (skipMainManifest) {
-    main={pkgPath:path.join(path.resolve(mainHome),'profiles','desktop','package.json'),exists:false,dependencies:{},bundles:[],fingerprint:'skipped'}
+    main={pkgPath:path.join(resolveMainProfileDir(profileSourceHome),'package.json'),exists:false,dependencies:{},bundles:[],fingerprint:'skipped'}
   } else {
     try {
-      main=readMainProfileManifest(mainHome)
+      main=readMainProfileManifest(profileSourceHome)
     } catch (err) {
-      const wrapped = new Error(`主界面 profiles/desktop/package.json 损坏：${err?.message || err}`, { cause: err })
+      const wrapped = new Error(`主界面 profiles/${mainProfileName}/package.json 损坏：${err?.message || err}`, { cause: err })
       wrapped.code = 'MAIN_PROFILE_CORRUPT'
       throw wrapped
     }
@@ -3383,6 +3539,7 @@ export function generateSpaceProfile(opts) {
   const {
     space,
     mainHome,
+    hostMainHome = null,
     safeMode = false,
     mcpProxyUrl = '',
     mcpProxyToken = '',
@@ -3393,6 +3550,7 @@ export function generateSpaceProfile(opts) {
     allSpaces = [],
     forceSnapshotCredentials = false,
   } = opts
+  const profileSourceHome = hostMainHome ? path.resolve(hostMainHome) : path.resolve(mainHome)
   const forceRemoveSet = new Set(Array.isArray(removePlugins) ? removePlugins.filter((x) => typeof x === 'string' && x.trim()) : [])
 
   if (!space || !space.id) {
@@ -3426,7 +3584,7 @@ export function generateSpaceProfile(opts) {
     throw new Error(`无法在空间 profile 建立 dsh-isolated-workspaces junction 联接: 上级路径包含链接 ${nodeModulesDir}`)
   }
   // quick 是全新空白实例：连主端插件清单都不读取，只从官方安装锚点判定可用官方内置 bundle。
-  const {pkg:existingSpacePkg,manifest:prevManifest,raw:patchBefore,main:mainProfile}=preflightProfile(mainHome,spaceHome,opts.installAnchor,space.creationMode==='quick')
+  const {pkg:existingSpacePkg,manifest:prevManifest,raw:patchBefore,main:mainProfile}=preflightProfile(mainHome,spaceHome,opts.installAnchor,space.creationMode==='quick',profileSourceHome)
   ensureDir(profileDir)
   ensureDir(agentsHome)
 
@@ -3475,7 +3633,8 @@ export function generateSpaceProfile(opts) {
   const existingSpaceBundleSet = new Set(existingSpaceBundles)
   // 上一轮主动关闭的默认项已不在 managedBundles 里，单独记住，直至用户重新启用。
   const prevDisabled = Array.isArray(prevManifest?.disabledDefaultBundles) ? prevManifest.disabledDefaultBundles : []
-  const disabledDefaultBundles = DEFAULT_OPEN_OFFICIAL_BUNDLES.filter(name =>
+  const defaultAutoBundles = [...DEFAULT_OPEN_OFFICIAL_BUNDLES, ...AUTO_INHERITED_LLM_PROVIDER_BUNDLES]
+  const disabledDefaultBundles = defaultAutoBundles.filter(name =>
     !existingSpaceBundleSet.has(name) && (prevDisabled.includes(name) || (existingSpacePkg && prevManagedBundles.has(name))))
   const disabledSelectedBundles=(space.plugins||[]).filter(name=>!existingSpaceBundleSet.has(name) &&
     (prevManifest?.disabledSelectedBundles?.includes(name) || (existingSpacePkg && prevManagedBundles.has(name))))
@@ -3518,7 +3677,7 @@ export function generateSpaceProfile(opts) {
         }
       }
     } else {
-      const officialCatalog = collectAllPluginsCatalog(mainHome, installInfo.installAnchor)
+      const officialCatalog = collectAllPluginsCatalog(profileSourceHome, installInfo.installAnchor)
       for (const p of officialCatalog) if (p.source === 'official') officialAvailable.add(p.id)
     }
     const availableInMain = new Set([
@@ -3532,6 +3691,21 @@ export function generateSpaceProfile(opts) {
       if (!disabledDefaultBundles.includes(defOfficial) && !bundles.includes(defOfficial)) {
         bundles.push(defOfficial)
         managedBundles.push(defOfficial)
+      }
+    }
+
+    // 3a-2. 自动挂载主 profile 已激活的云模型 Provider 插件（尊重版本 excludedBundles 与用户显式禁用）
+    if (!hasBlankAccountCreation(space)) {
+      for (const providerPkg of AUTO_INHERITED_LLM_PROVIDER_BUNDLES) {
+        if (!mainProfile.bundles.includes(providerPkg)) continue
+        if (localPlugins.has(providerPkg.toLowerCase())) continue
+        if (disabledDefaultBundles.includes(providerPkg) || forceRemoveSet.has(providerPkg)) continue
+        if (bundles.includes(providerPkg)) continue
+        bundles.push(providerPkg)
+        managedBundles.push(providerPkg)
+        if (mainProfile.dependencies[providerPkg]) {
+          dependencies[providerPkg] = normalizeDependencySpec(mainProfile.dependencies[providerPkg], mainProfileDir)
+        }
       }
     }
 
@@ -3568,7 +3742,7 @@ export function generateSpaceProfile(opts) {
       if (CORE_WEB_BUNDLES.includes(pkgName)) continue
       if (DESKTOP_ONLY_BUNDLES.has(pkgName)) continue
       if (pkgName === 'dsh-isolated-workspaces' || pkgName === 'dsh-workspaces' || pkgName === XWORKMATE_UI_BUNDLE) continue
-      if (DEFAULT_OPEN_OFFICIAL_BUNDLES.includes(pkgName)) continue
+      if (DEFAULT_OPEN_OFFICIAL_BUNDLES.includes(pkgName) || AUTO_INHERITED_LLM_PROVIDER_BUNDLES.includes(pkgName)) continue
       if (bundles.includes(pkgName)) continue
       if (disabledSelectedBundles.includes(pkgName) && managedBundles.includes(pkgName)) continue
       if (forceRemoveSet.has(pkgName)) continue
@@ -3768,6 +3942,7 @@ export function generateSpaceProfile(opts) {
     try {
       const synced = computeSyncedOfficialSpaceModels({
         mainHome,
+        hostMainHome: profileSourceHome,
         spaceHome,
         space: effectiveSpace,
         installAnchor: installInfo.installAnchor,
@@ -3789,12 +3964,105 @@ export function generateSpaceProfile(opts) {
     }
   }
 
+  // 首次生成或修复曾因主 profile 路径解析为 missing 而遗漏继承的既有空间时，从主 profile 继承非敏感模型/默认模型/子代理策略与云模型 Provider 配置。
+  const shouldSelfHealMissingMain = Boolean(prevManifest && prevManifest.mainProfileFingerprint === 'missing' && mainProfile.exists)
+  const shouldSeedInitialFromMain = !safeMode && !hasBlankAccountCreation(space) && (isFirstGenerate || shouldSelfHealMissingMain)
+  const initialMainLlm = shouldSeedInitialFromMain
+    ? readMainLlmConfigs(profileSourceHome, installInfo.installAnchor)
+    : null
+  if (shouldSeedInitialFromMain && initialMainLlm) {
+    const curModels = effectiveSpace?.models && typeof effectiveSpace.models === 'object' ? structuredClone(effectiveSpace.models) : {}
+    const allowedList = Array.isArray(curModels.allowed) ? curModels.allowed : []
+    const isRouteAllowed = (provider, model) => allowedList.length === 0
+      || allowedList.includes(`${provider}/${model}`)
+      || (typeof model === 'string' && !model.includes('/') && allowedList.includes(model))
+    let inheritedChanged = false
+
+    // 1) 现代独立空间（template/custom/已确认 copy）：首次/自愈时把主端 llm-pi-ai（含 Cloud-Web LiteLLM）脱敏快照进空间专属 customProviders（allowed=[] 表示不限制，全量继承）
+    if (Boolean(normalizeCreationMode(effectiveSpace?.creationMode)) && initialMainLlm.piAiProviders && Object.keys(initialMainLlm.piAiProviders).length > 0) {
+      const existingCustom = Array.isArray(curModels.customProviders) ? [...curModels.customProviders] : []
+      const existingIds = new Set(existingCustom.map((p) => p?.id).filter(Boolean))
+      const existingCustomNames = new Set(Array.isArray(curModels.spaceCustomProviders) ? curModels.spaceCustomProviders : [])
+      for (const [provId, rawCfg] of Object.entries(initialMainLlm.piAiProviders)) {
+        if (!provId || existingIds.has(provId) || !rawCfg || typeof rawCfg !== 'object') continue
+        const origModels = Array.isArray(rawCfg.models) ? rawCfg.models : []
+        let filteredCfg = rawCfg
+        if (allowedList.length > 0) {
+          const keptModels = origModels.filter((m) => {
+            const mid = typeof m === 'string' ? m : (m?.id || m?.model || m?.name || '')
+            return typeof mid === 'string' && mid.trim() && isRouteAllowed(provId, mid.trim())
+          })
+          const hasDirectMatch = allowedList.some((x) => x.startsWith(`${provId}/`))
+          if (keptModels.length === 0 && !(origModels.length === 0 && hasDirectMatch)) continue
+          filteredCfg = origModels.length > 0 ? { ...rawCfg, models: keptModels } : rawCfg
+        }
+        const safeInput = { ...filteredCfg }
+        delete safeInput.apiKey
+        if (safeInput.headers && !portableValue(safeInput.headers)) delete safeInput.headers
+        const normalized = normalizeSpaceCustomProviderDef(provId, safeInput)
+        if (!normalized) continue
+        existingCustom.push(normalized)
+        existingIds.add(provId)
+        existingCustomNames.add(provId)
+        inheritedChanged = true
+      }
+      if (inheritedChanged) {
+        curModels.customProviders = existingCustom
+        curModels.spaceCustomProviders = [...existingCustomNames]
+      }
+    }
+
+    // 2) 当空间未显式指定默认模型时，继承主端 agent-default-model（受 allowedModels 约束，且绝不覆盖用户显式设置）
+    if (!curModels.defaultModel && initialMainLlm.defaultModel) {
+      const def = initialMainLlm.defaultModel
+      const route = def.provider && def.model ? `${def.provider}/${def.model}` : (def.model || null)
+      if (route && (!allowedList.length || allowedList.includes(route) || (def.provider && def.model && isRouteAllowed(def.provider, def.model)))) {
+        curModels.defaultModel = route
+        if (def.reasoningEffort && !curModels.defaultParams?.reasoningEffort) {
+          curModels.defaultParams = {
+            ...(curModels.defaultParams && typeof curModels.defaultParams === 'object' ? curModels.defaultParams : {}),
+            reasoningEffort: def.reasoningEffort,
+          }
+        }
+        inheritedChanged = true
+      }
+    }
+
+    // 3) 当空间未配置子代理选模策略且主端已启用 subagent-model-selection-settings 时，继承受白名单约束的子代理候选模型
+    if (
+      !curModels.allowSubagentOtherModels
+      && (!Array.isArray(curModels.subagentAllowedModels) || curModels.subagentAllowedModels.length === 0)
+      && initialMainLlm.subagentSelection?.enabled === true
+      && Array.isArray(initialMainLlm.subagentSelection.allowedModels)
+    ) {
+      const inheritedRoutes = initialMainLlm.subagentSelection.allowedModels
+        .filter((r) => r?.provider && r?.model && isRouteAllowed(r.provider, r.model))
+        .map((r) => `${r.provider}/${r.model}`)
+      if (inheritedRoutes.length > 0) {
+        curModels.allowSubagentOtherModels = true
+        curModels.subagentAllowedModels = [...new Set(inheritedRoutes)]
+        inheritedChanged = true
+      }
+    }
+
+    if (inheritedChanged) {
+      effectiveSpace = { ...effectiveSpace, models: curModels }
+      officialModelsDrifted = true
+      officialProvidersSynced = {
+        ...(officialProvidersSynced || { addedProviders: [], updatedProviders: [], removedProviders: [], addedModelKeys: [] }),
+        changed: true,
+        nextModels: effectiveSpace.models,
+      }
+    }
+  }
+
   let syncedMainPiAiProviders = []
   let generatedModels = { piAiProviders: {}, defaultModel: null }
   const permissionDefaults = readSpacePermissionDefaults(existingPatch, installInfo.installAnchor)
   const managedYaml = buildManagedYamlBlock({
     space: effectiveSpace,
     mainHome,
+    hostMainHome: profileSourceHome,
     spaceHome,
     primaryCanonical: primaryCheck.canonical,
     extraCanonical,
@@ -3805,6 +4073,7 @@ export function generateSpaceProfile(opts) {
     permissionDefaults,
     bundles,
     isolatedPorts: effectiveIsolatedPorts,
+    initialDeepseekModels: initialMainLlm?.deepseekModels || null,
     lastManagedProviders:()=>{
       // A damaged main patch is not an empty model catalog. Only reuse previous managed
       // rows, then apply today's allowlist again. Never infer ownership from custom rows.
@@ -3818,6 +4087,33 @@ export function generateSpaceProfile(opts) {
     onGeneratedModels: (info) => { generatedModels = info },
   })
   let nextPatch=mergeManagedYaml(existingPatch, managedYaml)
+  if (
+    shouldSeedInitialFromMain
+    && initialMainLlm?.providerPluginConfigs
+    && Object.keys(initialMainLlm.providerPluginConfigs).length > 0
+    && (!isIsolated || isoOpts.credentialsPolicy === 'layered-ro' || isoOpts.initialCredentialsSnapshot !== false)
+  ) {
+    try {
+      const yamlMod = getYamlModule(installInfo.installAnchor)
+      if (yamlMod) {
+        const cordisIdToPkg = buildBundleCordisIdMap(mainProfileDir, bundles, yamlMod)
+        const existingLocalIds = new Set(localSettingRows(nextPatch, yamlMod).local.map((r) => r.id))
+        const doc = new yamlMod.Document()
+        const providerNodes = []
+        for (const [entryId, cfg] of Object.entries(initialMainLlm.providerPluginConfigs)) {
+          const pkgName = cordisIdToPkg.get(entryId)
+          if (!pkgName || !bundles.includes(pkgName)) continue
+          if (existingLocalIds.has(entryId)) continue
+          providerNodes.push(doc.createNode({ id: entryId, config: cfg }))
+        }
+        if (providerNodes.length > 0) {
+          nextPatch = mergeAppSettings(nextPatch, yamlMod, providerNodes).text
+        }
+      }
+    } catch (err) {
+      console.debug('[dsh-isolated-workspaces] initial provider plugin config sync skipped:', err?.message || err)
+    }
+  }
   if (existingPatch && !safeMode) {
     try {
       // 官方 ConfigEditor 的旧行（文件末尾追加的 override）若仍保留旧值，会在官方组合时反覆盖托管块；
@@ -3859,6 +4155,7 @@ export function generateSpaceProfile(opts) {
     try {
       syncPluginConfigsFromMain({
         mainHome,
+        hostMainHome: profileSourceHome,
         space: { ...space, isolatedPorts: effectiveIsolatedPorts },
         syncCordisConfig: true,
         syncPluginData: true,
@@ -3951,11 +4248,12 @@ export function generateSpaceProfile(opts) {
 /**
  * 主动从主界面刷新隔离空间的物理插件副本、物理 Skills 副本与轻量 JS 工具副本（Q9）。
  */
-export function refreshIsolatedAssetsFromMain({ mainHome, space, allSpaces = [], installAnchor = null }) {
+export function refreshIsolatedAssetsFromMain({ mainHome, hostMainHome = null, space, allSpaces = [], installAnchor = null }) {
   if (!space || !space.id) throw new Error('缺少空间记录')
   const gen = generateSpaceProfile({
     space,
     mainHome,
+    hostMainHome,
     safeMode: false,
     createSnapshot: true,
     forceRefreshAssets: true,
@@ -3979,6 +4277,7 @@ export function refreshIsolatedAssetsFromMain({ mainHome, space, allSpaces = [],
  */
 export function migrateSpaceIsolationMode({
   mainHome,
+  hostMainHome = null,
   space,
   fromMode = 'normal',
   toMode = 'isolated',
@@ -3995,7 +4294,7 @@ export function migrateSpaceIsolationMode({
   const spaceHome = resolveSpaceHome(mainHome, space.id)
   const isoOpts = normalizeIsolationOptions(space.isolationOptions)
   const nextSpace = { ...space, isolationMode: next, isolationOptions: isoOpts }
-  preflightProfile(mainHome,spaceHome,installAnchor)
+  preflightProfile(mainHome,spaceHome,installAnchor,false,hostMainHome)
 
   let detachedSharedData = { detached: [], copied: [] }
   let credentialSnapshot = null
@@ -4027,6 +4326,7 @@ export function migrateSpaceIsolationMode({
   const gen = generateSpaceProfile({
     space: nextSpace,
     mainHome,
+    hostMainHome,
     safeMode: false,
     mcpProxyUrl: next === 'isolated' ? '' : mcpProxyUrl,
     mcpProxyToken,
@@ -4071,8 +4371,9 @@ export function applyTemplateConfigurationToSpace({
   const spaceHome = resolveSpaceHome(mainHome, spaceId)
   const profileDir = path.join(spaceHome, 'profiles', 'web')
   ensureDir(profileDir)
+  const hostMainHome = registry?.hostMainHome || mainHome
   const snapshotDir = withSettingLock(spaceHome, () => {
-    preflightProfile(mainHome,spaceHome,installAnchor)
+    preflightProfile(mainHome,spaceHome,installAnchor,false,hostMainHome)
     const tpl=registry.getTemplate(templateName)
     if (!tpl) throw Error('模板不存在 / Template not found')
     if (applyAppSettings!==false) validateTemplateSettings(tpl.appSettings,installAnchor)
@@ -4091,6 +4392,7 @@ export function applyTemplateConfigurationToSpace({
   if (modeMigrated) {
     genRes = migrateSpaceIsolationMode({
       mainHome,
+      hostMainHome,
       space: updated,
       fromMode: prevMode,
       toMode: nextMode,
@@ -4105,6 +4407,7 @@ export function applyTemplateConfigurationToSpace({
     genRes = generateSpaceProfile({
       space: updated,
       mainHome,
+      hostMainHome,
       safeMode: false,
       mcpProxyUrl: nextMode === 'isolated' ? '' : mcpProxyUrl,
       mcpProxyToken,

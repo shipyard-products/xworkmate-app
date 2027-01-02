@@ -236,7 +236,19 @@ export function assertCrossTenantAccess(session, requestedTenantId, requestedAcc
   }
 }
 
-function buildSessionSnapshot({ mode, authenticated, rawTenant, rawAccount, bridgeServerUrl, env }) {
+const ADMIN_ROLE_NAMES = new Set(['admin', 'superadmin', 'owner', 'operator', 'ops'])
+
+function isAdminOrOperatorContext(src) {
+  if (!src || typeof src !== 'object') return false
+  if (src.isAdminOrOperator === true) return true
+  if (typeof src.role === 'string' && ADMIN_ROLE_NAMES.has(src.role.trim().toLowerCase())) return true
+  if (Array.isArray(src.roles)) {
+    return src.roles.some((r) => typeof r === 'string' && ADMIN_ROLE_NAMES.has(r.trim().toLowerCase()))
+  }
+  return false
+}
+
+function buildSessionSnapshot({ mode, authenticated, rawTenant, rawAccount, bridgeServerUrl, isAdminOrOperator = false, env }) {
   const tenantId = rawTenant ? sanitizeTenantId(rawTenant) : null
   const accountId = rawAccount ? sanitizeAccountId(rawAccount) : tenantId
   const scopeKey = tenantId && accountId ? `${tenantId}/${accountId}` : null
@@ -249,6 +261,7 @@ function buildSessionSnapshot({ mode, authenticated, rawTenant, rawAccount, brid
       mode,
       allowArbitraryLocalPaths: true,
       authenticated: Boolean(authenticated),
+      isAdminOrOperator: Boolean(isAdminOrOperator),
       tenantId,
       accountId,
       scopeKey,
@@ -267,6 +280,7 @@ function buildSessionSnapshot({ mode, authenticated, rawTenant, rawAccount, brid
     mode,
     allowArbitraryLocalPaths: false,
     authenticated: Boolean(authenticated),
+    isAdminOrOperator: Boolean(isAdminOrOperator),
     tenantId,
     accountId,
     scopeKey,
@@ -306,6 +320,7 @@ export function resolveActiveWorkspaceSession(ctx, env = process.env) {
     rawTenant,
     rawAccount,
     bridgeServerUrl: accountCtx?.bridgeServerUrl || null,
+    isAdminOrOperator: isAdminOrOperatorContext(accountCtx),
     env,
   })
 }
@@ -332,6 +347,7 @@ export async function resolveRequestTenantSession(ctx, req, env = process.env, o
       rawTenant,
       rawAccount,
       bridgeServerUrl: null,
+      isAdminOrOperator: isAdminOrOperatorContext(ssoSnap),
       env,
     })
   }
@@ -347,6 +363,7 @@ export async function resolveRequestTenantSession(ctx, req, env = process.env, o
       rawTenant,
       rawAccount,
       bridgeServerUrl: accountCtx.bridgeServerUrl || null,
+      isAdminOrOperator: isAdminOrOperatorContext(accountCtx),
       env,
     })
   }
@@ -363,6 +380,7 @@ export async function resolveRequestTenantSession(ctx, req, env = process.env, o
           rawTenant: verified.tenantId,
           rawAccount: verified.userId,
           bridgeServerUrl: null,
+          isAdminOrOperator: isAdminOrOperatorContext(verified),
           env,
         })
       }

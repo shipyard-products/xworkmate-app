@@ -1710,7 +1710,7 @@ export function apply(ctx, config = {}) {
         const tenantScope = createTenantScopeFromSession(session)
         let scoped = scopedTenantServices.get(tenantScope.scopeKey)
         if (!scoped) {
-          const scopedRegistry = new WorkspaceRegistry({ tenantScope })
+          const scopedRegistry = new WorkspaceRegistry({ tenantScope, hostMainHome: mainHome, ctx })
           scoped = {
             tenantScope,
             registry: scopedRegistry,
@@ -2080,6 +2080,26 @@ export function apply(ctx, config = {}) {
             const spaceId = decodeURIComponent(m[1])
             const subPath = m[2] || '/'
             const svc = await resolveTenantServices(req)
+            if (svc.isCloudScoped || svc.tenantScope?.enforceRoot) {
+              let decodedSubPath = subPath
+              try {
+                decodedSubPath = decodeURIComponent(subPath)
+              } catch (err) {
+                console.debug('[%s] space-proxy subpath decode failed: %s', name, err?.message || err)
+                return sendJson(res, 400, { ok: false, error: 'invalid space-proxy subpath' })
+              }
+              const normalizedSubPath = decodedSubPath.toLowerCase()
+              if (
+                (normalizedSubPath === '/litellm-panel' || normalizedSubPath.startsWith('/litellm-panel/'))
+                && svc.session?.isAdminOrOperator !== true
+              ) {
+                return sendJson(res, 403, {
+                  ok: false,
+                  code: 'forbidden_in_tenant_mode',
+                  error: 'litellm-panel is restricted to admin/operator sessions in tenant mode',
+                })
+              }
+            }
             const sp = svc.registry.get(spaceId)
             if (!sp || sp.archived) {
               return sendJson(res, 404, { ok: false, error: `未找到工作空间: ${spaceId}` })
@@ -2490,13 +2510,33 @@ export function apply(ctx, config = {}) {
                 const gen = generateSpaceProfile({
                   space,
                   mainHome: svc.registry.mainHome,
+                  hostMainHome: svc.registry.hostMainHome || mainHome,
                   createSnapshot: false,
                   allSpaces: svc.registry.list({ includeArchived: true }),
                   installAnchor: config?.installAnchor,
                 })
+                const regPatch = {}
                 if (gen?.isolatedPortsChanged && gen.isolatedPorts) {
-                  space = svc.registry.update(space.id, { isolatedPorts: gen.isolatedPorts })
+                  regPatch.isolatedPorts = gen.isolatedPorts
                 }
+                if (gen?.officialProvidersSynced?.changed && gen.officialProvidersSynced.nextModels) {
+                  regPatch.models = gen.officialProvidersSynced.nextModels
+                }
+                if (Object.keys(regPatch).length > 0) {
+                  space = svc.registry.update(space.id, regPatch)
+                }
+                finishCreation({
+                  registry: svc.registry,
+                  mainHome: svc.registry.mainHome,
+                  hostMainHome: svc.registry.hostMainHome || mainHome,
+                  space,
+                  input: {
+                    ...resolvedTpl,
+                    creationMode: 'template',
+                    templateRef: resolvedTpl.name,
+                  },
+                  installAnchor: config?.installAnchor,
+                })
               } catch (err) {
                 ctx.logger?.warn?.('[%s] instantiate generateSpaceProfile skipped for %s: %s', name, space.id, err?.message || err)
               }
@@ -2694,6 +2734,7 @@ export function apply(ctx, config = {}) {
                 const syncRes = syncAppSettingsFromMain({
                   space: sp,
                   mainHome: svc.registry.mainHome,
+                  hostMainHome: svc.registry.hostMainHome || mainHome,
                   installAnchor: installInfo.installAnchor,
                 })
                 let reloaded = false
@@ -2787,17 +2828,25 @@ export function apply(ctx, config = {}) {
             const gen = generateSpaceProfile({
               space,
               mainHome: targetMainHome,
+              hostMainHome: targetRegistry.hostMainHome || mainHome,
               createSnapshot: false,
               allSpaces: targetRegistry.list({ includeArchived: true }),
               installAnchor: config?.installAnchor,
             })
             let finalSpace = space
+            const createPatch = {}
             if (gen.isolatedPortsChanged && gen.isolatedPorts) {
-              finalSpace = targetRegistry.update(space.id, { isolatedPorts: gen.isolatedPorts })
+              createPatch.isolatedPorts = gen.isolatedPorts
+            }
+            if (gen.officialProvidersSynced?.changed && gen.officialProvidersSynced.nextModels) {
+              createPatch.models = gen.officialProvidersSynced.nextModels
+            }
+            if (Object.keys(createPatch).length > 0) {
+              finalSpace = targetRegistry.update(space.id, createPatch)
             }
             let appSettingsApplied = { appliedYaml: false, presetsRestored: 0 }
             if (modern) {
-              appSettingsApplied=finishCreation({registry:targetRegistry,mainHome:targetMainHome,space:finalSpace,input:body,installAnchor})
+              appSettingsApplied=finishCreation({registry:targetRegistry,mainHome:targetMainHome,hostMainHome:targetRegistry.hostMainHome || mainHome,space:finalSpace,input:body,installAnchor})
             } else if (body.includeTemplateAppSettings !== false) {
               const tplAppSettings = body.appSettings
                 || (body.templateRef ? targetRegistry.getTemplate(body.templateRef)?.appSettings : null)
@@ -2836,6 +2885,7 @@ export function apply(ctx, config = {}) {
             if (before && before.isolationMode !== space.isolationMode) {
               migration = migrateSpaceIsolationMode({
                 mainHome: targetMainHome,
+                hostMainHome: targetRegistry.hostMainHome || mainHome,
                 space,
                 fromMode: before.isolationMode || 'normal',
                 toMode: space.isolationMode || 'normal',
@@ -2849,6 +2899,7 @@ export function apply(ctx, config = {}) {
               const gen = generateSpaceProfile({
                 space,
                 mainHome: targetMainHome,
+                hostMainHome: targetRegistry.hostMainHome || mainHome,
                 createSnapshot: true,
                 allSpaces: targetRegistry.list({ includeArchived: true }),
                 installAnchor: installInfo.installAnchor,
@@ -2886,6 +2937,7 @@ export function apply(ctx, config = {}) {
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const migration = migrateSpaceIsolationMode({
               mainHome: targetMainHome,
+              hostMainHome: targetRegistry.hostMainHome || mainHome,
               space,
               fromMode: before.isolationMode || 'normal',
               toMode: targetMode,
@@ -2914,6 +2966,7 @@ export function apply(ctx, config = {}) {
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const items = listSyncableMainPluginConfigs({
               mainHome: svc.registry.mainHome,
+              hostMainHome: svc.registry.hostMainHome || mainHome,
               space,
               installAnchor: installInfo.installAnchor,
             })
@@ -2930,6 +2983,7 @@ export function apply(ctx, config = {}) {
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const syncRes = syncPluginConfigsFromMain({
               mainHome: targetMainHome,
+              hostMainHome: svc.registry.hostMainHome || mainHome,
               space,
               pluginIds: Array.isArray(body.pluginIds) ? body.pluginIds : [],
               syncCordisConfig: body.syncCordisConfig !== false,
@@ -2965,6 +3019,7 @@ export function apply(ctx, config = {}) {
             const installInfo = resolveDshInstall({ ctx, installAnchor: config?.installAnchor })
             const refRes = refreshIsolatedAssetsFromMain({
               mainHome: targetMainHome,
+              hostMainHome: svc.registry.hostMainHome || mainHome,
               space,
               allSpaces: svc.registry.list({ includeArchived: true }),
               installAnchor: installInfo.installAnchor,
@@ -3281,7 +3336,7 @@ export function apply(ctx, config = {}) {
             // Q12：克隆时完整复刻原空间的独占插件、独立直连 MCP 与独立 App 设置
             try {
               const captured = captureSpaceAppSettings({ mainHome: targetMainHome, spaceId: body.sourceId })
-              generateSpaceProfile({ space, mainHome: targetMainHome, createSnapshot: false })
+              generateSpaceProfile({ space, mainHome: targetMainHome, hostMainHome: svc.registry.hostMainHome || mainHome, createSnapshot: false })
               applyTemplateAppSettings({ mainHome: targetMainHome, spaceId: space.id, appSettings: captured, tenantScope: svc.tenantScope })
             } catch {}
             return sendJson(res, 200, { ok: true, space })
@@ -3360,7 +3415,7 @@ export function apply(ctx, config = {}) {
             const result = svc.registry.importTemplate(sourceInput, createOpts, body.format || 'auto')
             if (result.createdSpace) {
               try {
-                generateSpaceProfile({ space: result.createdSpace, mainHome: targetMainHome, createSnapshot: false })
+                generateSpaceProfile({ space: result.createdSpace, mainHome: targetMainHome, hostMainHome: svc.registry.hostMainHome || mainHome, createSnapshot: false })
                 if (result.template?.appSettings) {
                   applyTemplateAppSettings({
                     mainHome: targetMainHome,

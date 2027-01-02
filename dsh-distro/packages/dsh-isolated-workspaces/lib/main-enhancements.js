@@ -37,6 +37,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { readJsonSafe } from './fs-utils.js'
+import { resolveMainProfileName } from './paths.js'
 import { policyOf, policyPatch } from './instance-policy.js'
 import { installToolGateBridge, normalizeGateSelection } from './tool-gate-bridge.js'
 import { mountSpaceLedgerBridge, normalizeLedgerSelection } from './ledger-bridge.js'
@@ -84,7 +85,8 @@ function activePluginNames(ctx, mainHome, record) {
     for (const name of record.plugins) if (typeof name === 'string' && name) rows.set(name, true)
   }
   if (typeof mainHome === 'string' && path.isAbsolute(mainHome)) {
-    for (const profile of ['desktop', 'web']) {
+    const profileCandidates = [...new Set([resolveMainProfileName(mainHome), 'desktop', 'web'])]
+    for (const profile of profileCandidates) {
       const doc = readJsonSafe(path.join(mainHome, 'profiles', profile, 'package.json'), null)
       const bundles = doc?.dsh?.profile?.bundles
       if (Array.isArray(bundles)) {
