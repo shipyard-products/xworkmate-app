@@ -5,7 +5,7 @@
   "edition": "Desktop + Cloud-Web",
   "dshVersion": "0.4.0-rc.1",
   "distro": "XWorkmate v1.2.7",
-  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "license": "Apache-2.0",
   "compliance": [
     "No-Anthropic"
   ],

@@ -2,7 +2,7 @@
   "name": "@ai-workspace-lab/dsh-env-sync",
   "version": "0.1.0",
   "description": "Optional XWorkmate DSH plugin for read-only environment inventory scanning, zero-secret snapshot push, and Local <-> Cloud-Web diff comparison over unified /acp/rpc.",
-  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -24,7 +24,6 @@
     "README.md",
     "README.zh.md",
     "LICENSE",
-    "LICENSE-MITNC-1.0",
     "docs/screenshots/overview.png",
     "locale/*.json"
   ],

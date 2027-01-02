@@ -16,8 +16,7 @@
     "icon.svg",
     "README.md",
     "README.zh.md",
-    "LICENSE",
-    "LICENSE-MITNC-1.0"
+    "LICENSE"
   ],
   "dependencies": {
     "@deepseek-ai/dsh-browser-use": "0.4.0-rc.1",
@@ -38,7 +37,7 @@
   "engines": {
     "dsh": ">=0.4.0-alpha.1 <0.5.0-0"
   },
-  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "license": "Apache-2.0",
   "keywords": [
     "dsh",
     "dsh-plugin",

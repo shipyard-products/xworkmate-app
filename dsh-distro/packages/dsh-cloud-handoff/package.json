@@ -2,7 +2,7 @@
   "name": "@ai-workspace-lab/dsh-cloud-handoff",
   "version": "0.1.0",
   "description": "Lightweight XWorkmate DSH plugin for one-click Desktop <-> Cloud-Web session sync, cloud-relay handoff, and incremental resume over unified /acp/rpc.",
-  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -23,7 +23,6 @@
     "README.md",
     "README.zh.md",
     "LICENSE",
-    "LICENSE-MITNC-1.0",
     "docs/screenshots/overview.png"
   ],
   "dsh": {

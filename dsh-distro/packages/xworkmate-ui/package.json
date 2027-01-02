@@ -3,7 +3,7 @@
   "version": "1.2.0",
   "description": "Unified XWorkmate UI plugin (brand, layout, and home)",
   "type": "module",
-  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "license": "Apache-2.0",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
   "exports": {
@@ -23,7 +23,6 @@
     "README.md",
     "README.zh.md",
     "LICENSE",
-    "LICENSE-MITNC-1.0",
     "docs/screenshots/overview.png"
   ],
   "dsh": {

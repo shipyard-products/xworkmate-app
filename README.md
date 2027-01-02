@@ -12,6 +12,10 @@
 
 XWorkmate (`v1.2.11`) is an AI workspace distribution built around **DeepSeek Harness (`dsh@0.4.0-rc.1`)** (`dsh-distro/`) hosted by a cross-platform **Flutter thin shell** (`lib/shell/`).
 
+XWorkmate is licensed under **[Apache-2.0](./LICENSE)**. You can download the source code from this repository or download release builds from [GitHub Releases](https://github.com/shipyard-products/xworkmate-app/releases) for free, and use, modify, and redistribute the software under that license. Third-party model providers, APIs, and hosted services may have their own terms and charges.
+
+XWorkmate 采用 **Apache-2.0** 开源协议，可免费下载源码或发布版本，并按照该协议使用、修改和分发。第三方模型、API 及托管服务可能另有使用条款和费用。
+
 ## 🤖 一句话让 AI 帮你配置（Human + AI）
 
 把本仓库交给任意 AI 助手（XWorkmate、DeepSeek App、Antigravity、Codex、Claude Code），复制下面任意一句话即可让 AI 自主完成配置与验收：
@@ -41,6 +45,26 @@ XWorkmate (`v1.2.11`) is an AI workspace distribution built around **DeepSeek Ha
 - **一键安装（macOS / Linux）**：`curl -sfL https://install.svc.plus/xworkmate-app | bash -`
 - **架构与踩坑全集（6 篇）**：[xworkmate-dsh-distro](https://github.com/ai-workspace-services/knowledge/tree/main/docs/reference/xworkmate-dsh-distro)
 - **核心生态**：[deepseek-harness](https://github.com/ai-workspace-lab/deepseek-harness) · [xconnect-one](https://github.com/ai-workspace-xstream/xconnect-one) · [dsh-connectors](https://github.com/ai-workspace-lab/dsh-connectors) · [dsh-nvidia-cloud-provider](https://github.com/ai-workspace-lab/dsh-nvidia-cloud-provider) · [dsh-subagent-antigravity](https://github.com/ai-workspace-lab/dsh-subagent-antigravity) · [dsh-mobile-plugin](https://github.com/ai-workspace-lab/dsh-mobile-plugin) · [dsh-workbench-analytics](https://github.com/ai-workspace-lab/dsh-workbench-analytics)
+
+## 🔌 MCP 客户端 | MCP client
+
+通过 [dsh-connectors](./dsh-distro/packages/dsh-connectors/README.zh.md)，XWorkmate 可以连接支持 **Streamable HTTP** 或 **SSE** 的远程 MCP server，并将发现的工具自动注册到 DSH Agent 会话中。连接支持 Bearer token、自定义请求头、OAuth 2.0 或无认证方式。
+
+Through [dsh-connectors](./dsh-distro/packages/dsh-connectors/README.md), XWorkmate acts as an MCP client: it connects to remote MCP servers over **Streamable HTTP** or **SSE** and automatically registers discovered tools in DSH agent sessions.
+
+## 🏠 自托管与部署 | Self-hosting and deployment
+
+- **本地运行**：按下方 Quick Start 从源码运行 Flutter 客户端，或参阅 [公共部署 Skill](./.agents/skills/xworkmate-dsh-distro-setup/SKILL.md) 在本地 DSH profile 中复现发行版。模型可使用自己的 API Key，也可接入自托管的 OpenAI 兼容网关。
+- **Cloud-Web**：在具备 Node.js 24+、pnpm 和 systemd 的 Linux 主机上，以 root 或 sudo 运行 [deploy/cloud-web/install-cloud-web.sh](./deploy/cloud-web/install-cloud-web.sh)，即可安装 Cloud-Web 运行时：
+
+  ```bash
+  sudo bash deploy/cloud-web/install-cloud-web.sh
+  # 配置 /etc/xworkmate/cloud-web.env 后启动
+  sudo systemctl enable --now xworkmate-web.service
+  ```
+
+  默认监听 `127.0.0.1:19387`。安装脚本会把仓库目录复制到 `/opt/xworkmate-cloud-web`，运行前请确认该目录不包含不应复制的本地凭据文件。
+- **远程服务**：Bridge、远程桌面等远程服务是独立组件，见 [远程服务部署指南](./deploy/svc-plus/README.md)。
 
 ## 🚀 Quick Start
 
@@ -83,7 +107,13 @@ cd dsh-distro && pnpm install && pnpm run build && pnpm run test && pnpm run ver
 
 ## License
 
-`Apache-2.0 AND LicenseRef-MITNC-1.0`
+XWorkmate is licensed under the **[Apache License 2.0](LICENSE)** (`Apache-2.0`).
 
-- Primary license: [Apache-2.0](LICENSE)
-- Supplemental addendum: [LICENSE-MITNC-1.0](LICENSE-MITNC-1.0) (NO CLAUDE License / `MITNC-1.0`, referencing <https://github.com/the-shop/mitnc>; applies to Shipyard Products original works and modifications only while preserving upstream/third-party notices).
+第三方及上游组件按照各自的许可证分发，相关许可证和声明保持不变。例如，部分 DSH 插件采用 MIT 许可证，具体见各插件目录下的 `LICENSE` 和 `NOTICE` 文件。
+
+Third-party and upstream components remain under their respective licenses. See the `LICENSE` and `NOTICE` files in each plugin directory.
+
+## 参与贡献与安全 | Contributing and security
+
+- [贡献指南 | Contributing](./CONTRIBUTING.md)
+- [安全说明 | Security](./SECURITY.md)

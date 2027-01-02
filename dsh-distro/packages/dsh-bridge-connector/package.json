@@ -2,7 +2,7 @@
   "name": "@ai-workspace-lab/dsh-bridge-connector",
   "version": "0.1.0",
   "description": "Unified /acp/rpc bridge connector strictly bound to @ai-workspace-lab/dsh-xworkmate-account credentials",
-  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -20,8 +20,7 @@
     "README.md",
     "README.zh.md",
     "docs/screenshots/overview.png",
-    "LICENSE",
-    "LICENSE-MITNC-1.0"
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
