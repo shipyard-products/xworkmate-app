@@ -152,7 +152,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
