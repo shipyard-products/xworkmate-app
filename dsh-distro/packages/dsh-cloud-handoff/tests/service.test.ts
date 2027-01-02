@@ -4,8 +4,11 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  CLOUD_HANDOFF_EDITION_DEFAULTS,
   CloudHandoffError,
   CloudHandoffService,
+  Config,
+  resolveCloudHandoffConfig,
   type MemorySyncAdapter,
   type SvcPlusAccountLike,
   type WorkspaceSyncAdapter,
@@ -724,7 +727,8 @@ describe('CloudHandoffService', () => {
     ]))
     const cloud = makePersistHost()
     const desktopSvc = new CloudHandoffService(desktop.ctx, {}, { accountService: makeBridgeAccount('desktop').account, inMemoryOnly: true })
-    const cloudSvc = new CloudHandoffService(cloud.ctx, {}, { accountService: makeBridgeAccount('cloud-web').account, inMemoryOnly: true })
+    // Explicitly opt into allowPushToCloud: true on cloudSvc to exercise bidirectional push/pull sync.
+    const cloudSvc = new CloudHandoffService(cloud.ctx, { allowPushToCloud: true }, { accountService: makeBridgeAccount('cloud-web').account, inMemoryOnly: true })
 
     // 1) Desktop -> Cloud (rev 1, 3 events)
     const p1 = await desktopSvc.handoffToCloud({ sessionId, includeWorkspace: false, includeMemory: false, skipEnvPreflight: true })
@@ -977,5 +981,98 @@ describe('CloudHandoffService', () => {
 
     expect(invokeSpy).not.toHaveBeenCalled()
     await ctx.fiber.dispose()
+  })
+
+  it('resolves distinct per-edition default config presets for desktop vs cloud-web, honors explicit overrides, and enforces allowPushToCloud=false on cloud-web', async () => {
+    // 1) Schema keeps edition-dependent fields undefined when omitted so Cloud-Web false defaults are never masked.
+    const parsedEmpty = Config({})
+    expect(parsedEmpty.edition).toBe('auto')
+    expect(parsedEmpty.syncWorkspaceOnHandoff).toBeUndefined()
+    expect(parsedEmpty.syncMemoryOnHandoff).toBeUndefined()
+    expect(parsedEmpty.allowPushToCloud).toBeUndefined()
+    expect(parsedEmpty.allowOpenInLocalApp).toBeUndefined()
+    expect(parsedEmpty.defaultMode).toBeUndefined()
+
+    // 2) Pure preset resolution produces distinct objects for desktop vs cloud-web.
+    const desktopDefaults = resolveCloudHandoffConfig('desktop', parsedEmpty)
+    const cloudDefaults = resolveCloudHandoffConfig('cloud-web', parsedEmpty)
+    expect(desktopDefaults).toEqual(CLOUD_HANDOFF_EDITION_DEFAULTS.desktop)
+    expect(cloudDefaults).toEqual(CLOUD_HANDOFF_EDITION_DEFAULTS['cloud-web'])
+    expect(desktopDefaults).toEqual({
+      edition: 'desktop',
+      defaultMode: 'push',
+      defaultCloudUrl: 'https://xworkmate-cloud.svc.plus',
+      desktopAppScheme: 'xworkmate://handoff',
+      syncWorkspaceOnHandoff: true,
+      syncMemoryOnHandoff: true,
+      allowPushToCloud: true,
+      allowOpenInLocalApp: false,
+      agentTeamsMode: 'planned',
+    })
+    expect(cloudDefaults).toEqual({
+      edition: 'cloud-web',
+      defaultMode: 'pull',
+      defaultCloudUrl: 'https://xworkmate-cloud.svc.plus',
+      desktopAppScheme: 'xworkmate://handoff',
+      syncWorkspaceOnHandoff: false,
+      syncMemoryOnHandoff: false,
+      allowPushToCloud: false,
+      allowOpenInLocalApp: true,
+      agentTeamsMode: 'planned',
+    })
+
+    // 3) Explicit overrides win over edition defaults.
+    const overriddenCloud = resolveCloudHandoffConfig('cloud-web', {
+      allowPushToCloud: true,
+      syncWorkspaceOnHandoff: true,
+      desktopAppScheme: 'xworkmate-dev://handoff',
+    })
+    expect(overriddenCloud.allowPushToCloud).toBe(true)
+    expect(overriddenCloud.syncWorkspaceOnHandoff).toBe(true)
+    expect(overriddenCloud.syncMemoryOnHandoff).toBe(false)
+    expect(overriddenCloud.allowOpenInLocalApp).toBe(true)
+    expect(overriddenCloud.desktopAppScheme).toBe('xworkmate-dev://handoff')
+
+    // 4) Service exposes resolved flags in getStatus() and rejects push on default cloud-web with 403.
+    const ctxDesktop = new Context()
+    const ctxCloud = new Context()
+    try {
+      const { account: desktopAcct } = createMockAccount({ edition: 'desktop' })
+      const { account: cloudAcct, invokeSpy: cloudInvokeSpy } = createMockAccount({ edition: 'cloud-web' })
+
+      const desktopSvc = new CloudHandoffService(ctxDesktop, {}, { accountService: desktopAcct, inMemoryOnly: true })
+      const cloudSvc = new CloudHandoffService(ctxCloud, {}, { accountService: cloudAcct, inMemoryOnly: true })
+
+      expect(await desktopSvc.getStatus()).toMatchObject({
+        edition: 'desktop',
+        defaultMode: 'push',
+        syncWorkspaceOnHandoff: true,
+        syncMemoryOnHandoff: true,
+        allowPushToCloud: true,
+        allowOpenInLocalApp: false,
+        desktopAppScheme: 'xworkmate://handoff',
+      })
+      expect(await cloudSvc.getStatus()).toMatchObject({
+        edition: 'cloud-web',
+        defaultMode: 'pull',
+        syncWorkspaceOnHandoff: false,
+        syncMemoryOnHandoff: false,
+        allowPushToCloud: false,
+        allowOpenInLocalApp: true,
+        desktopAppScheme: 'xworkmate://handoff',
+      })
+
+      await expect(
+        cloudSvc.handoffToCloud({ sessionId: 'sess-cloud-push-blocked' }),
+      ).rejects.toMatchObject({
+        name: 'CloudHandoffError',
+        statusCode: 403,
+        errorCode: 'push_disabled_on_edition',
+      })
+      expect(cloudInvokeSpy).not.toHaveBeenCalled()
+    } finally {
+      await ctxDesktop.fiber.dispose()
+      await ctxCloud.fiber.dispose()
+    }
   })
 })

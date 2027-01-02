@@ -14,6 +14,7 @@ import {
   detectClientEditionFallback,
   formatMaterializationHint,
   maybeAutoHydrateFromUrl,
+  resolveClientEffectiveConfig,
   type CloudHandoffClientTransport,
 } from '../src/client.js'
 import type {
@@ -610,5 +611,35 @@ describe('dsh-cloud-handoff client UI & slots', () => {
     expect(panelZh).toContain('cloud-handoff-force-btn')
     expect(panelZh).toContain('cloud-handoff-agent-teams-badge')
     expect(panelZh).toContain('Cloud-Web Agent Teams (即将支持)')
+  })
+
+  it('drives client UI mode and buttons from resolved per-edition config flags in HandoffStatusPayload', () => {
+    const desktopCfg = resolveClientEffectiveConfig(LOCAL_STATUS)
+    const cloudCfg = resolveClientEffectiveConfig(CLOUD_WEB_STATUS)
+    expect(desktopCfg.defaultMode).toBe('push')
+    expect(desktopCfg.allowPushToCloud).toBe(true)
+    expect(desktopCfg.allowOpenInLocalApp).toBe(false)
+    expect(cloudCfg.defaultMode).toBe('pull')
+    expect(cloudCfg.allowPushToCloud).toBe(false)
+    expect(cloudCfg.allowOpenInLocalApp).toBe(true)
+
+    // Explicit status flags override edition fallback cleanly (e.g. pull-only with open-in-local-app disabled).
+    const pullOnlyNoLocalApp: HandoffStatusPayload = {
+      ...CLOUD_WEB_STATUS,
+      defaultMode: 'pull',
+      allowPushToCloud: false,
+      allowOpenInLocalApp: false,
+    }
+    const panelHtml = renderToStaticMarkup(
+      <CloudHandoffPanel
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={pullOnlyNoLocalApp}
+        initialSessions={REMOTE_SESSIONS}
+      />,
+    )
+    expect(panelHtml).toContain('cloud-handoff-pull-latest-btn')
+    expect(panelHtml).not.toContain('cloud-handoff-open-desktop-btn')
+    expect(panelHtml).not.toContain('一键同步并切云端接力')
   })
 })

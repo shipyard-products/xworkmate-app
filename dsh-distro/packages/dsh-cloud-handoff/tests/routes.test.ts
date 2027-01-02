@@ -404,14 +404,18 @@ describe('applyCloudHandoffRoutes', () => {
         memoryNamespace: `tenant:svc-plus-xworkmate:user:${userId}`,
       }),
       invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
-        if (method === 'xworkmate.sync.session.push') {
+        if (method === 'xworkmate.sync.session.pull') {
           return {
             ok: true,
             tenantId: 'svc-plus-xworkmate',
             sessionId: String(params?.sessionId),
+            title: 'Alice Cloud Session',
             revision: 1,
             lastSeq: 1,
             updatedAt: '2026-12-28T16:00:00.000Z',
+            truncated: false,
+            metadata: {},
+            events: [{ seq: 1, type: 'message', role: 'user', content: 'hello' }],
           } as T
         }
         return { ok: true, tenantId: 'svc-plus-xworkmate', sessions: [] } as T
@@ -441,17 +445,16 @@ describe('applyCloudHandoffRoutes', () => {
       return req
     }
 
-    // User A pushes a session
-    const pushA = makeRes()
-    await routes.get('/api/cloud-handoff/handoff')!(
-      makeUserReq('POST', '/api/cloud-handoff/handoff', 'u-alice', {
+    // User A pulls a session in Cloud-Web Pull-first mode
+    const pullA = makeRes()
+    await routes.get('/api/cloud-handoff/pull')!(
+      makeUserReq('POST', '/api/cloud-handoff/pull', 'u-alice', {
         sessionId: 'sess-alice',
-        includeWorkspace: false,
-        includeMemory: false,
+        hydrateLocal: false,
       }),
-      pushA.res,
+      pullA.res,
     )
-    expect(pushA.getStatus()).toBe(200)
+    expect(pullA.getStatus()).toBe(200)
 
     // User A sees connected: true and sess-alice in status
     const statusA = makeRes()
@@ -622,7 +625,7 @@ describe('applyCloudHandoffRoutes', () => {
     )
     expect(denied.getStatus()).toBe(403)
 
-    // With SSO symbol, status reports cloud-web edition and planned agentTeams capability.
+    // With SSO symbol, status reports cloud-web edition, distinct cloud-web defaults, and planned agentTeams capability.
     const okStatus = makeRes()
     await routes.get('/api/cloud-handoff/status')!(
       makeReq({ method: 'GET', url: '/api/cloud-handoff/status', attachCloudSso: true }),
@@ -633,6 +636,12 @@ describe('applyCloudHandoffRoutes', () => {
       ok: true,
       status: {
         edition: 'cloud-web',
+        defaultMode: 'pull',
+        syncWorkspaceOnHandoff: false,
+        syncMemoryOnHandoff: false,
+        allowPushToCloud: false,
+        allowOpenInLocalApp: true,
+        desktopAppScheme: 'xworkmate://handoff',
         capabilities: {
           supportedTargetModes: ['cloud-relay'],
           agentTeams: {
@@ -641,6 +650,23 @@ describe('applyCloudHandoffRoutes', () => {
           },
         },
       },
+    })
+
+    // Standard push on default cloud-web config returns HTTP 403 push_disabled_on_edition.
+    const pushBlocked = makeRes()
+    await routes.get('/api/cloud-handoff/handoff')!(
+      makeReq({
+        method: 'POST',
+        url: '/api/cloud-handoff/handoff',
+        attachCloudSso: true,
+        body: { sessionId: 'sess-cloud-blocked-1' },
+      }),
+      pushBlocked.res,
+    )
+    expect(pushBlocked.getStatus()).toBe(403)
+    expect(pushBlocked.getJson()).toMatchObject({
+      ok: false,
+      errorCode: 'push_disabled_on_edition',
     })
 
     // Requesting targetMode='cloud-agent-teams' returns HTTP 501 target_mode_not_enabled.

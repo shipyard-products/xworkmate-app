@@ -1,6 +1,8 @@
-import { DEFAULT_CLOUD_URL } from './types.js'
+import { DEFAULT_CLOUD_URL, DEFAULT_DESKTOP_APP_SCHEME } from './types.js'
 
 export const VALID_SESSION_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/
+const SAFE_DESKTOP_SCHEME_RE = /^[a-z][a-z0-9+.-]{1,31}:\/\/[a-z0-9._-]+$/i
+const FORBIDDEN_DESKTOP_SCHEMES = new Set(['http', 'https', 'javascript', 'data', 'vbscript', 'file'])
 
 export class CloudHandoffError extends Error {
   readonly statusCode: number
@@ -73,12 +75,41 @@ export function buildCloudHandoffUrl(cloudBaseUrl: string | null | undefined, se
 }
 
 /**
+ * Validates and normalizes a custom desktop app URL scheme prefix
+ * (default `xworkmate://handoff`), rejecting web/script schemes,
+ * credentials, query strings, or fragments.
+ */
+export function normalizeDesktopAppScheme(rawScheme?: string | null): string {
+  const candidate = (rawScheme ?? '').trim().replace(/\/+$/, '') || DEFAULT_DESKTOP_APP_SCHEME
+  if (!SAFE_DESKTOP_SCHEME_RE.test(candidate)) {
+    throw new CloudHandoffError({
+      statusCode: 400,
+      errorCode: 'invalid_desktop_app_scheme',
+      message: `Invalid desktopAppScheme: ${candidate}`,
+    })
+  }
+  const scheme = candidate.slice(0, candidate.indexOf('://')).toLowerCase()
+  if (FORBIDDEN_DESKTOP_SCHEMES.has(scheme)) {
+    throw new CloudHandoffError({
+      statusCode: 400,
+      errorCode: 'invalid_desktop_app_scheme',
+      message: `Forbidden desktopAppScheme protocol: ${scheme}`,
+    })
+  }
+  return candidate.toLowerCase()
+}
+
+/**
  * Builds a strictly zero-token custom-protocol deep link to reopen a synced
  * session in the local XWorkmate Desktop App (`xworkmate://handoff?handoffSession=<id>`).
  */
-export function buildDesktopHandoffUrl(sessionId: string): string {
+export function buildDesktopHandoffUrl(
+  sessionId: string,
+  desktopAppScheme: string = DEFAULT_DESKTOP_APP_SCHEME,
+): string {
   const safeId = validateSessionId(sessionId)
+  const baseScheme = normalizeDesktopAppScheme(desktopAppScheme)
   const params = new URLSearchParams()
   params.set('handoffSession', safeId)
-  return `xworkmate://handoff?${params.toString()}`
+  return `${baseScheme}?${params.toString()}`
 }

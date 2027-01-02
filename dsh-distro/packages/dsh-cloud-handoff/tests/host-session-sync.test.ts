@@ -439,5 +439,8 @@ describe('host-session-sync & lossless DSH 0.4.0 round-trip', () => {
     expect(() => buildDesktopHandoffUrl('..')).toThrow()
     expect(() => buildDesktopHandoffUrl('sess-1&token=evil')).toThrow()
     expect(() => buildDesktopHandoffUrl('sess/slash')).toThrow()
+    expect(buildDesktopHandoffUrl('sess-1', 'xworkmate-dev://handoff')).toBe('xworkmate-dev://handoff?handoffSession=sess-1')
+    expect(() => buildDesktopHandoffUrl('sess-1', 'https://evil.example.com')).toThrow()
+    expect(() => buildDesktopHandoffUrl('sess-1', 'javascript://alert(1)')).toThrow()
   })
 })

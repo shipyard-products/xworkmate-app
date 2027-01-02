@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Fo
 import type { Context } from '@deepseek-ai/cordis'
 import { buildDesktopHandoffUrl } from './handoff-url.js'
 import {
+  CLOUD_HANDOFF_EDITION_DEFAULTS,
   DEFAULT_CLOUD_URL,
+  type CloudHandoffConfig,
   type HandoffCapabilities,
   type HandoffCloudSessionSummary,
   type HandoffMaterializationSummary,
@@ -208,13 +210,42 @@ export const INITIAL_HANDOFF_STATUS: HandoffStatusPayload = {
   cloudBaseUrl: DEFAULT_CLOUD_URL,
   activeRelayCount: 0,
   sessions: [],
+  defaultMode: CLOUD_HANDOFF_EDITION_DEFAULTS.desktop.defaultMode,
+  syncWorkspaceOnHandoff: CLOUD_HANDOFF_EDITION_DEFAULTS.desktop.syncWorkspaceOnHandoff,
+  syncMemoryOnHandoff: CLOUD_HANDOFF_EDITION_DEFAULTS.desktop.syncMemoryOnHandoff,
+  allowPushToCloud: CLOUD_HANDOFF_EDITION_DEFAULTS.desktop.allowPushToCloud,
+  allowOpenInLocalApp: CLOUD_HANDOFF_EDITION_DEFAULTS.desktop.allowOpenInLocalApp,
+  desktopAppScheme: CLOUD_HANDOFF_EDITION_DEFAULTS.desktop.desktopAppScheme,
   capabilities: DEFAULT_CLIENT_CAPABILITIES,
 }
 
+export function resolveClientEffectiveConfig(status: HandoffStatusPayload): CloudHandoffConfig {
+  const preset = CLOUD_HANDOFF_EDITION_DEFAULTS[status.edition] ?? CLOUD_HANDOFF_EDITION_DEFAULTS.desktop
+  return {
+    edition: status.edition,
+    defaultMode: status.defaultMode ?? preset.defaultMode,
+    defaultCloudUrl: (status.cloudBaseUrl || '').trim() || preset.defaultCloudUrl,
+    desktopAppScheme: (status.desktopAppScheme || '').trim() || preset.desktopAppScheme,
+    syncWorkspaceOnHandoff: status.syncWorkspaceOnHandoff ?? preset.syncWorkspaceOnHandoff,
+    syncMemoryOnHandoff: status.syncMemoryOnHandoff ?? preset.syncMemoryOnHandoff,
+    allowPushToCloud: status.allowPushToCloud ?? preset.allowPushToCloud,
+    allowOpenInLocalApp: status.allowOpenInLocalApp ?? preset.allowOpenInLocalApp,
+    agentTeamsMode: status.capabilities?.agentTeams.status ?? preset.agentTeamsMode,
+  }
+}
+
 function createInitialHandoffStatus(): HandoffStatusPayload {
+  const edition = detectClientEditionFallback()
+  const preset = CLOUD_HANDOFF_EDITION_DEFAULTS[edition]
   return {
     ...INITIAL_HANDOFF_STATUS,
-    edition: detectClientEditionFallback(),
+    edition,
+    defaultMode: preset.defaultMode,
+    syncWorkspaceOnHandoff: preset.syncWorkspaceOnHandoff,
+    syncMemoryOnHandoff: preset.syncMemoryOnHandoff,
+    allowPushToCloud: preset.allowPushToCloud,
+    allowOpenInLocalApp: preset.allowOpenInLocalApp,
+    desktopAppScheme: preset.desktopAppScheme,
   }
 }
 
@@ -603,8 +634,9 @@ async function safeCopyText(value: string): Promise<boolean> {
   return false
 }
 
-function getEditionTabLabel(edition: RuntimeEdition, isZh: boolean): string {
-  if (edition === 'cloud-web') {
+function getEditionTabLabel(status: HandoffStatusPayload, isZh: boolean): string {
+  const cfg = resolveClientEffectiveConfig(status)
+  if (cfg.defaultMode === 'pull' || !cfg.allowPushToCloud) {
     return isZh ? '云端同步' : 'Cloud Sync'
   }
   return isZh ? '云端接力' : 'Cloud Handoff'
@@ -633,9 +665,10 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
   const [busy, setBusy] = useState(false)
   const [successRev, setSuccessRev] = useState<number | null>(null)
 
-  const isCloudWeb = status.edition === 'cloud-web'
+  const effectiveConfig = resolveClientEffectiveConfig(status)
+  const isPullFirst = effectiveConfig.defaultMode === 'pull' || !effectiveConfig.allowPushToCloud
   const record = findLocalRecord(status, props.sessionId)
-  const isRelaying = !isCloudWeb && record?.mode === 'cloud-relay'
+  const isRelaying = !isPullFirst && record?.mode === 'cloud-relay'
   const activeError = lastError && (!lastError.sessionId || !props.sessionId || lastError.sessionId === props.sessionId)
     ? lastError
     : null
@@ -664,7 +697,7 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
       props.onOpenDrawer?.()
       return
     }
-    if (isCloudWeb) {
+    if (isPullFirst) {
       setBusy(true)
       clearError(props.sessionId)
       try {
@@ -703,7 +736,7 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
     } finally {
       setBusy(false)
     }
-  }, [activeError, clearError, isCloudWeb, isRelaying, props, refresh, setError, status.connected, transport, upsertRecord])
+  }, [activeError, clearError, isPullFirst, isRelaying, props, refresh, setError, status.connected, transport, upsertRecord])
 
   const hasError = Boolean(activeError)
   const titleText = activeError
@@ -712,7 +745,7 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
       ? (isZh
         ? '尚未连接云端同步桥接：请先在 Account (accounts.svc.plus) 登录，点击打开面板'
         : 'Managed bridge disconnected: sign in via Account (accounts.svc.plus) first. Click to open panel.')
-      : isCloudWeb
+      : isPullFirst
         ? (isZh
           ? `从云端拉取当前会话最新增量${record ? ` (rev ${record.revision})` : ''}，或打开云端同步面板`
           : `Pull latest incremental updates for this session${record ? ` (rev ${record.revision})` : ''}, or open Cloud Sync panel.`)
@@ -725,12 +758,12 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
             : 'Sync this session to https://xworkmate-cloud.svc.plus and switch to cloud relay mode')
 
   const pillLabel = busy
-    ? (isCloudWeb ? (isZh ? '拉取中...' : 'Pulling...') : (isZh ? '同步中...' : 'Syncing...'))
+    ? (isPullFirst ? (isZh ? '拉取中...' : 'Pulling...') : (isZh ? '同步中...' : 'Syncing...'))
     : !status.connected
       ? (isZh ? '未登录账号' : 'Sign in')
       : hasError
         ? (isZh ? '同步失败' : 'Sync failed')
-        : isCloudWeb
+        : isPullFirst
           ? (record
             ? (isZh ? `云端会话 · rev ${record.revision}` : `Cloud Session · rev ${record.revision}`)
             : (isZh ? '拉取同步' : 'Pull Sync'))
@@ -742,17 +775,17 @@ export function CloudHandoffHeaderAction(props: CloudHandoffHeaderActionProps) {
 
   const borderColor = hasError
     ? '1px solid rgba(220, 38, 38, 0.5)'
-    : isRelaying || (isCloudWeb && Boolean(record))
+    : isRelaying || (isPullFirst && Boolean(record))
       ? '1px solid rgba(22, 163, 74, 0.45)'
       : '1px solid rgba(128, 128, 128, 0.3)'
   const backgroundColor = hasError
     ? 'rgba(220, 38, 38, 0.1)'
-    : isRelaying || (isCloudWeb && Boolean(record))
+    : isRelaying || (isPullFirst && Boolean(record))
       ? 'rgba(22, 163, 74, 0.12)'
       : 'transparent'
   const textColor = hasError
     ? '#dc2626'
-    : isRelaying || (isCloudWeb && Boolean(record))
+    : isRelaying || (isPullFirst && Boolean(record))
       ? '#15803d'
       : 'inherit'
 
@@ -815,9 +848,11 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
     cancelLaunchRef.current?.()
   }, [])
 
-  const isCloudWeb = status.edition === 'cloud-web'
+  const effectiveConfig = resolveClientEffectiveConfig(status)
+  const isPullFirst = effectiveConfig.defaultMode === 'pull' || !effectiveConfig.allowPushToCloud
+  const allowOpenInLocalApp = effectiveConfig.allowOpenInLocalApp
   const record = findLocalRecord(status, props.sessionId)
-  const isRelaying = !isCloudWeb && record?.mode === 'cloud-relay'
+  const isRelaying = !isPullFirst && record?.mode === 'cloud-relay'
   const cloudHost = status.bridgeEndpointHost || 'xworkmate-cloud.svc.plus'
 
   const handleToggle = useCallback(async () => {
@@ -826,7 +861,7 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
     setErrorMsg(null)
     setNoticeMsg(null)
     try {
-      if (isCloudWeb) {
+      if (isPullFirst) {
         const pulled = await transport.pull({ sessionId: props.sessionId, hydrateLocal: true })
         upsertRecord(pulled.record)
         props.onSessionsMutated?.()
@@ -849,14 +884,14 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
     } finally {
       setBusy(false)
     }
-  }, [isCloudWeb, isRelaying, props, setError, transport, upsertRecord])
+  }, [isPullFirst, isRelaying, props, setError, transport, upsertRecord])
 
   const handleOpenInLocalApp = useCallback(() => {
     if (!props.sessionId) return
     setErrorMsg(null)
     setNoticeMsg(null)
     try {
-      const desktopUrl = buildDesktopHandoffUrl(props.sessionId)
+      const desktopUrl = buildDesktopHandoffUrl(props.sessionId, effectiveConfig.desktopAppScheme)
       cancelLaunchRef.current?.()
       cancelLaunchRef.current = triggerDesktopProtocolLaunch(desktopUrl, () => {
         setNoticeMsg(isZh
@@ -866,7 +901,7 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : String(error))
     }
-  }, [isZh, props.sessionId])
+  }, [effectiveConfig.desktopAppScheme, isZh, props.sessionId])
 
   return (
     <div
@@ -883,7 +918,7 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         <span style={{ fontWeight: 500 }}>
-          {isCloudWeb
+          {isPullFirst
             ? (isZh ? `云端工作台 (${cloudHost})` : `Cloud Workbench (${cloudHost})`)
             : isRelaying
               ? (isZh ? `云端接力 (${cloudHost})` : `Cloud Relay (${cloudHost})`)
@@ -892,7 +927,7 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
         <span style={{ opacity: 0.7 }}>
           {record
             ? `rev ${record.revision} · seq ${record.lastSeq}`
-            : (isCloudWeb ? (isZh ? '待拉取' : 'Ready to pull') : (isZh ? '未同步' : 'Not synced'))}
+            : (isPullFirst ? (isZh ? '待拉取' : 'Ready to pull') : (isZh ? '未同步' : 'Not synced'))}
           {errorMsg ? ` · ${errorMsg}` : ''}
           {noticeMsg ? ` · ${noticeMsg}` : ''}
         </span>
@@ -900,7 +935,7 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
         <button
           type="button"
-          data-testid={isCloudWeb ? 'cloud-handoff-env-pull-btn' : 'cloud-handoff-env-toggle-btn'}
+          data-testid={isPullFirst ? 'cloud-handoff-env-pull-btn' : 'cloud-handoff-env-toggle-btn'}
           disabled={busy || !props.sessionId}
           onClick={handleToggle}
           style={{
@@ -914,14 +949,14 @@ export function CloudHandoffEnvironmentRow(props: CloudHandoffEnvironmentRowProp
           }}
         >
           {busy
-            ? (isCloudWeb ? (isZh ? '拉取中...' : 'Pulling...') : (isZh ? '切换中...' : 'Switching...'))
-            : isCloudWeb
+            ? (isPullFirst ? (isZh ? '拉取中...' : 'Pulling...') : (isZh ? '切换中...' : 'Switching...'))
+            : isPullFirst
               ? (isZh ? '拉取最新' : 'Pull Latest')
               : isRelaying
                 ? (isZh ? '切回本地' : 'Back to Local')
                 : (isZh ? '切云端接力' : 'Cloud Relay')}
         </button>
-        {isCloudWeb ? (
+        {allowOpenInLocalApp ? (
           <button
             type="button"
             data-testid="cloud-handoff-env-open-desktop-btn"
@@ -1057,10 +1092,13 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     cancelLaunchRef.current?.()
   }, [])
 
-  const isCloudWeb = status.edition === 'cloud-web'
+  const effectiveConfig = resolveClientEffectiveConfig(status)
+  const isPullFirst = effectiveConfig.defaultMode === 'pull' || !effectiveConfig.allowPushToCloud
+  const allowPushToCloud = effectiveConfig.allowPushToCloud
+  const allowOpenInLocalApp = effectiveConfig.allowOpenInLocalApp
   const activeSessionId = props.sessionId || handoffParam || undefined
   const activeRecord = findLocalRecord(status, activeSessionId)
-  const isRelaying = !isCloudWeb && activeRecord?.mode === 'cloud-relay'
+  const isRelaying = allowPushToCloud && activeRecord?.mode === 'cloud-relay'
   const capabilities = status.capabilities ?? DEFAULT_CLIENT_CAPABILITIES
 
   const matchingStoreError = lastError && (!lastError.sessionId || !activeSessionId || lastError.sessionId === activeSessionId)
@@ -1225,7 +1263,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     setNotice(null)
     setDesktopFallback(null)
     try {
-      const desktopUrl = buildDesktopHandoffUrl(targetId)
+      const desktopUrl = buildDesktopHandoffUrl(targetId, effectiveConfig.desktopAppScheme)
       cancelLaunchRef.current?.()
       cancelLaunchRef.current = triggerDesktopProtocolLaunch(desktopUrl, () => {
         setDesktopFallback({ sessionId: targetId, desktopUrl })
@@ -1237,7 +1275,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
       const msg = error instanceof Error ? error.message : String(error)
       setErrorMsg(msg)
     }
-  }, [isZh])
+  }, [effectiveConfig.desktopAppScheme, isZh])
 
   const handleRelaySubmit = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -1265,9 +1303,9 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     ?? `${(status.cloudBaseUrl || DEFAULT_CLOUD_URL).replace(/\/+$/, '')}/?handoffSession=${encodeURIComponent(activeSessionId ?? '')}`
 
   const safeDesktopUrl = (() => {
-    if (!activeSessionId) return null
+    if (!activeSessionId || !allowOpenInLocalApp) return null
     try {
-      return buildDesktopHandoffUrl(activeSessionId)
+      return buildDesktopHandoffUrl(activeSessionId, effectiveConfig.desktopAppScheme)
     } catch {
       return null
     }
@@ -1277,6 +1315,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
     <section
       data-testid="cloud-handoff-panel"
       data-edition={status.edition}
+      data-default-mode={effectiveConfig.defaultMode}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -1291,7 +1330,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <h3 style={{ margin: 0, fontSize: 15 }}>
-            {isCloudWeb
+            {isPullFirst
               ? (isZh ? '云端同步 (Cloud Sync)' : 'Cloud Sync')
               : (isZh ? '云端接力 (Cloud Handoff)' : 'Cloud Handoff')}
           </h3>
@@ -1342,7 +1381,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
               ×
             </button>
           </div>
-          {displayedConflictRevision !== null && !isCloudWeb ? (
+          {displayedConflictRevision !== null && allowPushToCloud ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
               <button
                 type="button"
@@ -1463,7 +1502,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
         </div>
         <div style={{ fontSize: 12, opacity: 0.8 }}>
           {isZh ? '模式：' : 'Mode: '}
-          {isCloudWeb
+          {isPullFirst
             ? (isZh ? '云端工作台 (cloud-web)' : 'Cloud Workbench (cloud-web)')
             : isRelaying
               ? (isZh ? '云端接力 (cloud-relay)' : 'Cloud relay (cloud-relay)')
@@ -1486,7 +1525,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
               fontWeight: 500,
             }}
           >
-            {isCloudWeb
+            {isPullFirst
               ? (isZh ? '单会话云端同步 (Cloud Relay)' : 'Single-Session Cloud Sync')
               : (isZh ? '单会话云端接力 (Cloud Relay)' : 'Single-Session Cloud Relay')}
           </span>
@@ -1514,7 +1553,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {isCloudWeb ? (
+          {isPullFirst ? (
             <>
               <button
                 type="button"
@@ -1524,7 +1563,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
               >
                 {isZh ? '拉取云端最新' : 'Pull Latest from Cloud'}
               </button>
-              {activeSessionId && safeDesktopUrl ? (
+              {allowOpenInLocalApp && activeSessionId && safeDesktopUrl ? (
                 <>
                   <button
                     type="button"
@@ -1549,13 +1588,15 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
             </>
           ) : (
             <>
-              <button
-                type="button"
-                disabled={busy || !activeSessionId || !status.connected}
-                onClick={() => handleHandoff('fail')}
-              >
-                {isZh ? '一键同步并切云端接力' : 'Sync & Switch to Cloud Relay'}
-              </button>
+              {allowPushToCloud ? (
+                <button
+                  type="button"
+                  disabled={busy || !activeSessionId || !status.connected}
+                  onClick={() => handleHandoff('fail')}
+                >
+                  {isZh ? '一键同步并切云端接力' : 'Sync & Switch to Cloud Relay'}
+                </button>
+              ) : null}
               {activeSessionId ? (
                 <>
                   <button
@@ -1584,7 +1625,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
           )}
         </div>
 
-        {!isCloudWeb && activeSessionId && isRelaying ? (
+        {allowPushToCloud && activeSessionId && isRelaying ? (
           <form onSubmit={handleRelaySubmit} style={{ display: 'flex', gap: 6, marginTop: 4 }}>
             <input
               type="text"
@@ -1623,7 +1664,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <strong style={{ fontSize: 13 }}>
-          {isCloudWeb
+          {isPullFirst
             ? (isZh ? `云端会话列表 (${sessions.length})` : `Cloud Sessions (${sessions.length})`)
             : (isZh ? `云端接力会话列表 (${sessions.length})` : `Cloud Relay Sessions (${sessions.length})`)}
         </strong>
@@ -1660,7 +1701,7 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
                 {item.sessionId} · {item.mode}
               </div>
               <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
-                {isCloudWeb ? (
+                {isPullFirst ? (
                   <>
                     <button
                       type="button"
@@ -1670,13 +1711,15 @@ export function CloudHandoffPanel(props: CloudHandoffPanelProps) {
                     >
                       {isZh ? '拉取最新' : 'Pull Latest'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenInLocalApp(item.sessionId)}
-                      style={{ fontSize: 11 }}
-                    >
-                      {isZh ? '在本地 App 打开' : 'Open in Local App'}
-                    </button>
+                    {allowOpenInLocalApp ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenInLocalApp(item.sessionId)}
+                        style={{ fontSize: 11 }}
+                      >
+                        {isZh ? '在本地 App 打开' : 'Open in Local App'}
+                      </button>
+                    ) : null}
                   </>
                 ) : (
                   <>
@@ -1738,7 +1781,7 @@ export function CloudHandoffFooterButton({
   const isZh = useIsZh(locale)
   const [transport] = useState<CloudHandoffClientTransport>(() => createHttpCloudHandoffTransport())
   const { status } = useHandoffStatus(transport, initialStatus, store)
-  const label = getEditionTabLabel(status.edition, isZh)
+  const label = getEditionTabLabel(status, isZh)
 
   // Bootstrap URL ?handoffSession=<id> auto-hydration even when the rightbar drawer is closed.
   useEffect(() => {
@@ -1790,7 +1833,7 @@ function CloudHandoffTabTitle({
     store.getSnapshot,
     store.getSnapshot,
   )
-  return <span>☁️ {getEditionTabLabel(snapshot.status.edition, isZh)}</span>
+  return <span>☁️ {getEditionTabLabel(snapshot.status, isZh)}</span>
 }
 
 interface SidebarRightTabsLike {
@@ -1837,7 +1880,7 @@ export function apply(ctx: Context): void {
       kind: HANDOFF_TAB_KEY,
       multiple: false,
       priority: 'extension',
-      title: () => getEditionTabLabel(defaultHandoffStore.getSnapshot().status.edition, isZhNow()),
+      title: () => getEditionTabLabel(defaultHandoffStore.getSnapshot().status, isZhNow()),
     })
     return dispose
   }

@@ -9,19 +9,23 @@ import {
   isSyntheticWorkspaceDir,
   validateSessionId,
 } from './session-collector.js'
+import { normalizeDesktopAppScheme } from './handoff-url.js'
 import {
   inspectLocalSessionLength,
   materializePulledSession,
 } from './host-session-sync.js'
 import { runHandoffEnvPreflight, type EnvSyncPreflightLike } from './env-preflight.js'
 import {
-  DEFAULT_CLOUD_URL,
+  CLOUD_HANDOFF_EDITION_DEFAULTS,
+  type AgentTeamsCapabilityStatus,
   type CloudHandoffConfig,
+  type CloudHandoffConfigInput,
   type EditionSetting,
   type ExecutionMode,
   type HandoffAgentTeamContext,
   type HandoffCapabilities,
   type HandoffCloudSessionSummary,
+  type HandoffDefaultMode,
   type HandoffMaterializationSummary,
   type HandoffMemorySyncSummary,
   type HandoffMergeStrategy,
@@ -296,8 +300,64 @@ export interface HandoffCallOptions {
   readonly userScopeKey?: string
 }
 
+function normalizeDefaultMode(raw: unknown): HandoffDefaultMode | undefined {
+  if (raw === 'push' || raw === 'pull') return raw
+  return undefined
+}
+
+function normalizeAgentTeamsMode(raw: unknown): AgentTeamsCapabilityStatus | undefined {
+  if (raw === 'planned' || raw === 'preview' || raw === 'enabled') return raw
+  return undefined
+}
+
+/**
+ * Resolves effective Cloud Handoff configuration for `effectiveEdition` by
+ * merging explicit plugin/patch overrides on top of `CLOUD_HANDOFF_EDITION_DEFAULTS[effectiveEdition]`.
+ */
+export function resolveCloudHandoffConfig(
+  effectiveEdition: RuntimeEdition,
+  overrides: CloudHandoffConfigInput = {},
+): CloudHandoffConfig {
+  const preset = CLOUD_HANDOFF_EDITION_DEFAULTS[effectiveEdition]
+  const defaultCloudUrl = typeof overrides.defaultCloudUrl === 'string' && overrides.defaultCloudUrl.trim()
+    ? overrides.defaultCloudUrl.trim()
+    : preset.defaultCloudUrl
+  let desktopAppScheme = preset.desktopAppScheme
+  if (typeof overrides.desktopAppScheme === 'string' && overrides.desktopAppScheme.trim()) {
+    try {
+      desktopAppScheme = normalizeDesktopAppScheme(overrides.desktopAppScheme)
+    } catch {
+      desktopAppScheme = preset.desktopAppScheme
+    }
+  }
+  return {
+    edition: effectiveEdition,
+    defaultMode: normalizeDefaultMode(overrides.defaultMode) ?? preset.defaultMode,
+    defaultCloudUrl,
+    desktopAppScheme,
+    syncWorkspaceOnHandoff:
+      typeof overrides.syncWorkspaceOnHandoff === 'boolean'
+        ? overrides.syncWorkspaceOnHandoff
+        : preset.syncWorkspaceOnHandoff,
+    syncMemoryOnHandoff:
+      typeof overrides.syncMemoryOnHandoff === 'boolean'
+        ? overrides.syncMemoryOnHandoff
+        : preset.syncMemoryOnHandoff,
+    allowPushToCloud:
+      typeof overrides.allowPushToCloud === 'boolean'
+        ? overrides.allowPushToCloud
+        : preset.allowPushToCloud,
+    allowOpenInLocalApp:
+      typeof overrides.allowOpenInLocalApp === 'boolean'
+        ? overrides.allowOpenInLocalApp
+        : preset.allowOpenInLocalApp,
+    agentTeamsMode: normalizeAgentTeamsMode(overrides.agentTeamsMode) ?? preset.agentTeamsMode,
+  }
+}
+
 export class CloudHandoffService extends Service {
-  readonly #config: CloudHandoffConfig
+  readonly #editionSetting: EditionSetting
+  readonly #configOverrides: CloudHandoffConfigInput
   readonly #explicitAccount: SvcPlusAccountLike | undefined
   readonly #explicitWorkspaceSync: WorkspaceSyncAdapter | undefined
   readonly #explicitMemorySync: MemorySyncAdapter | undefined
@@ -312,16 +372,12 @@ export class CloudHandoffService extends Service {
 
   constructor(
     ctx: Context,
-    config: Partial<CloudHandoffConfig> = {},
+    config: CloudHandoffConfigInput = {},
     deps: CloudHandoffServiceDeps = {},
   ) {
     super(ctx, 'cloudHandoff')
-    this.#config = {
-      defaultCloudUrl: (config.defaultCloudUrl ?? '').trim() || DEFAULT_CLOUD_URL,
-      syncWorkspaceOnHandoff: config.syncWorkspaceOnHandoff !== false,
-      syncMemoryOnHandoff: config.syncMemoryOnHandoff !== false,
-      edition: normalizeEditionSetting(config.edition),
-    }
+    this.#editionSetting = normalizeEditionSetting(config.edition)
+    this.#configOverrides = { ...config }
     this.#explicitAccount = deps.accountService
     this.#explicitWorkspaceSync = deps.workspaceSync
     this.#explicitMemorySync = deps.memorySync
@@ -362,9 +418,9 @@ export class CloudHandoffService extends Service {
     return scoped
   }
 
-  #resolveCloudBaseUrl(account?: SvcPlusAccountLike): string {
+  #resolveCloudBaseUrl(account?: SvcPlusAccountLike, effectiveConfig?: CloudHandoffConfig): string {
     const tenant = account?.getTenantSessionContext()
-    return (tenant?.bridgeServerUrl ?? '').trim() || this.#config.defaultCloudUrl
+    return (tenant?.bridgeServerUrl ?? '').trim() || (effectiveConfig ?? this.getEffectiveConfig()).defaultCloudUrl
   }
 
   getKnownSecretsForRedaction(extraSecrets: readonly string[] = []): readonly string[] {
@@ -381,8 +437,8 @@ export class CloudHandoffService extends Service {
    * explicit plugin config (`desktop` | `cloud-web`) -> `XWORKMATE_RUNTIME_EDITION` -> `svcplusAccount.edition` -> `'desktop'`.
    */
   getEffectiveEdition(options?: HandoffCallOptions): RuntimeEdition {
-    if (this.#config.edition === 'desktop' || this.#config.edition === 'cloud-web') {
-      return this.#config.edition
+    if (this.#editionSetting === 'desktop' || this.#editionSetting === 'cloud-web') {
+      return this.#editionSetting
     }
     const envEdition = resolveEnvRuntimeEdition()
     if (envEdition) {
@@ -395,8 +451,26 @@ export class CloudHandoffService extends Service {
     return 'desktop'
   }
 
-  getCapabilities(): HandoffCapabilities {
-    return DEFAULT_HANDOFF_CAPABILITIES
+  /**
+   * Returns the fully resolved per-edition configuration (edition preset merged
+   * with any explicit plugin/patch overrides).
+   */
+  getEffectiveConfig(options?: HandoffCallOptions): CloudHandoffConfig {
+    return resolveCloudHandoffConfig(this.getEffectiveEdition(options), this.#configOverrides)
+  }
+
+  getCapabilities(options?: HandoffCallOptions): HandoffCapabilities {
+    const effective = this.getEffectiveConfig(options)
+    return {
+      supportedTargetModes:
+        effective.agentTeamsMode === 'enabled'
+          ? ['cloud-relay', 'cloud-agent-teams']
+          : ['cloud-relay'],
+      agentTeams: {
+        status: effective.agentTeamsMode,
+        pluginId: '@nanmicoder/dsh-agent-teams',
+      },
+    }
   }
 
   async ensureLoaded(options?: HandoffCallOptions): Promise<void> {
@@ -442,21 +516,27 @@ export class CloudHandoffService extends Service {
     await this.ensureLoaded(options)
     const account = this.#getOptionalAccount(options)
     const syncStatus = account?.getCloudSyncStatus()
-    const edition = this.getEffectiveEdition(options)
-    const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
+    const effectiveConfig = this.getEffectiveConfig(options)
+    const cloudBaseUrl = this.#resolveCloudBaseUrl(account, effectiveConfig)
     const sessionMap = this.#getSessionMap(options)
     const sessions = [...sessionMap.values()].sort((a, b) => b.lastSyncedAtMs - a.lastSyncedAtMs)
     const activeRelayCount = sessions.filter((s) => s.mode === 'cloud-relay').length
 
     return {
-      edition,
+      edition: effectiveConfig.edition,
       connected: Boolean(syncStatus?.enabled),
       bridgeEndpointHost: syncStatus?.bridgeEndpointHost ?? null,
       tenantId: syncStatus?.tenantId ?? null,
       cloudBaseUrl,
       activeRelayCount,
       sessions,
-      capabilities: this.getCapabilities(),
+      defaultMode: effectiveConfig.defaultMode,
+      syncWorkspaceOnHandoff: effectiveConfig.syncWorkspaceOnHandoff,
+      syncMemoryOnHandoff: effectiveConfig.syncMemoryOnHandoff,
+      allowPushToCloud: effectiveConfig.allowPushToCloud,
+      allowOpenInLocalApp: effectiveConfig.allowOpenInLocalApp,
+      desktopAppScheme: effectiveConfig.desktopAppScheme,
+      capabilities: this.getCapabilities(options),
     }
   }
 
@@ -502,6 +582,9 @@ export class CloudHandoffService extends Service {
   }
 
   async handoffToCloud(input: HandoffPushInput, options?: HandoffCallOptions): Promise<HandoffPushResult> {
+    const effectiveConfig = this.getEffectiveConfig(options)
+    const capabilities = this.getCapabilities(options)
+
     const rawTargetMode = input.targetMode ?? 'cloud-relay'
     if (rawTargetMode !== 'cloud-relay' && rawTargetMode !== 'cloud-agent-teams') {
       throw new CloudHandoffError({
@@ -511,11 +594,18 @@ export class CloudHandoffService extends Service {
       })
     }
     const targetMode: HandoffTargetMode = rawTargetMode
-    if (targetMode === 'cloud-agent-teams' && this.getCapabilities().agentTeams.status !== 'enabled') {
+    if (targetMode === 'cloud-agent-teams' && capabilities.agentTeams.status !== 'enabled') {
       throw new CloudHandoffError({
         statusCode: 501,
         errorCode: 'target_mode_not_enabled',
-        message: `Target mode "${targetMode}" is planned and not enabled yet (${this.getCapabilities().agentTeams.pluginId})`,
+        message: `Target mode "${targetMode}" is planned and not enabled yet (${capabilities.agentTeams.pluginId})`,
+      })
+    }
+    if (!effectiveConfig.allowPushToCloud) {
+      throw new CloudHandoffError({
+        statusCode: 403,
+        errorCode: 'push_disabled_on_edition',
+        message: `Push-to-cloud handoff is disabled in ${effectiveConfig.edition} edition; use pull/sync or open in local app instead`,
       })
     }
     const agentTeamContext = sanitizeAgentTeamContext(input.agentTeamContext)
@@ -541,8 +631,8 @@ export class CloudHandoffService extends Service {
     const existing = sessionMap.get(snapshot.sessionId)
     const nowMs = this.#now()
     const nowIso = new Date(nowMs).toISOString()
-    const edition = this.getEffectiveEdition(options)
-    const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
+    const edition = effectiveConfig.edition
+    const cloudBaseUrl = this.#resolveCloudBaseUrl(account, effectiveConfig)
     const cloudUrl = buildCloudHandoffUrl(cloudBaseUrl, snapshot.sessionId)
     const mergeStrategy: HandoffMergeStrategy = input.force ? 'force' : (input.mergeStrategy ?? 'fail')
 
@@ -671,7 +761,7 @@ export class CloudHandoffService extends Service {
     let workspaceId = input.workspaceId ?? existing?.workspaceId
     let workspaceSyncSummary: HandoffWorkspaceSyncSummary | undefined
     let workspaceSyncWarning: string | undefined
-    const shouldSyncWorkspace = input.includeWorkspace ?? this.#config.syncWorkspaceOnHandoff
+    const shouldSyncWorkspace = input.includeWorkspace ?? effectiveConfig.syncWorkspaceOnHandoff
     const targetWorkspaceDir = (input.workspaceDir ?? snapshot.workspacePath ?? '').trim()
     if (shouldSyncWorkspace) {
       const wsId = (workspaceId ?? `ws-${snapshot.sessionId}`).trim()
@@ -737,7 +827,7 @@ export class CloudHandoffService extends Service {
 
     let memoryRevision = existing?.memoryRevision
     let memorySyncSummary: HandoffMemorySyncSummary | undefined
-    const shouldSyncMemory = input.includeMemory ?? this.#config.syncMemoryOnHandoff
+    const shouldSyncMemory = input.includeMemory ?? effectiveConfig.syncMemoryOnHandoff
     if (shouldSyncMemory && Array.isArray(input.memoryEntries) && input.memoryEntries.length > 0) {
       const adapter = this.#explicitMemorySync ?? await loadDefaultMemorySync()
       if (adapter) {

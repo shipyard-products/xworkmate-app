@@ -13,3 +13,11 @@
 - id: cloud-handoff
   config:
     edition: 'cloud-web'
+    defaultMode: 'pull'
+    defaultCloudUrl: 'https://xworkmate-cloud.svc.plus'
+    desktopAppScheme: 'xworkmate://handoff'
+    syncWorkspaceOnHandoff: false
+    syncMemoryOnHandoff: false
+    allowPushToCloud: false
+    allowOpenInLocalApp: true
+    agentTeamsMode: 'planned'
