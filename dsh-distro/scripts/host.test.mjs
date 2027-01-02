@@ -498,7 +498,7 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
 
   assert.equal(desktopCfg.patchFile, null)
   assert.equal(manifest.editions.desktop.allowClaudeSubagent, true)
-  assert.equal(desktopCfg.excludedBundles.size, 0, 'desktop includes all 27 unified bundles')
+  assert.equal(desktopCfg.excludedBundles.size, 0, 'desktop includes all 24 unified bundles')
 
   assert.equal(cloudCfg.patchFile, 'cordis.patch.cloud-web.yml')
   assert.equal(manifest.editions['cloud-web'].allowClaudeSubagent, false)
@@ -509,17 +509,17 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-subagent-antigravity'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-browser-use-bundle'))
   assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-xconnect-one'))
-  assert.ok(cloudCfg.excludedBundles.has('@goodandready/dsh-ollama-cloud-provider'))
-  assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-nvidia-cloud-provider'))
-  assert.ok(cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-aistudio-cloud-provider'))
+  assert.ok(!cloudCfg.excludedBundles.has('@goodandready/dsh-ollama-cloud-provider'))
+  assert.ok(!cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-nvidia-cloud-provider'))
+  assert.ok(!cloudCfg.excludedBundles.has('@ai-workspace-lab/dsh-aistudio-cloud-provider'))
 
-  // Real profile bundles split: desktop mounts all 27 (23 core + 4 unified cloud-sync plugins;
-  // ds-harness-remote and @wingsky-1/dsh-mcp-manager retired), cloud-web mounts 19 (excluding the 5 desktop/Claude bundles + 3 local cloud-provider bundles).
+  // Real profile bundles split: desktop mounts all 24 (3 standalone cloud providers moved to
+  // optionalPlugins; dsh-litellm-panel aggregates them); cloud-web mounts 19 (excluding the 5 desktop/Claude bundles).
   const profilePkg = JSON.parse(readFileSync(join(realRuntimeDir, 'profile', 'package.json'), 'utf8'))
   const desktopBundles = profilePkg.dsh.profile.bundles.filter((b) => !desktopCfg.excludedBundles.has(b))
   const cloudBundles = profilePkg.dsh.profile.bundles.filter((b) => !cloudCfg.excludedBundles.has(b))
 
-  assert.equal(desktopBundles.length, 27)
+  assert.equal(desktopBundles.length, 24)
   assert.equal(cloudBundles.length, 19)
   assert.ok(!desktopBundles.includes('ds-harness-remote'), 'ds-harness-remote must be removed from desktop')
   assert.ok(!desktopBundles.includes('@wingsky-1/dsh-mcp-manager'), '@wingsky-1/dsh-mcp-manager must be removed from desktop')
@@ -560,11 +560,24 @@ test('desktop and cloud-web editions in real distro.manifest.json are distinct, 
     '@ai-workspace-lab/dsh-subagent-antigravity',
     '@ai-workspace-lab/dsh-browser-use-bundle',
     '@ai-workspace-lab/dsh-xconnect-one',
+  ]) {
+    assert.ok(!cloudBundles.includes(forbidden), `cloud-web must exclude ${forbidden}`)
+  }
+
+  for (const optionalCloudProvider of [
     '@goodandready/dsh-ollama-cloud-provider',
     '@ai-workspace-lab/dsh-nvidia-cloud-provider',
     '@ai-workspace-lab/dsh-aistudio-cloud-provider',
   ]) {
-    assert.ok(!cloudBundles.includes(forbidden), `cloud-web must exclude ${forbidden}`)
+    assert.ok(!desktopBundles.includes(optionalCloudProvider), `desktop must not built-in mount ${optionalCloudProvider}`)
+    assert.ok(!cloudBundles.includes(optionalCloudProvider), `cloud-web must not built-in mount ${optionalCloudProvider}`)
+    assert.ok(!manifest.defaultPlugins.some((p) => p.name === optionalCloudProvider))
+    assert.ok(!Object.hasOwn(profilePkg.dependencies ?? {}, optionalCloudProvider))
+    const optEntry = (manifest.optionalPlugins ?? []).find((p) => p.name === optionalCloudProvider)
+    assert.ok(optEntry, `manifest.optionalPlugins must register ${optionalCloudProvider}`)
+    assert.equal(optEntry.builtIn, false)
+    assert.equal(optEntry.enabled, false)
+    assert.equal(optEntry.removable, true)
   }
 
   // Role-based visibility filtering

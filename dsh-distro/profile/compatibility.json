@@ -1,7 +1,4 @@
 {
-  "@goodandready/dsh-ollama-cloud-provider@0.1.46": [
-    "0.4.0-rc.1"
-  ],
   "dsh-isolated-workspaces@1.8.0": [
     "0.4.0-rc.1"
   ]

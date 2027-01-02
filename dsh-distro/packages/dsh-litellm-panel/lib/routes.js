@@ -3,6 +3,13 @@
  */
 import { isLoopback, readBody, send } from './loopback.js'
 import { applyProvider, fetchCatalog, fetchGatewayMcp, fetchSkillHub, fetchSpend, normalizeBaseUrl, pingGateway, presentModel } from './litellm.js'
+import {
+  applyDirectProvider,
+  fetchDirectProviderCatalog,
+  getDirectProviderPreset,
+  publicDirectProviders,
+  resolveDirectProviderKey,
+} from './direct-providers.js'
 import { denyReason, normalizeServer, probeServer, redactServer, redactUrl, withGatewayKey } from './mcp.js'
 import {
   attributeSpend,
@@ -23,6 +30,155 @@ import {
 
 export const ROUTE_PATH = '/litellm-panel'
 export const USAGE_ROUTE_PATH = '/litellm-panel/usage'
+export const VAULT_ROUTE_PATH = '/litellm-panel/vault'
+
+export function createVaultHandler(deps) {
+  return function vaultHandler(req, res) {
+    handlePersonalVault(req, res, deps).catch((err) => {
+      if (!res.headersSent) send(res, statusOf(err), { ok: false, error: messageOf(err) })
+    })
+  }
+}
+
+function canApplyVaultSecretToRuntime(req, verifiedSso) {
+  if (isLoopback(req)) return true
+  if (process.env.DSH_WORKSPACES_MODE === 'space') return true
+  if (verifiedSso && verifiedSso.authenticated === true && (verifiedSso.role === 'admin' || verifiedSso.role === 'operator')) {
+    return true
+  }
+  return false
+}
+
+async function runVaultOp(req, res, deps, op, body, verifiedSso) {
+  if (typeof deps.invokeCloudSync !== 'function') {
+    send(res, 503, { ok: false, error: '当前环境未挂载 Vault KV 账号同步服务' })
+    return
+  }
+  const env = normalizeVaultEnv(body.env)
+  const category = 'cli'
+  const actorEmail = verifiedSso?.email
+    || (typeof req.headers?.['x-xworkmate-user-email'] === 'string' ? req.headers['x-xworkmate-user-email'].trim() : '')
+    || 'account'
+  const allowRuntimeMutation = canApplyVaultSecretToRuntime(req, verifiedSso)
+
+  if (op === 'vault.list') {
+    const result = await deps.invokeCloudSync('xworkmate.vault.secret.list', { env, category }, req)
+    const keys = Array.isArray(result?.keys)
+      ? result.keys.filter(k => typeof k === 'string' && k.trim())
+      : Array.isArray(result?.items)
+        ? result.items.map(it => it?.key).filter(k => typeof k === 'string' && k.trim())
+        : []
+    send(res, 200, {
+      ok: true,
+      env,
+      category,
+      actorEmail,
+      vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
+      keys,
+      items: Array.isArray(result?.items) ? result.items.map(it => ({
+        key: String(it?.key || ''),
+        configured: Boolean(it?.configured !== false),
+        updatedAt: typeof it?.updatedAt === 'string' ? it.updatedAt : null,
+      })).filter(it => it.key) : keys.map(k => ({ key: k, configured: true, updatedAt: null })),
+    })
+    return
+  }
+
+  const keyName = normalizeVaultKeyName(body.key)
+  if (op === 'vault.delete') {
+    const result = await deps.invokeCloudSync('xworkmate.vault.secret.delete', { env, category, key: keyName }, req)
+    let runtimeSynced = false
+    if (allowRuntimeMutation && typeof deps.onVaultSecretDelete === 'function') {
+      await deps.onVaultSecretDelete(keyName)
+      runtimeSynced = true
+    }
+    send(res, 200, {
+      ok: true,
+      env,
+      category,
+      key: keyName,
+      actorEmail,
+      runtimeSynced,
+      vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
+    })
+    return
+  }
+
+  const rawValue = typeof body.value === 'string' ? body.value.trim() : ''
+  if (!rawValue) {
+    send(res, 400, { ok: false, error: '请输入要写入 Vault KV 的 API Key 值' })
+    return
+  }
+  const result = await deps.invokeCloudSync('xworkmate.vault.secret.put', {
+    env,
+    category,
+    key: keyName,
+    value: rawValue,
+  }, req)
+  let runtimeSynced = false
+  if (allowRuntimeMutation && typeof deps.onVaultSecretSync === 'function') {
+    await deps.onVaultSecretSync(keyName, rawValue)
+    runtimeSynced = true
+  }
+  const keyMeta = classifyGoogleKeyFormat(keyName, rawValue)
+  send(res, 200, {
+    ok: true,
+    env,
+    category,
+    key: keyName,
+    actorEmail,
+    configured: true,
+    runtimeSynced,
+    vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
+    ...(keyMeta || {}),
+  })
+}
+
+/**
+ * Dedicated personal Vault KV endpoint (`/litellm-panel/vault`).
+ * Accessible by Desktop loopback OR any authenticated Cloud-Web SSO role (`tenant`, `admin`, `operator`).
+ * Strict tenant isolation is enforced both by xworkmate-bridge (env/tenant/account scope)
+ * and here (never echoes plaintext values; never mutates shared host process.env for non-admin Cloud-Web tenants).
+ */
+export async function handlePersonalVault(req, res, deps) {
+  const remoteAddr = req.socket && req.socket.remoteAddress
+  const isLoopbackPeer = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1'
+  const verifiedSso = req[Symbol.for('xworkmate.cloudSsoSession')]
+  const isVerifiedCloudUser = Boolean(isLoopbackPeer && verifiedSso && verifiedSso.authenticated === true)
+  const isCloudEdition = (process.env.XWORKMATE_RUNTIME_EDITION ?? '').trim().toLowerCase() === 'cloud-web'
+    || (process.env.DSH_ACCOUNTS_SSO_ENABLED ?? '').trim().toLowerCase() === 'true'
+
+  if (!isLoopback(req) && !isVerifiedCloudUser) {
+    send(res, isCloudEdition ? 401 : 403, { ok: false, error: isCloudEdition ? '需要登录 XWorkmate 账号' : '只接受本机页面' })
+    return
+  }
+  if (req.headers?.['sec-fetch-site'] === 'cross-site') {
+    send(res, 403, { ok: false, error: '禁止跨站请求' })
+    return
+  }
+  if (req.method === 'HEAD') {
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    res.end()
+    return
+  }
+  if (req.method === 'GET') {
+    const url = new URL(req.url || VAULT_ROUTE_PATH, 'http://127.0.0.1')
+    const env = url.searchParams.get('env') || 'prod'
+    await runVaultOp(req, res, deps, 'vault.list', { env }, verifiedSso)
+    return
+  }
+  if (req.method !== 'POST') {
+    send(res, 405, { ok: false, error: '只接受 GET 和 POST' })
+    return
+  }
+  const body = await readBody(req)
+  const op = body.op
+  if (op !== 'vault.list' && op !== 'vault.put' && op !== 'vault.delete') {
+    send(res, 400, { ok: false, error: '不支持的 Vault 操作' })
+    return
+  }
+  await runVaultOp(req, res, deps, op, body, verifiedSso)
+}
 
 export function createUsageHandler(deps) {
   return function usageHandler(req, res) {
@@ -244,6 +400,7 @@ export async function handlePersonalUsage(req, res, deps) {
     mcpServers: Array.isArray(state.mcpServers)
       ? state.mcpServers.map((server) => redactServer(server, deps.supervisor))
       : [],
+    directProviders: publicDirectProviders(state),
     skills: readonlySkills,
   }
 
@@ -528,82 +685,69 @@ export async function handle(req, res, deps) {
       send(res, 200, { ok: true, observeModelCalls: state.observeModelCalls })
       return
     }
-    if (op === 'vault.list' || op === 'vault.put' || op === 'vault.delete') {
-      if (typeof deps.invokeCloudSync !== 'function') {
-        send(res, 503, { ok: false, error: '当前环境未挂载 Vault KV 账号同步服务' })
+    if (op === 'direct.sync') {
+      const preset = getDirectProviderPreset(body.providerId)
+      if (!preset) {
+        send(res, 400, { ok: false, error: '未知的直连云供应商' })
         return
       }
-      const env = normalizeVaultEnv(body.env)
-      const category = 'cli'
-      const actorEmail = verifiedSso?.email
-        || (typeof req.headers?.['x-xworkmate-user-email'] === 'string' ? req.headers['x-xworkmate-user-email'].trim() : '')
-        || 'admin'
-      if (op === 'vault.list') {
-        const result = await deps.invokeCloudSync('xworkmate.vault.secret.list', { env, category }, req)
-        const keys = Array.isArray(result?.keys)
-          ? result.keys.filter(k => typeof k === 'string' && k.trim())
-          : Array.isArray(result?.items)
-            ? result.items.map(it => it?.key).filter(k => typeof k === 'string' && k.trim())
-            : []
-        send(res, 200, {
-          ok: true,
-          env,
-          category,
-          actorEmail,
-          vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
-          keys,
-          items: Array.isArray(result?.items) ? result.items.map(it => ({
-            key: String(it?.key || ''),
-            configured: Boolean(it?.configured !== false),
-            updatedAt: typeof it?.updatedAt === 'string' ? it.updatedAt : null,
-          })).filter(it => it.key) : keys.map(k => ({ key: k, configured: true, updatedAt: null })),
-        })
-        return
-      }
-      const keyName = normalizeVaultKeyName(body.key)
-      if (op === 'vault.delete') {
-        const result = await deps.invokeCloudSync('xworkmate.vault.secret.delete', { env, category, key: keyName }, req)
-        if (typeof deps.onVaultSecretDelete === 'function') {
-          await deps.onVaultSecretDelete(keyName)
+      const apiKey = resolveDirectProviderKey(preset)
+      const catalog = await fetchDirectProviderCatalog(preset, apiKey, deps.fetch)
+      const state = await deps.store.update((snapshot) => {
+        const prev = (snapshot.directProviders && snapshot.directProviders[preset.id]) || {}
+        return {
+          ...snapshot,
+          directProviders: {
+            ...(snapshot.directProviders || {}),
+            [preset.id]: {
+              enabled: prev.enabled === true,
+              enabledModelIds: Array.isArray(prev.enabledModelIds) ? prev.enabledModelIds : [],
+              catalog,
+              syncedAt: new Date().toISOString(),
+            },
+          },
         }
-        send(res, 200, {
-          ok: true,
-          env,
-          category,
-          key: keyName,
-          actorEmail,
-          vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
-        })
-        return
-      }
-      const rawValue = typeof body.value === 'string' ? body.value.trim() : ''
-      if (!rawValue) {
-        send(res, 400, { ok: false, error: '请输入要写入 Vault KV 的 API Key 值' })
-        return
-      }
-      const result = await deps.invokeCloudSync('xworkmate.vault.secret.put', {
-        env,
-        category,
-        key: keyName,
-        value: rawValue,
-      }, req)
-      let runtimeSynced = false
-      if (typeof deps.onVaultSecretSync === 'function') {
-        await deps.onVaultSecretSync(keyName, rawValue)
-        runtimeSynced = true
-      }
-      const keyMeta = classifyGoogleKeyFormat(keyName, rawValue)
-      send(res, 200, {
-        ok: true,
-        env,
-        category,
-        key: keyName,
-        actorEmail,
-        configured: true,
-        runtimeSynced,
-        vaultPath: typeof result?.vaultPath === 'string' ? result.vaultPath : '',
-        ...(keyMeta || {}),
       })
+      send(res, 200, { ok: true, directProviders: publicDirectProviders(state) })
+      return
+    }
+    if (op === 'direct.save' || op === 'direct.disable') {
+      const preset = getDirectProviderPreset(body.providerId)
+      if (!preset) {
+        send(res, 400, { ok: false, error: '未知的直连云供应商' })
+        return
+      }
+      const modelIds = op === 'direct.disable'
+        ? []
+        : (Array.isArray(body.modelIds) ? body.modelIds.filter(id => typeof id === 'string' && id) : [])
+      const state = await deps.store.update((snapshot) => {
+        const prev = (snapshot.directProviders && snapshot.directProviders[preset.id]) || {}
+        return {
+          ...snapshot,
+          directProviders: {
+            ...(snapshot.directProviders || {}),
+            [preset.id]: {
+              enabled: modelIds.length > 0,
+              enabledModelIds: modelIds,
+              catalog: Array.isArray(prev.catalog) ? prev.catalog : [],
+              syncedAt: prev.syncedAt || null,
+            },
+          },
+        }
+      })
+      const saved = (state.directProviders && state.directProviders[preset.id]) || {}
+      const applied = body.apply === false
+        ? null
+        : await applyDirectProvider(deps.editor, {
+            preset,
+            modelIds,
+            models: Array.isArray(saved.catalog) ? saved.catalog : [],
+          })
+      send(res, 200, { ok: true, directProviders: publicDirectProviders(state), applied })
+      return
+    }
+    if (op === 'vault.list' || op === 'vault.put' || op === 'vault.delete') {
+      await runVaultOp(req, res, deps, op, body, verifiedSso)
       return
     }
     send(res, 404, { ok: false, error: '没有这个操作' })
@@ -675,6 +819,7 @@ async function statePayload(deps) {
     pluginVersion: deps.packageVersion || packageVersion(),
     observeModelCalls: state.observeModelCalls,
     litellm: publicLitellm(state, key),
+    directProviders: publicDirectProviders(state),
     mcpServers: state.mcpServers.map(server => redactServer(server, deps.supervisor)),
     skills: publicSkills(scanned),
     roots: scanned.roots,

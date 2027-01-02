@@ -1,16 +1,58 @@
 /**
- * Host half. Loopback routes serve the sidebar page.
+ * Host half. Loopback & verified Cloud-Web routes serve the sidebar page.
  * Enabled MCP rows mount @deepseek-ai/dsh-mcp-client as child plugins.
+ * Account-backed Vault KV sync flows strictly through dsh-xworkmate-account (`svcplusAccount`).
  */
-import { createHash, randomUUID } from 'node:crypto'
 import { createSupervisor, denyReason, loadMcpPlugin } from './mcp.js'
-import { createHandler, createUsageHandler, ROUTE_PATH, USAGE_ROUTE_PATH } from './routes.js'
+import {
+  createHandler,
+  createUsageHandler,
+  createVaultHandler,
+  ROUTE_PATH,
+  USAGE_ROUTE_PATH,
+  VAULT_ROUTE_PATH,
+} from './routes.js'
 import { setHubSkillsActive } from './skills.js'
 import { observeModelCall, skillNameFromArgs } from './spend.js'
 import { createStore, KEY_ENV, publishKey, resolveHome } from './store.js'
 
 export const name = 'dsh-litellm-panel'
 export const inject = ['webServer', 'configEditor', 'tools', 'credentials']
+
+const VAULT_ALLOWED_ENVS = new Set(['prod', 'uat'])
+const VAULT_KEY_RE = /^[A-Z][A-Z0-9_]{1,63}$/
+export const HYDRATE_VAULT_KEYS = Object.freeze([
+  'LITELLM_API_KEY',
+  'GEMINI_API_KEY',
+  'GOOGLE_AI_STUDIO_API_KEY',
+  'NVIDIA_API_KEY',
+  'OLLAMA_API_KEY',
+  'OPENAI_API_KEY',
+  'OPENROUTER_API_KEY',
+])
+
+function resolveVaultEnv(env = process.env) {
+  const candidate = String(env.XWORKMATE_VAULT_ENV || 'prod').trim().toLowerCase()
+  return VAULT_ALLOWED_ENVS.has(candidate) ? candidate : 'prod'
+}
+
+function redactText(text, secrets) {
+  let out = String(text || '')
+  for (const s of secrets) {
+    if (typeof s === 'string' && s.length >= 4) out = out.split(s).join('[REDACTED]')
+  }
+  return out
+}
+
+function expandSecretTargets(keyName) {
+  if (keyName === 'GEMINI_API_KEY' || keyName === 'GOOGLE_AI_STUDIO_API_KEY') {
+    return ['GEMINI_API_KEY', 'GOOGLE_AI_STUDIO_API_KEY']
+  }
+  if (keyName === 'LITELLM_API_KEY' || keyName === KEY_ENV) {
+    return ['LITELLM_API_KEY', KEY_ENV]
+  }
+  return [keyName]
+}
 
 export function apply(ctx, config = {}) {
   const home = typeof config.dshHome === 'string' && config.dshHome ? config.dshHome : resolveHome()
@@ -19,6 +61,10 @@ export function apply(ctx, config = {}) {
   }
   const store = createStore(home)
   const runtime = { observe: true, servers: [] }
+  const hydratedVaultKeys = new Set()
+  let hydratingPromise = null
+  let lastHydratedKey = ''
+
   const supervisor = createSupervisor({
     start: async (mcpConfig) => {
       const plugin = await loadMcpPlugin()
@@ -26,144 +72,144 @@ export function apply(ctx, config = {}) {
       return ctx.plugin(plugin, mcpConfig)
     },
   })
-  const getTenantSessionContext = () => {
+
+  const getAccountService = () => {
     try {
-      const svc = typeof ctx?.get === 'function' ? ctx.get('svcplusAccount') : ctx?.svcplusAccount
-      if (svc && typeof svc.getTenantSessionContext === 'function') {
-        return svc.getTenantSessionContext()
-      }
+      return typeof ctx?.get === 'function' ? ctx.get('svcplusAccount') : ctx?.svcplusAccount
     } catch {
-      // Optional dependency; ignore when account service is not mounted.
+      return undefined
+    }
+  }
+
+  const getTenantSessionContext = () => {
+    const svc = getAccountService()
+    if (svc && typeof svc.getTenantSessionContext === 'function') {
+      return svc.getTenantSessionContext()
     }
     return null
   }
-  const cloudBridgeCache = new Map()
-  const CLOUD_BRIDGE_CACHE_TTL_MS = 30_000
-  const CLOUD_BRIDGE_TIMEOUT_MS = 15_000
-  const parseCookieValue = (cookieHeader, targetName) => {
-    if (typeof cookieHeader !== 'string' || !cookieHeader) return ''
-    for (const part of cookieHeader.split(';')) {
-      const idx = part.indexOf('=')
-      if (idx === -1) continue
-      const key = part.slice(0, idx).trim()
-      if (key === targetName) return part.slice(idx + 1).trim()
-    }
-    return ''
-  }
-  const redactText = (text, secrets) => {
-    let out = String(text || '')
-    for (const s of secrets) {
-      if (typeof s === 'string' && s.length >= 4) out = out.split(s).join('[REDACTED]')
-    }
-    return out
-  }
-  const resolveCloudBridgeCredentials = async (xcSession, fetchImpl) => {
-    const cacheKey = createHash('sha256').update(xcSession).digest('hex')
-    const now = Date.now()
-    const cached = cloudBridgeCache.get(cacheKey)
-    if (cached && cached.expiresAt > now) return cached.value
-    const accountsBaseUrl = (process.env.DSH_ACCOUNTS_SSO_BASE_URL || 'https://accounts.svc.plus').trim().replace(/\/+$/, '')
-    const defaultBridgeBaseUrl = (process.env.XWORKMATE_BRIDGE_URL || 'https://xworkmate-cloud.svc.plus').trim().replace(/\/+$/, '')
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), CLOUD_BRIDGE_TIMEOUT_MS)
-    let resp
-    try {
-      resp = await fetchImpl(`${accountsBaseUrl}/api/auth/xworkmate/profile/sync`, {
-        method: 'GET',
-        headers: {
-          accept: 'application/json',
-          cookie: `xc_session=${xcSession}`,
-        },
-        signal: controller.signal,
-      })
-    } finally {
-      clearTimeout(timer)
-    }
-    if (!resp.ok) {
-      throw Object.assign(new Error(`无法从 accounts.svc.plus 同步 Cloud Bridge 凭证（HTTP ${resp.status}）`), { status: resp.status === 401 ? 401 : 502 })
-    }
-    const payload = await resp.json().catch(() => null)
-    const obj = payload && typeof payload === 'object' ? payload : {}
-    const creds = obj.credentials && typeof obj.credentials === 'object' ? obj.credentials : {}
-    const bridgeCred = creds.bridge && typeof creds.bridge === 'object' ? creds.bridge : {}
-    const services = obj.services && typeof obj.services === 'object' ? obj.services : {}
-    const endpoints = obj.endpoints && typeof obj.endpoints === 'object' ? obj.endpoints : {}
-    const profile = obj.profile && typeof obj.profile === 'object' ? obj.profile : {}
-    const bridgeToken = [bridgeCred.token, obj.bridgeToken, obj.BRIDGE_AUTH_TOKEN, creds.bridgeToken]
-      .find((v) => typeof v === 'string' && v.trim().length > 0)?.trim() || ''
-    if (!bridgeToken) {
-      throw Object.assign(new Error('accounts.svc.plus profile/sync 未返回 BRIDGE_AUTH_TOKEN'), { status: 401 })
-    }
-    const rawBase = [obj.bridgeServerUrl, obj.BRIDGE_SERVER_URL, services.bridge, endpoints.bridge, profile.bridgeServerUrl, defaultBridgeBaseUrl]
-      .find((v) => typeof v === 'string' && v.trim().length > 0)?.trim() || defaultBridgeBaseUrl
-    const bridgeRpcUrl = `${rawBase.replace(/\/+$/, '').replace(/\/acp\/rpc$/, '')}/acp/rpc`
-    const value = { bridgeRpcUrl, bridgeToken }
-    if (cloudBridgeCache.size > 128) {
-      for (const [k, entry] of cloudBridgeCache.entries()) {
-        if (entry.expiresAt <= now) cloudBridgeCache.delete(k)
-      }
-    }
-    cloudBridgeCache.set(cacheKey, { value, expiresAt: now + CLOUD_BRIDGE_CACHE_TTL_MS })
-    return value
-  }
-  const rpcErrorStatus = (code) => {
-    if (code === -32003) return 403
-    if (code === -32001 || code === -32002) return 401
-    if (code === -32602) return 400
-    return 502
-  }
+
   const invokeCloudSync = async (method, params, req) => {
-    const sso = req?.[Symbol.for('xworkmate.cloudSsoSession')]
-    const xcSession = parseCookieValue(req?.headers?.cookie, 'xc_session')
-    if (sso?.authenticated === true && xcSession) {
-      const fetchImpl = typeof deps.fetch === 'function' ? deps.fetch : globalThis.fetch
-      const { bridgeRpcUrl, bridgeToken } = await resolveCloudBridgeCredentials(xcSession, fetchImpl)
-      const secrets = [bridgeToken, xcSession, typeof params?.value === 'string' ? params.value : '']
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), CLOUD_BRIDGE_TIMEOUT_MS)
-      let resp
-      try {
-        resp = await fetchImpl(bridgeRpcUrl, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            accept: 'application/json',
-            authorization: `Bearer ${bridgeToken}`,
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: randomUUID(),
-            method,
-            params: params || {},
-          }),
-          signal: controller.signal,
-        })
-      } catch (err) {
-        const msg = err && err.name === 'AbortError'
-          ? '调用 Cloud Bridge /acp/rpc 超时'
-          : redactText(err?.message || err, secrets)
-        throw Object.assign(new Error(msg), { status: 502 })
-      } finally {
-        clearTimeout(timer)
-      }
-      const data = await resp.json().catch(() => null)
-      if (!resp.ok) {
-        const errMsg = data?.error?.message || data?.error || `Cloud Bridge 返回 HTTP ${resp.status}`
-        throw Object.assign(new Error(redactText(errMsg, secrets)), { status: resp.status >= 400 && resp.status < 600 ? resp.status : 502 })
-      }
-      if (data && data.error) {
-        const code = typeof data.error.code === 'number' ? data.error.code : -32000
-        const msg = data.error.message || `RPC error ${code}`
-        throw Object.assign(new Error(redactText(msg, secrets)), { status: rpcErrorStatus(code), code })
-      }
-      return data?.result
-    }
-    const svc = typeof ctx?.get === 'function' ? ctx.get('svcplusAccount') : ctx?.svcplusAccount
+    const svc = getAccountService()
     if (!svc || typeof svc.invokeCloudSync !== 'function') {
       throw Object.assign(new Error('当前环境未挂载 XWorkmate 账号同步服务（svcplusAccount）'), { status: 503 })
     }
-    return svc.invokeCloudSync(method, params)
+    return req ? svc.invokeCloudSync(method, params, { req }) : svc.invokeCloudSync(method, params)
   }
+
+  const setRuntimeSecret = async (keyName, value) => {
+    if (!keyName || !value) return
+    const targets = expandSecretTargets(keyName)
+    for (const targetKey of targets) {
+      process.env[targetKey] = value
+      hydratedVaultKeys.add(targetKey)
+    }
+    if (keyName === 'LITELLM_API_KEY' || keyName === KEY_ENV) {
+      publishKey(value, process.env, { force: true })
+    }
+    for (const targetKey of targets) {
+      try {
+        if (ctx && ctx.credentials && typeof ctx.credentials.set === 'function') {
+          await ctx.credentials.set(targetKey, value)
+        }
+      } catch (err) {
+        warn(ctx, new Error(`credentials.set failed for ${targetKey}: ${redactText(err?.message || err, [value])}`))
+      }
+    }
+  }
+
+  const unsetRuntimeSecret = async (keyName) => {
+    if (!keyName) return
+    const targets = expandSecretTargets(keyName)
+    for (const targetKey of targets) {
+      delete process.env[targetKey]
+      hydratedVaultKeys.delete(targetKey)
+      try {
+        if (ctx && ctx.credentials && typeof ctx.credentials.unset === 'function') {
+          await ctx.credentials.unset(targetKey)
+        }
+      } catch (err) {
+        warn(ctx, new Error(`credentials.unset failed for ${targetKey}: ${err?.message || err}`))
+      }
+    }
+  }
+
+  const hydrateFromAccountVault = async (options = {}) => {
+    if (hydratingPromise) return hydratingPromise
+    const svc = getAccountService()
+    if (!svc || typeof svc.invokeCloudSync !== 'function') return { hydrated: 0, skipped: 'no-service' }
+    const env = options.env && VAULT_ALLOWED_ENVS.has(options.env) ? options.env : resolveVaultEnv()
+    const tenantCtx = getTenantSessionContext()
+    const hydrationTag = `${tenantCtx?.tenantId || ''}:${tenantCtx?.userId || ''}:${env}`
+    if (!options.force && lastHydratedKey === hydrationTag && hydratedVaultKeys.size > 0) {
+      return { hydrated: hydratedVaultKeys.size, skipped: 'already-hydrated' }
+    }
+
+    hydratingPromise = (async () => {
+      let hydrated = 0
+      try {
+        const listed = await svc.invokeCloudSync('xworkmate.vault.secret.list', { env, category: 'cli' })
+        const rawKeys = Array.isArray(listed?.keys)
+          ? listed.keys
+          : Array.isArray(listed?.items)
+            ? listed.items.map(item => item?.key)
+            : []
+        const keys = [...new Set(rawKeys.filter(k => typeof k === 'string' && VAULT_KEY_RE.test(k.trim().toUpperCase())).map(k => k.trim().toUpperCase()))]
+        const fetchKeys = keys.length > 0 ? keys : []
+        let litellmHydrated = false
+        for (const keyName of fetchKeys) {
+          try {
+            const secret = await svc.invokeCloudSync('xworkmate.vault.secret.get', { env, category: 'cli', key: keyName })
+            const val = typeof secret?.value === 'string' ? secret.value.trim() : ''
+            if (!val) continue
+            await setRuntimeSecret(keyName, val)
+            hydrated += 1
+            if (keyName === 'LITELLM_API_KEY' || keyName === KEY_ENV) {
+              litellmHydrated = true
+            }
+          } catch (err) {
+            warn(ctx, new Error(`vault hydrate skipped for ${keyName}: ${err?.message || err}`))
+          }
+        }
+        if (litellmHydrated) {
+          // Zero-disk enforcement: once account Vault supplies the gateway key, drop any stale local file.
+          await store.clearKey().catch(() => {})
+          const state = await store.read().catch(() => null)
+          if (state && state.litellm.enabled !== false) {
+            await supervisor.reconcile(state.mcpServers).catch(err => warn(ctx, err))
+          }
+        }
+        lastHydratedKey = hydrationTag
+        return { hydrated, env }
+      } catch (err) {
+        warn(ctx, new Error(`vault hydrate failed: ${err?.message || err}`))
+        return { hydrated, error: err?.message || String(err) }
+      } finally {
+        hydratingPromise = null
+      }
+    })()
+
+    return hydratingPromise
+  }
+
+  const wipeAccountSecrets = async () => {
+    lastHydratedKey = ''
+    const keysToClear = [...hydratedVaultKeys]
+    hydratedVaultKeys.clear()
+    for (const keyName of keysToClear) {
+      delete process.env[keyName]
+      try {
+        if (ctx && ctx.credentials && typeof ctx.credentials.unset === 'function') {
+          await ctx.credentials.unset(keyName)
+        }
+      } catch (err) {
+        warn(ctx, new Error(`credentials.unset failed for ${keyName}: ${err?.message || err}`))
+      }
+    }
+    await store.clearKey().catch(() => {})
+    await supervisor.stopAll().catch(err => warn(ctx, err))
+  }
+
   const deps = {
     store,
     supervisor,
@@ -175,8 +221,11 @@ export function apply(ctx, config = {}) {
     fetch: globalThis.fetch,
     getTenantSessionContext,
     invokeCloudSync,
+    hydrateFromAccountVault,
+    wipeAccountSecrets,
     async onKey(key) {
       publishKey(key, process.env, { force: true })
+      hydratedVaultKeys.add(KEY_ENV)
       try {
         if (ctx && ctx.credentials && typeof ctx.credentials.set === 'function') {
           await ctx.credentials.set(KEY_ENV, key)
@@ -185,43 +234,8 @@ export function apply(ctx, config = {}) {
         warn(ctx, err)
       }
     },
-    async onVaultSecretSync(keyName, value) {
-      if (!keyName || !value) return
-      const targets = (keyName === 'GEMINI_API_KEY' || keyName === 'GOOGLE_AI_STUDIO_API_KEY')
-        ? ['GEMINI_API_KEY', 'GOOGLE_AI_STUDIO_API_KEY']
-        : [keyName]
-      for (const targetKey of targets) {
-        process.env[targetKey] = value
-      }
-      if (keyName === 'LITELLM_API_KEY' || keyName === KEY_ENV) {
-        publishKey(value, process.env, { force: true })
-      }
-      for (const targetKey of targets) {
-        try {
-          if (ctx && ctx.credentials && typeof ctx.credentials.set === 'function') {
-            await ctx.credentials.set(targetKey, value)
-          }
-        } catch (err) {
-          warn(ctx, new Error(`credentials.set failed for ${targetKey}: ${redactText(err?.message || err, [value])}`))
-        }
-      }
-    },
-    async onVaultSecretDelete(keyName) {
-      if (!keyName) return
-      const targets = (keyName === 'GEMINI_API_KEY' || keyName === 'GOOGLE_AI_STUDIO_API_KEY')
-        ? ['GEMINI_API_KEY', 'GOOGLE_AI_STUDIO_API_KEY']
-        : [keyName]
-      for (const targetKey of targets) {
-        delete process.env[targetKey]
-        try {
-          if (ctx && ctx.credentials && typeof ctx.credentials.unset === 'function') {
-            await ctx.credentials.unset(targetKey)
-          }
-        } catch (err) {
-          warn(ctx, new Error(`credentials.unset failed for ${targetKey}: ${err?.message || err}`))
-        }
-      }
-    },
+    onVaultSecretSync: setRuntimeSecret,
+    onVaultSecretDelete: unsetRuntimeSecret,
     touch(state) {
       runtime.servers = state.mcpServers
       runtime.observe = state.observeModelCalls !== false
@@ -258,16 +272,18 @@ export function apply(ctx, config = {}) {
       path: USAGE_ROUTE_PATH,
       handler: createUsageHandler(sharedDeps),
     })
+    const disposeVault = server.register({
+      kind: 'exact',
+      path: VAULT_ROUTE_PATH,
+      handler: createVaultHandler(sharedDeps),
+    })
     return () => {
-      try {
-        if (typeof disposeUsage === 'function') disposeUsage()
-      } catch {
-        // Unregister is best-effort.
-      }
-      try {
-        if (typeof disposeMain === 'function') disposeMain()
-      } catch {
-        // Unregister is best-effort.
+      for (const dispose of [disposeVault, disposeUsage, disposeMain]) {
+        try {
+          if (typeof dispose === 'function') dispose()
+        } catch {
+          // Unregister is best-effort.
+        }
       }
     }
   }
@@ -276,6 +292,7 @@ export function apply(ctx, config = {}) {
     let stopRoute = () => {}
     let stopEvents = () => {}
     let stopGuard = () => {}
+    const disposers = []
     try {
       if (ctx && typeof ctx.tools?.guard === 'function') {
         deps.guard = true
@@ -294,17 +311,33 @@ export function apply(ctx, config = {}) {
     }
     try {
       if (ctx && typeof ctx.on === 'function') {
-        const dispose = ctx.on('llm/stream', (options, next) => {
+        const pushDispose = (fn) => {
+          if (typeof fn === 'function') disposers.push(fn)
+        }
+        pushDispose(ctx.on('llm/stream', (options, next) => {
           if (runtime.observe) rememberCall(store, options)
           return typeof next === 'function' ? next() : undefined
-        })
-        const disposeSkill = ctx.on('tools/result', (execution, next) => {
+        }))
+        pushDispose(ctx.on('tools/result', (execution, next) => {
           if (runtime.observe) rememberSkill(store, execution)
           return typeof next === 'function' ? next() : undefined
-        })
+        }))
+        pushDispose(ctx.on('svcplus-account/state-changed', (state) => {
+          if (state && state.status === 'signed-in' && state.syncStatus === 'ready') {
+            void hydrateFromAccountVault()
+          }
+        }))
+        pushDispose(ctx.on('svcplus-account/signed-out', () => {
+          void wipeAccountSecrets()
+        }))
+        pushDispose(ctx.on('svcplus-account/session-expired', () => {
+          void wipeAccountSecrets()
+        }))
         stopEvents = () => {
-          if (typeof dispose === 'function') dispose()
-          if (typeof disposeSkill === 'function') disposeSkill()
+          while (disposers.length > 0) {
+            const dispose = disposers.pop()
+            try { dispose() } catch { /* best-effort */ }
+          }
           stopGuard()
         }
       }
@@ -314,8 +347,13 @@ export function apply(ctx, config = {}) {
     let disposed = false
     const boot = refreshGuardSource()
       .then(async (state) => {
-        const key = await store.readKey()
-        if (key) await deps.onKey(key)
+        const accountState = getAccountService()?.getState?.()
+        if (accountState && accountState.status === 'signed-in' && accountState.syncStatus === 'ready') {
+          await hydrateFromAccountVault()
+        } else {
+          const key = await store.readKey()
+          if (key) await deps.onKey(key)
+        }
         if (disposed) return
         try {
           await setHubSkillsActive({ home }, state.hub, state.litellm.enabled !== false)
