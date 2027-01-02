@@ -27,6 +27,13 @@
 
 ### Highlights
 
+- **`dsh-litellm-panel` × Vault KV × `dsh-xworkmate-account` 统一与内置直连聚合（`#405`，对应 `dsh-litellm-panel@0.3.0`）**：
+  - 所有 Vault KV 操作统一收口至 `@ai-workspace-lab/dsh-xworkmate-account`（`svcplusAccount.invokeCloudSync(method, params, { req })`），移除重复的 Cloud-Web Bridge 凭据解析逻辑，内置 30 秒脱敏缓存。
+  - 实现桌面端 Zero-Disk Hydration（监听 `svcplus-account/state-changed`，`syncStatus === 'ready'` 自动从 Vault 拉回内存并清除本地陈旧 `resource-center/litellm.key`）与登出/会话过期全量清零（`signed-out` / `session-expired`）。
+  - 开放 Cloud-Web 租户隔离路由 `GET`/`HEAD`/`POST /litellm-panel/vault`：普通登录用户仅可读写本人隔离路径下的 API Key 键名，不回显明文且不污染共享宿主 `process.env`。
+  - 快捷预设按钮收敛为 `LITELLM_API_KEY`、`GEMINI_API_KEY`、`NVIDIA_API_KEY`、`OLLAMA_API_KEY`、`OPENAI_API_KEY`、`OPENROUTER_API_KEY`（仍支持任意自定义大写 `KEY_NAME` 与 `GEMINI_API_KEY` ↔ `GOOGLE_AI_STUDIO_API_KEY` 双向镜像）。
+  - 内置聚合 `google-aistudio`、`nvidia-nim`、`ollama-cloud` 直连供应商管理（`lib/direct-providers.js` + `ModelsTab`）；将 `@ai-workspace-lab/dsh-aistudio-cloud-provider`、`@ai-workspace-lab/dsh-nvidia-cloud-provider` 与 `@goodandready/dsh-ollama-cloud-provider` 移出默认内置（保留包目录并转入 `optionalPlugins` 供商店按需安装，desktop 24 bundles / cloud-web 19 bundles）。
+  - 同步独立上游仓库 [`shipyard-products/dsh-litellm-panel` v0.3.0](https://github.com/shipyard-products/dsh-litellm-panel/releases/tag/v0.3.0) 并修复 `client.js` 中 `number()` 未定义与 ESLint 检查问题；补充架构文档与 `shipyard-kit/knowledge#582`。
 - **Cloud Handoff 双端独立默认配置预设与原生 `xworkmate://handoff` 深链（`#403`）**：
   - 新增 `CLOUD_HANDOFF_EDITION_DEFAULTS`，在 `dsh-distro/profile/cordis.patch.yml`（Desktop：`defaultMode: 'push'`、`syncWorkspaceOnHandoff: true`、`syncMemoryOnHandoff: true`、`allowPushToCloud: true`、`allowOpenInLocalApp: false`）与 `dsh-distro/profile/cordis.patch.cloud-web.yml`（Cloud-Web：`defaultMode: 'pull'`、`syncWorkspaceOnHandoff: false`、`syncMemoryOnHandoff: false`、`allowPushToCloud: false`、`allowOpenInLocalApp: true`、`desktopAppScheme: 'xworkmate://handoff'`）分别显式声明；服务端在 Cloud-Web 拦截推送返回 `403 push_disabled_on_edition`。
   - 新增零 Token 协议链接 `xworkmate://handoff?handoffSession=<id>`（严格正则校验、拒绝任何凭据参数及非回环跳转），接入 macOS（`Info.plist` + `AppDelegate.swift`）、Linux（`xworkmate.desktop`）、Windows（`main.wxs`）及 Flutter 冷/热启动路由；浏览器端提供未拉起时的降级提示与复制按钮。
