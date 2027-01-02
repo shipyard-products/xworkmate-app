@@ -31,3 +31,17 @@
     token: ''
     appToken: ''
     defaultChannel: 'C0CS9HY21HQ' # #finops (T0CS4JEK4TA/C0CS9HY21HQ)
+
+# Desktop edition explicit Cloud Handoff defaults (Push-first + workspace/memory sync).
+# Cloud-Web edition overrides these properties via cordis.patch.cloud-web.yml.
+- id: cloud-handoff
+  config:
+    edition: 'desktop'
+    defaultMode: 'push'
+    defaultCloudUrl: 'https://xworkmate-cloud.svc.plus'
+    desktopAppScheme: 'xworkmate://handoff'
+    syncWorkspaceOnHandoff: true
+    syncMemoryOnHandoff: true
+    allowPushToCloud: true
+    allowOpenInLocalApp: false
+    agentTeamsMode: 'planned'

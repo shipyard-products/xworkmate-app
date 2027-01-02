@@ -404,14 +404,18 @@ describe('applyCloudHandoffRoutes', () => {
         memoryNamespace: `tenant:svc-plus-xworkmate:user:${userId}`,
       }),
       invokeCloudSync: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
-        if (method === 'xworkmate.sync.session.push') {
+        if (method === 'xworkmate.sync.session.pull') {
           return {
             ok: true,
             tenantId: 'svc-plus-xworkmate',
             sessionId: String(params?.sessionId),
+            title: 'Alice Cloud Session',
             revision: 1,
             lastSeq: 1,
             updatedAt: '2026-12-28T16:00:00.000Z',
+            truncated: false,
+            metadata: {},
+            events: [{ seq: 1, type: 'message', role: 'user', content: 'hello' }],
           } as T
         }
         return { ok: true, tenantId: 'svc-plus-xworkmate', sessions: [] } as T
@@ -441,17 +445,16 @@ describe('applyCloudHandoffRoutes', () => {
       return req
     }
 
-    // User A pushes a session
-    const pushA = makeRes()
-    await routes.get('/api/cloud-handoff/handoff')!(
-      makeUserReq('POST', '/api/cloud-handoff/handoff', 'u-alice', {
+    // User A pulls a session in Cloud-Web Pull-first mode
+    const pullA = makeRes()
+    await routes.get('/api/cloud-handoff/pull')!(
+      makeUserReq('POST', '/api/cloud-handoff/pull', 'u-alice', {
         sessionId: 'sess-alice',
-        includeWorkspace: false,
-        includeMemory: false,
+        hydrateLocal: false,
       }),
-      pushA.res,
+      pullA.res,
     )
-    expect(pushA.getStatus()).toBe(200)
+    expect(pullA.getStatus()).toBe(200)
 
     // User A sees connected: true and sess-alice in status
     const statusA = makeRes()
@@ -568,5 +571,126 @@ describe('applyCloudHandoffRoutes', () => {
     expect(seen.some((s) => s.method === 'xworkmate.sync.session.pull')).toBe(true)
 
     dispose()
+  })
+
+  it('enforces explicit config edition cloud-web on routes and returns 501 for planned cloud-agent-teams targetMode', async () => {
+    delete process.env.XWORKMATE_RUNTIME_EDITION
+
+    const routes = new Map<string, RouteHandler>()
+    const webServer = {
+      verifyDesktop: vi.fn(async () => true),
+      register: (route: { kind: 'exact'; path: string; handler: RouteHandler }) => {
+        routes.set(route.path, route.handler)
+        return () => routes.delete(route.path)
+      },
+    }
+    const ctx = new Context()
+    const origGet = ctx.get.bind(ctx)
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) =>
+      key === 'webServer' ? webServer : origGet(key as never)
+
+    const account: SvcPlusAccountLike = {
+      getCloudSyncStatus: () => ({
+        enabled: true,
+        edition: 'desktop',
+        tenantId: 'tenant-alpha',
+        bridgeEndpointHost: 'xworkmate-cloud.svc.plus',
+        lastSyncAtMs: null,
+        lastError: null,
+      }),
+      getTenantSessionContext: () => ({
+        authenticated: true,
+        tenantId: 'tenant-alpha',
+        userId: 'user-alpha',
+        role: 'tenant',
+        edition: 'desktop',
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+        memoryNamespace: 'tenant:tenant-alpha:user:user-alpha',
+      }),
+      invokeCloudSync: async <T,>() => ({ ok: true } as T),
+    }
+
+    const service = new CloudHandoffService(
+      ctx,
+      { edition: 'cloud-web' },
+      { accountService: account, inMemoryOnly: true },
+    )
+    const dispose = applyCloudHandoffRoutes(ctx, { service })
+
+    // Explicit config edition='cloud-web' rejects desktop-only requests without SSO symbol.
+    const denied = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(
+      makeReq({ method: 'GET', url: '/api/cloud-handoff/status', attachCloudSso: false }),
+      denied.res,
+    )
+    expect(denied.getStatus()).toBe(403)
+
+    // With SSO symbol, status reports cloud-web edition, distinct cloud-web defaults, and planned agentTeams capability.
+    const okStatus = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(
+      makeReq({ method: 'GET', url: '/api/cloud-handoff/status', attachCloudSso: true }),
+      okStatus.res,
+    )
+    expect(okStatus.getStatus()).toBe(200)
+    expect(okStatus.getJson()).toMatchObject({
+      ok: true,
+      status: {
+        edition: 'cloud-web',
+        defaultMode: 'pull',
+        syncWorkspaceOnHandoff: false,
+        syncMemoryOnHandoff: false,
+        allowPushToCloud: false,
+        allowOpenInLocalApp: true,
+        desktopAppScheme: 'xworkmate://handoff',
+        capabilities: {
+          supportedTargetModes: ['cloud-relay'],
+          agentTeams: {
+            status: 'planned',
+            pluginId: '@nanmicoder/dsh-agent-teams',
+          },
+        },
+      },
+    })
+
+    // Standard push on default cloud-web config returns HTTP 403 push_disabled_on_edition.
+    const pushBlocked = makeRes()
+    await routes.get('/api/cloud-handoff/handoff')!(
+      makeReq({
+        method: 'POST',
+        url: '/api/cloud-handoff/handoff',
+        attachCloudSso: true,
+        body: { sessionId: 'sess-cloud-blocked-1' },
+      }),
+      pushBlocked.res,
+    )
+    expect(pushBlocked.getStatus()).toBe(403)
+    expect(pushBlocked.getJson()).toMatchObject({
+      ok: false,
+      errorCode: 'push_disabled_on_edition',
+    })
+
+    // Requesting targetMode='cloud-agent-teams' returns HTTP 501 target_mode_not_enabled.
+    const notEnabled = makeRes()
+    await routes.get('/api/cloud-handoff/handoff')!(
+      makeReq({
+        method: 'POST',
+        url: '/api/cloud-handoff/handoff',
+        attachCloudSso: true,
+        body: {
+          sessionId: 'sess-teams-1',
+          targetMode: 'cloud-agent-teams',
+          agentTeamContext: { scenarioId: 'sc-ops', teamId: 't-1' },
+        },
+      }),
+      notEnabled.res,
+    )
+    expect(notEnabled.getStatus()).toBe(501)
+    expect(notEnabled.getJson()).toMatchObject({
+      ok: false,
+      errorCode: 'target_mode_not_enabled',
+    })
+
+    dispose()
+    await ctx.fiber.dispose()
   })
 })

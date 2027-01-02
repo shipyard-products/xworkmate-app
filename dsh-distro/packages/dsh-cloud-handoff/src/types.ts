@@ -2,7 +2,31 @@ export type ExecutionMode = 'local' | 'cloud-relay'
 
 export type RuntimeEdition = 'desktop' | 'cloud-web'
 
+export type EditionSetting = 'auto' | RuntimeEdition
+
+export type HandoffDefaultMode = 'push' | 'pull'
+
+export type AgentTeamsCapabilityStatus = 'planned' | 'preview' | 'enabled'
+
+export type HandoffTargetMode = 'cloud-relay' | 'cloud-agent-teams'
+
+export interface HandoffAgentTeamContext {
+  readonly scenarioId?: string
+  readonly teamId?: string
+  readonly roleHint?: string
+}
+
+export interface HandoffCapabilities {
+  readonly supportedTargetModes: readonly HandoffTargetMode[]
+  readonly agentTeams: {
+    readonly status: AgentTeamsCapabilityStatus
+    readonly pluginId: '@nanmicoder/dsh-agent-teams'
+  }
+}
+
 export const DEFAULT_CLOUD_URL = 'https://xworkmate-cloud.svc.plus'
+
+export const DEFAULT_DESKTOP_APP_SCHEME = 'xworkmate://handoff'
 
 export interface SyncEventRecord {
   readonly seq: number
@@ -17,6 +41,8 @@ export interface HandoffSessionRecord {
   readonly sessionId: string
   readonly title: string
   readonly mode: ExecutionMode
+  readonly targetMode?: HandoffTargetMode
+  readonly agentTeamContext?: HandoffAgentTeamContext
   readonly revision: number
   readonly lastSeq: number
   readonly updatedAt: string
@@ -88,6 +114,8 @@ export interface HandoffPushInput {
   readonly title?: string
   readonly metadata?: Record<string, unknown>
   readonly events?: readonly SyncEventRecord[]
+  readonly targetMode?: HandoffTargetMode
+  readonly agentTeamContext?: HandoffAgentTeamContext
   readonly force?: boolean
   readonly mergeStrategy?: HandoffMergeStrategy
   readonly expectedRevision?: number
@@ -108,6 +136,7 @@ export interface HandoffPushResult {
   readonly mergedFromCloud?: boolean
   readonly materialized?: HandoffMaterializationSummary
   readonly workspaceSync?: HandoffWorkspaceSyncSummary
+  readonly workspaceSyncWarning?: string
   readonly memorySync?: HandoffMemorySyncSummary
   readonly envPreflight?: HandoffEnvPreflightResult
 }
@@ -160,12 +189,69 @@ export interface HandoffStatusPayload {
   readonly cloudBaseUrl: string
   readonly activeRelayCount: number
   readonly sessions: HandoffSessionRecord[]
+  readonly defaultMode?: HandoffDefaultMode
+  readonly syncWorkspaceOnHandoff?: boolean
+  readonly syncMemoryOnHandoff?: boolean
+  readonly allowPushToCloud?: boolean
+  readonly allowOpenInLocalApp?: boolean
+  readonly desktopAppScheme?: string
+  readonly capabilities?: HandoffCapabilities
 }
 
+/**
+ * Optional plugin configuration overrides before edition-specific default
+ * presets (`CLOUD_HANDOFF_EDITION_DEFAULTS`) are applied.
+ */
+export interface CloudHandoffConfigInput {
+  readonly edition?: EditionSetting
+  readonly defaultMode?: HandoffDefaultMode
+  readonly defaultCloudUrl?: string
+  readonly desktopAppScheme?: string
+  readonly syncWorkspaceOnHandoff?: boolean
+  readonly syncMemoryOnHandoff?: boolean
+  readonly allowPushToCloud?: boolean
+  readonly allowOpenInLocalApp?: boolean
+  readonly agentTeamsMode?: AgentTeamsCapabilityStatus
+}
+
+/**
+ * Fully resolved per-edition Cloud Handoff configuration.
+ */
 export interface CloudHandoffConfig {
+  readonly edition: RuntimeEdition
+  readonly defaultMode: HandoffDefaultMode
   readonly defaultCloudUrl: string
+  readonly desktopAppScheme: string
   readonly syncWorkspaceOnHandoff: boolean
   readonly syncMemoryOnHandoff: boolean
+  readonly allowPushToCloud: boolean
+  readonly allowOpenInLocalApp: boolean
+  readonly agentTeamsMode: AgentTeamsCapabilityStatus
+}
+
+export const CLOUD_HANDOFF_EDITION_DEFAULTS: Readonly<Record<RuntimeEdition, CloudHandoffConfig>> = {
+  desktop: {
+    edition: 'desktop',
+    defaultMode: 'push',
+    defaultCloudUrl: DEFAULT_CLOUD_URL,
+    desktopAppScheme: DEFAULT_DESKTOP_APP_SCHEME,
+    syncWorkspaceOnHandoff: true,
+    syncMemoryOnHandoff: true,
+    allowPushToCloud: true,
+    allowOpenInLocalApp: false,
+    agentTeamsMode: 'planned',
+  },
+  'cloud-web': {
+    edition: 'cloud-web',
+    defaultMode: 'pull',
+    defaultCloudUrl: DEFAULT_CLOUD_URL,
+    desktopAppScheme: DEFAULT_DESKTOP_APP_SCHEME,
+    syncWorkspaceOnHandoff: false,
+    syncMemoryOnHandoff: false,
+    allowPushToCloud: false,
+    allowOpenInLocalApp: true,
+    agentTeamsMode: 'planned',
+  },
 }
 
 export interface CloudSyncStatusLike {

@@ -6,6 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'dsh_runtime_supervisor.dart';
 import 'embedded_web_pane.dart';
+import 'handoff_deep_link.dart';
 import 'native_bridge.dart';
 import 'shell_recovery_view.dart';
 
@@ -62,6 +63,8 @@ class ShellWebViewPage extends StatelessWidget {
     this.webViewBuilder,
     this.embeddedWebPaneController,
     this.embeddedWebPaneBuilder,
+    this.handoffSessionId,
+    this.handoffNavigationNonce = 0,
     this.uiReadyTimeout = const Duration(seconds: 15),
     this.onExportDiagnostics,
   });
@@ -71,6 +74,8 @@ class ShellWebViewPage extends StatelessWidget {
   final ShellWebViewWidgetBuilder? webViewBuilder;
   final EmbeddedWebPaneController? embeddedWebPaneController;
   final EmbeddedWebPaneWidgetBuilder? embeddedWebPaneBuilder;
+  final String? handoffSessionId;
+  final int handoffNavigationNonce;
   final Duration uiReadyTimeout;
   final ShellExportDiagnosticsHandler? onExportDiagnostics;
 
@@ -167,6 +172,14 @@ class ShellWebViewPage extends StatelessWidget {
                 'Runtime reported ready without an endpoint URI.',
               );
             }
+            final effectiveEndpoint =
+                (handoffSessionId != null &&
+                        HandoffDeepLink.isValidSessionId(handoffSessionId) &&
+                        HandoffDeepLink.isLoopbackEndpoint(endpoint))
+                    ? HandoffDeepLink(
+                        sessionId: handoffSessionId!.trim(),
+                      ).applyToLoopbackEndpoint(endpoint)
+                    : endpoint;
             final builder = webViewBuilder ?? _buildDefaultWebView;
             final webView = _ShellEmbeddedWebPaneHost(
               nativeBridge: nativeBridge,
@@ -174,7 +187,7 @@ class ShellWebViewPage extends StatelessWidget {
               paneBuilder: embeddedWebPaneBuilder,
               child: builder(
                 context,
-                endpoint,
+                effectiveEndpoint,
                 state.launchToken,
                 nativeBridge,
               ),
@@ -269,6 +282,7 @@ class ShellWebViewPage extends StatelessWidget {
       endpointUri: endpointUri,
       launchToken: launchToken,
       bridge: bridge,
+      navigationNonce: handoffNavigationNonce,
       uiReadyTimeout: uiReadyTimeout,
     );
   }
@@ -281,6 +295,7 @@ class _DefaultDshWebView extends StatefulWidget {
     required this.endpointUri,
     required this.launchToken,
     required this.bridge,
+    required this.navigationNonce,
     required this.uiReadyTimeout,
   });
 
@@ -288,6 +303,7 @@ class _DefaultDshWebView extends StatefulWidget {
   final Uri endpointUri;
   final String? launchToken;
   final NativeBridgeDispatcher bridge;
+  final int navigationNonce;
   final Duration uiReadyTimeout;
 
   @override
@@ -331,6 +347,7 @@ class _DefaultDshWebViewState extends State<_DefaultDshWebView> {
     if (oldWidget.endpointUri != widget.endpointUri ||
         oldWidget.launchToken != widget.launchToken ||
         oldWidget.supervisor != widget.supervisor ||
+        oldWidget.navigationNonce != widget.navigationNonce ||
         oldWidget.uiReadyTimeout != widget.uiReadyTimeout) {
       _watchdog.dispose();
       _watchdog = _createWatchdog();

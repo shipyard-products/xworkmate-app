@@ -2,6 +2,5 @@
     - id: cloud-handoff
       name: "@ai-workspace-lab/dsh-cloud-handoff"
       config:
+        edition: auto
         defaultCloudUrl: "https://xworkmate-cloud.svc.plus"
-        syncWorkspaceOnHandoff: true
-        syncMemoryOnHandoff: true

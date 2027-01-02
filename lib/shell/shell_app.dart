@@ -10,6 +10,7 @@ import '../mobile/mobile_host_catalog.dart';
 import '../mobile/mobile_session_models.dart';
 import '../mobile/mobile_workspace_shell.dart';
 import 'dsh_runtime_supervisor.dart';
+import 'handoff_deep_link.dart';
 import 'native_bridge.dart';
 import 'shell_webview_page.dart';
 
@@ -23,6 +24,7 @@ class XWorkmateShellApp extends StatefulWidget {
     this.mobileHostCatalog,
     this.initialMobileNeedsYou = const <MobileNeedsYouItem>[],
     this.initialMobileSessions = const <MobileSessionSummary>[],
+    this.initialHandoffSessionId,
     this.autoStart = true,
     this.uiReadyTimeout = const Duration(seconds: 15),
     this.onExportDiagnostics,
@@ -34,6 +36,7 @@ class XWorkmateShellApp extends StatefulWidget {
   final MobileHostCatalogController? mobileHostCatalog;
   final List<MobileNeedsYouItem> initialMobileNeedsYou;
   final List<MobileSessionSummary> initialMobileSessions;
+  final String? initialHandoffSessionId;
   final bool autoStart;
   final Duration uiReadyTimeout;
   final ShellExportDiagnosticsHandler? onExportDiagnostics;
@@ -51,6 +54,8 @@ class _XWorkmateShellAppState extends State<XWorkmateShellApp> {
   late final bool _ownsSupervisor;
   late final NativeBridgeDispatcher _nativeBridge;
   AppLifecycleListener? _lifecycleListener;
+  String? _handoffSessionId;
+  int _handoffNavigationNonce = 0;
 
   @override
   void initState() {
@@ -58,6 +63,9 @@ class _XWorkmateShellAppState extends State<XWorkmateShellApp> {
     _ownsSupervisor = widget.supervisor == null;
     _supervisor = widget.supervisor ?? DshRuntimeSupervisor();
     _nativeBridge = widget.nativeBridge ?? NativeBridgeDispatcher();
+    if (HandoffDeepLink.isValidSessionId(widget.initialHandoffSessionId)) {
+      _handoffSessionId = widget.initialHandoffSessionId!.trim();
+    }
     _nativeBridge.bindLifecycleHandlers(
       onUiReady: () => unawaited(_supervisor.reportUiReady()),
       onEnterSafeMode: () => unawaited(_supervisor.restartInSafeMode()),
@@ -76,6 +84,7 @@ class _XWorkmateShellAppState extends State<XWorkmateShellApp> {
 
     if (Platform.isMacOS) {
       _appLifecycleChannel.setMethodCallHandler(_handleMacAppLifecycleCall);
+      unawaited(_consumePendingMacDeepLink());
     }
 
     if (widget.autoStart) {
@@ -83,8 +92,46 @@ class _XWorkmateShellAppState extends State<XWorkmateShellApp> {
     }
   }
 
+  Future<void> _consumePendingMacDeepLink() async {
+    try {
+      final pendingUrl = await _appLifecycleChannel.invokeMethod<String>(
+        'consumePendingDeepLink',
+      );
+      if (pendingUrl != null && mounted) {
+        _handleIncomingDeepLink(pendingUrl);
+      }
+    } on MissingPluginException {
+      // Expected in headless widget tests without the macOS host runner.
+    } catch (error) {
+      debugPrint('[shell] consumePendingDeepLink failed: $error');
+    }
+  }
+
+  bool _handleIncomingDeepLink(String? rawUrl) {
+    final parsed = HandoffDeepLink.tryParse(rawUrl);
+    if (parsed == null) {
+      // Never log rawUrl in case a caller passed rejected token/secret params.
+      debugPrint('[shell] ignored invalid xworkmate:// deep link');
+      return false;
+    }
+    if (!mounted) {
+      return false;
+    }
+    setState(() {
+      _handoffSessionId = parsed.sessionId;
+      _handoffNavigationNonce += 1;
+    });
+    return true;
+  }
+
   Future<dynamic> _handleMacAppLifecycleCall(MethodCall call) async {
     switch (call.method) {
+      case 'openDeepLink':
+        final args = call.arguments;
+        final rawUrl = args is String
+            ? args
+            : (args is Map ? args['url'] as String? : null);
+        return _handleIncomingDeepLink(rawUrl);
       case 'prepareForExit':
         await _supervisor.stop();
         return null;
@@ -176,6 +223,8 @@ class _XWorkmateShellAppState extends State<XWorkmateShellApp> {
               supervisor: _supervisor,
               nativeBridge: _nativeBridge,
               webViewBuilder: widget.webViewBuilder,
+              handoffSessionId: _handoffSessionId,
+              handoffNavigationNonce: _handoffNavigationNonce,
               uiReadyTimeout: widget.uiReadyTimeout,
               onExportDiagnostics: widget.onExportDiagnostics,
             ),
