@@ -197,8 +197,21 @@ export function parseArgs(argv = process.argv.slice(2)) {
   return opts
 }
 
+export function resolveEffectiveProfile(opts) {
+  return opts.safeMode ? `${opts.profile}-safe` : opts.profile
+}
+
+export function buildDshSpawnEnv(opts, dshHome, baseEnv = process.env) {
+  return {
+    ...baseEnv,
+    DSH_HOME: dshHome,
+    DSH_PROFILE: resolveEffectiveProfile(opts),
+    XWORKMATE_RUNTIME_EDITION: opts.edition,
+  }
+}
+
 export function buildDshSpawnArgs(opts, dshBin, extra = {}) {
-  const effectiveProfile = opts.safeMode ? `${opts.profile}-safe` : opts.profile
+  const effectiveProfile = resolveEffectiveProfile(opts)
   const args = [
     '--max-http-header-size=131072',
     dshBin,
@@ -726,11 +739,7 @@ function main() {
     {
       cwd: profileDir,
       stdio: 'inherit',
-      env: {
-        ...process.env,
-        DSH_HOME: dshHome,
-        XWORKMATE_RUNTIME_EDITION: opts.edition,
-      },
+      env: buildDshSpawnEnv(opts, dshHome),
     },
   )
 

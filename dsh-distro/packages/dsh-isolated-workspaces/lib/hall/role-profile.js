@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseDocument, visit } from 'yaml'
-import { isValidSpaceId } from '../paths.js'
+import { isValidSpaceId, resolveMainProfileName } from '../paths.js'
 import { BUILTIN_PRESET_META } from '../preset-swap-bridge.js'
 
 export const privateText = /-----BEGIN .*PRIVATE KEY|\b(?:bearer\s+|sk-|gh[pousr]_|github_pat_|sec_|AKIA)[\w.-]{8,}|(?:api[_-]?key|token|password|authorization|cookie|secret|密码|密钥|令牌)["']?\s*[:=：]\s*\S+|:\/|[\\]|(?:^|[\s"'`(])(?:~|\.{1,2})?\/[\w.-]/i
@@ -65,7 +65,7 @@ function offlinePresets(home) {
 }
 
 export function readDesktopProfile(home) {
-  const rows = profileRows(home,['profiles','desktop'])
+  const rows = profileRows(home,['profiles',resolveMainProfileName(home)])
   const models = [], defaults = {presetId:preset(rows)}
   const skills = entries(home,'skills').filter(e=>{
     try { return e.name.toLowerCase()!=='computer-use' && e.isDirectory() && fs.lstatSync(path.join(home,'skills',e.name,'SKILL.md')).isFile() }

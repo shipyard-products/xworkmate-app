@@ -342,6 +342,7 @@ export class SpaceHostManager extends EventEmitter {
         genRes = generateSpaceProfile({
           space,
           mainHome: this.registry.mainHome,
+          hostMainHome: this.registry.hostMainHome || this.registry.mainHome,
           safeMode,
           mcpProxyUrl,
           mcpProxyToken,

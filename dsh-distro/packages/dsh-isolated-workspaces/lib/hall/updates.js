@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { safeRemoveDir } from '../fs-utils.js'
+import { resolveMainProfileName } from '../paths.js'
 import { NAME, UpdateError, requireUpdate as ensure, explain, version, compare, digest, sourceFor, checkRegistry, download } from './updates-package.js'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -34,7 +35,7 @@ const bootVersion = loaded()
 
 function paths(home) {
   ensure(typeof home === 'string' && path.isAbsolute(home), '无法定位桌面档案。')
-  const profile = directory(path.join(directory(path.join(directory(home), 'profiles')), 'desktop'))
+  const profile = directory(path.join(directory(path.join(directory(home), 'profiles')), resolveMainProfileName(home)))
   const modules = directory(path.join(profile, 'node_modules'))
   return {
     profile, modules, entry: path.join(modules, NAME), manifest: path.join(profile, 'package.json'),

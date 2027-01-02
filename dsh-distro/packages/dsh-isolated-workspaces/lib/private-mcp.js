@@ -3,7 +3,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { changeDirectMcp, extractMcpServersFromPatchDocs, legacyMcpEntries, localSettingRows, readSettingFile } from './generator.js'
-import { getYamlModule, resolveDshInstall, resolveSpaceHome } from './paths.js'
+import { getYamlModule, resolveDshInstall, resolveMainProfileDir, resolveSpaceHome } from './paths.js'
 
 const plugin = '@deepseek-ai/dsh-mcp-manager/server'
 const displayName = s => typeof s === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(s)
@@ -19,7 +19,7 @@ function catalog(env) {
   const add = (server, cfg, mainDisabled) => {
     if (displayName(server) && !rows.has(server)) rows.set(server, { server, description: cfg?.url ? 'HTTP' : 'stdio', mainDisabled })
   }
-  const desktop = path.join(mainHome, 'profiles', 'desktop')
+  const desktop = resolveMainProfileDir(mainHome)
   const raw = readSettingFile(mainHome, path.join(desktop, 'cordis.patch.yml'))
   if (raw !== null) {
     const { doc } = localSettingRows(raw.toString('utf8'), parser(env))

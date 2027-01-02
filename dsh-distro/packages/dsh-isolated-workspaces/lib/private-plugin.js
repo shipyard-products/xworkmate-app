@@ -4,7 +4,7 @@ import { isBuiltin } from 'node:module'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { parseDocument } from 'yaml'
-import { resolveSpaceHome } from './paths.js'
+import { resolveMainProfileDir, resolveSpaceHome } from './paths.js'
 import { safeRemoveDir } from './fs-utils.js'
 
 const object = v => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -187,7 +187,7 @@ export async function privatePlugin({policy,config},args) {
         const names = [...main.bundles,...Object.keys(main.dependencies),...current.bundles,...Object.keys(current.dependencies),
           ...Object.keys(pkg.dshPrivatePlugins || {}),...(record.plugins || []),...(record.sharedPluginData || []),...(manifest?.managedBundles || [])]
         check(!names.some(n=>n.toLowerCase()===name) && !stat(target) && !stat(link) &&
-          !stat(path.join(profile,'isolated-plugins',name)) && !stat(path.join(mainHome,'profiles','desktop','node_modules',name)) &&
+          !stat(path.join(profile,'isolated-plugins',name)) && !stat(path.join(resolveMainProfileDir(mainHome),'node_modules',name)) &&
           !stat(path.join(spaceHome,'plugin-data',name)), '插件名称或目录已存在 / Plugin name or directory already exists')
         check(!pkg.dshWorkspacesSuspended)
         fs.mkdirSync(root,{recursive:true})

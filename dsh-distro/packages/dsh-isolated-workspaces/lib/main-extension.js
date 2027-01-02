@@ -5,6 +5,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { parseDocument } from 'yaml'
 import { safeRemoveDir, shortHash } from './fs-utils.js'
+import { resolveMainProfileDir } from './paths.js'
 import { commitSettingFiles, readMainProfileManifest } from './generator.js'
 import { skillMetadata } from './private-skill.js'
 import { privateSpec, verifiedPlugin } from './private-plugin.js'
@@ -120,7 +121,7 @@ function enabledEdit(reg, names) {
 }
 function list(home, kind) {
   if (kind === 'plugin') {
-    const raw = read(home,path.join(home,'profiles','desktop','package.json'))
+    const raw = read(home,path.join(resolveMainProfileDir(home),'package.json'))
     if (raw === null) return []
     const {bundles,dependencies} = readMainProfileManifest(home)
     const managed = JSON.parse(raw.replace(/^\uFEFF/,'')).dshPrivatePlugins ?? {}
@@ -174,7 +175,7 @@ function single(home, {kind,action,name,code,content}, reg) {
 
 function plugin(home, {action,name,files}) {
   check(action !== 'update', '插件不支持覆盖升级 / In-place plugin updates are not supported')
-  const profile = path.join(home,'profiles','desktop'), file = path.join(profile,'package.json')
+  const profile = resolveMainProfileDir(home), file = path.join(profile,'package.json')
   const before = text(read(home,file),4*1024*1024), pkg = JSON.parse(before.replace(/^\uFEFF/,''))
   const {dependencies,bundles} = readMainProfileManifest(home)
   const root = path.join(profile,'private-plugins'), target = path.join(root,name), modules = path.join(profile,'node_modules'), link = path.join(modules,name)

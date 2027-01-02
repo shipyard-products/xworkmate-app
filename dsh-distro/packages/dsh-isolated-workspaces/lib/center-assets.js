@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { isBuiltin } from 'node:module'
 import { parseDocument } from 'yaml'
 import { safeRemoveDir, shortHash, writeFileAtomic, writeJsonAtomic } from './fs-utils.js'
-import { isValidSpaceId } from './paths.js'
+import { isValidSpaceId, resolveMainProfileDir, resolveMainProfileName } from './paths.js'
 import { privateSpec, verifiedPlugin, validPrivateMetadata, privatePlugin } from './private-plugin.js'
 import { privateSkill, skillMetadata, safeSkillPath, validateSkillResources, skillDigest } from './private-skill.js'
 import { COMPUTER_USE_SKILL } from './runtime-skills.js'
@@ -530,7 +530,7 @@ function readProfilePackage(profile) {
 
 function snapshotPluginSource(source, name) {
   check(validPluginName(name), '请使用无 scope 的小写插件包名 / Use a lowercase unscoped plugin name')
-  const profile = realDir(source.home, ['profiles', source.isMain ? 'desktop' : 'web'])
+  const profile = realDir(source.home, ['profiles', source.isMain ? resolveMainProfileName(source.home) : 'web'])
   check(profile, '来源实例插件档案不存在 / Source plugin profile missing')
   const pkg = readProfilePackage(profile)
   check(pkg, '来源实例插件档案不存在 / Source plugin profile missing')
@@ -657,7 +657,7 @@ async function installPlugin({ registry, mainHome, installAnchor, row, nested, k
     }
     fail('目标实例已有同名独立插件 / A different private plugin with this name exists in target')
   }
-  const mainProfile = path.join(mainHome, 'profiles', 'desktop')
+  const mainProfile = resolveMainProfileDir(mainHome)
   let mainManifest = null
   try { mainManifest = stat(path.join(mainProfile, 'package.json')) ? readProfilePackage(mainProfile) : null } catch { mainManifest = null }
   const mainDeps = object(mainManifest?.dependencies) ? mainManifest.dependencies : {}

@@ -16,6 +16,7 @@ import test from 'node:test'
 
 import {
   buildDshSpawnArgs,
+  buildDshSpawnEnv,
   canViewPlugin,
   ensureProfileBootReady,
   ensureSafeModeProfile,
@@ -725,4 +726,18 @@ test('ensureProfileBootReady with cloud-web strips excluded bundles and copies e
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('buildDshSpawnEnv exports DSH_PROFILE for normal and safe mode launches', () => {
+  const normalOpts = parseArgs(['--profile', 'xworkmate-distro', '--edition', 'desktop'])
+  const normalEnv = buildDshSpawnEnv(normalOpts, '/tmp/dsh-home', { EXISTING_VAR: '1' })
+  assert.equal(normalEnv.EXISTING_VAR, '1')
+  assert.equal(normalEnv.DSH_HOME, '/tmp/dsh-home')
+  assert.equal(normalEnv.DSH_PROFILE, 'xworkmate-distro')
+  assert.equal(normalEnv.XWORKMATE_RUNTIME_EDITION, 'desktop')
+
+  const safeOpts = parseArgs(['--profile', 'xworkmate-distro', '--safe-mode', '--edition', 'cloud-web'])
+  const safeEnv = buildDshSpawnEnv(safeOpts, '/tmp/dsh-home', {})
+  assert.equal(safeEnv.DSH_PROFILE, 'xworkmate-distro-safe')
+  assert.equal(safeEnv.XWORKMATE_RUNTIME_EDITION, 'cloud-web')
 })

@@ -121,12 +121,18 @@ function sanitizeProviderConfig(rawCfg) {
 }
 
 function filterProviders(providers, allowedModels) {
+  if (!isRecord(providers)) return {}
   const allowed = (Array.isArray(allowedModels) ? allowedModels : [])
     .filter(x => typeof x === 'string' && x.includes('/'))
-  if (!allowed.length || !isRecord(providers)) return {}
+  const unrestricted = allowed.length === 0
   const out = {}
   for (const [providerId, rawCfg] of Object.entries(providers)) {
     if (!isRecord(rawCfg)) continue
+    if (unrestricted) {
+      const sanitized = sanitizeProviderConfig(rawCfg)
+      if (sanitized) out[providerId] = sanitized
+      continue
+    }
     const models = Array.isArray(rawCfg.models) ? rawCfg.models : []
     const kept = models.filter(item => {
       const modelId = typeof item === 'string' ? item : (item?.id || item?.model || item?.name || '')
@@ -403,11 +409,11 @@ function mergeInitialProviders({ mainHome, space, spaceHome, installAnchor, prov
   return copied
 }
 
-function seedInitialModelProviders({ registry, mainHome, space, spaceHome, installAnchor, mode, input }) {
-  const allowed = Array.isArray(space?.models?.allowed) ? space.models.allowed : []
-  if (allowed.length === 0) return []
+function seedInitialModelProviders({ registry, mainHome, hostMainHome, space, spaceHome, installAnchor, mode, input }) {
   if (mode === 'quick') return []
   if (mode === 'copy' && space.reuseMainAccount !== true) return []
+  const allowed = Array.isArray(space?.models?.allowed) ? space.models.allowed : []
+  const profileSourceHome = hostMainHome || registry?.hostMainHome || mainHome
   let sourceProviders = {}
   if (mode === 'copy') {
     const source = registry.get(space.copyFrom)
@@ -416,10 +422,10 @@ function seedInitialModelProviders({ registry, mainHome, space, spaceHome, insta
       sourceProviders = readSpacePiAiProviders(sourceHome, installAnchor).providers || {}
     }
     if (Object.keys(sourceProviders).length === 0) {
-      sourceProviders = readMainLlmConfigs(mainHome, installAnchor)?.piAiProviders || {}
+      sourceProviders = readMainLlmConfigs(profileSourceHome, installAnchor)?.piAiProviders || {}
     }
   } else {
-    sourceProviders = readMainLlmConfigs(mainHome, installAnchor)?.piAiProviders || {}
+    sourceProviders = readMainLlmConfigs(profileSourceHome, installAnchor)?.piAiProviders || {}
   }
   const filtered = filterProviders(sourceProviders, allowed)
   return mergeInitialProviders({ mainHome, space, spaceHome, installAnchor, providers: filtered })
@@ -428,12 +434,13 @@ function seedInitialModelProviders({ registry, mainHome, space, spaceHome, insta
 /**
  * 生成完成后的收尾；一次性执行，不注册任何后续跟随。
  */
-export function finishCreation({ registry, mainHome, space, input, installAnchor = null } = {}) {
+export function finishCreation({ registry, mainHome, hostMainHome = null, space, input, installAnchor = null } = {}) {
   if (!space?.id) throw new Error('finishCreation: 缺少空间记录')
   const current = (registry?.get?.(space.id)) || space
   const raw = isRecord(input) ? input : {}
   const mode = normalizeCreationMode(raw.creationMode) || normalizeCreationMode(current.creationMode) || 'custom'
   const spaceHome = resolveSpaceHome(mainHome, current.id)
+  const profileSourceHome = hostMainHome || registry?.hostMainHome || mainHome
   const result = {
     ok: true,
     spaceId: current.id,
@@ -448,6 +455,7 @@ export function finishCreation({ registry, mainHome, space, input, installAnchor
   if (mode === 'quick') {
     const official = applyOfficialSettingsFromMainOnce({
       mainHome,
+      hostMainHome: profileSourceHome,
       space: current,
       spaceId: current.id,
       installAnchor,
@@ -475,7 +483,7 @@ export function finishCreation({ registry, mainHome, space, input, installAnchor
       })
     }
     result.initialProvidersCopied = seedInitialModelProviders({
-      registry, mainHome, space: current, spaceHome, installAnchor, mode, input: raw,
+      registry, mainHome, hostMainHome: profileSourceHome, space: current, spaceHome, installAnchor, mode, input: raw,
     })
     return result
   }
@@ -483,7 +491,7 @@ export function finishCreation({ registry, mainHome, space, input, installAnchor
   if (mode === 'copy') {
     // 复制不携带源会话、项目文件、私有凭据、专属插件/直连 MCP；仅在明确确认账号引用时复制 Provider 定义并以只读方式回退主凭据。
     result.initialProvidersCopied = seedInitialModelProviders({
-      registry, mainHome, space: current, spaceHome, installAnchor, mode, input: raw,
+      registry, mainHome, hostMainHome: profileSourceHome, space: current, spaceHome, installAnchor, mode, input: raw,
     })
     return result
   }

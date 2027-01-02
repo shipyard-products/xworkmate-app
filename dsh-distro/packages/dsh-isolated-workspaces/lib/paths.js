@@ -74,6 +74,74 @@ export function resolveMainHome(opts = {}) {
   return path.join(os.homedir(), '.dsh')
 }
 
+function sanitizeProfileName(raw) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === '.' || trimmed === '..' || /[\\/\0]/.test(trimmed)) return null
+  return trimmed
+}
+
+/**
+ * 解析主 DSH profile 名称（如 xworkmate-distro / desktop）。
+ * 优先级：显式 profile > ctx.profileContext > 环境变量 DSH_PROFILE > 已存在的 profiles/xworkmate-distro > 已存在的 profiles/desktop > 'desktop'
+ * @param {string | null | undefined} mainHome 主 DSH Home
+ * @param {object} [opts]
+ * @param {string} [opts.profile]
+ * @param {object} [opts.ctx]
+ * @returns {string}
+ */
+export function resolveMainProfileName(mainHome, opts = {}) {
+  const explicit = sanitizeProfileName(opts?.profile)
+  if (explicit) return explicit
+
+  try {
+    const pc = opts?.ctx?.get?.('profileContext')
+    if (pc && typeof pc === 'object') {
+      const fromFields = sanitizeProfileName(pc.profile || pc.profileName || pc.name)
+      if (fromFields) return fromFields
+      if (typeof pc.profileDir === 'string' && pc.profileDir.trim()) {
+        const dir = path.resolve(pc.profileDir)
+        if (path.basename(path.dirname(dir)) === 'profiles') {
+          const fromDir = sanitizeProfileName(path.basename(dir))
+          if (fromDir) return fromDir
+        }
+      }
+    }
+  } catch (err) {
+    console.debug('[dsh-isolated-workspaces] resolveMainProfileName profileContext lookup skipped:', err?.message || err)
+  }
+
+  const fromEnv = sanitizeProfileName(process.env.DSH_PROFILE)
+  if (fromEnv) return fromEnv
+
+  if (typeof mainHome === 'string' && mainHome.trim().length > 0) {
+    const absMain = path.resolve(expandHome(mainHome))
+    for (const candidate of ['xworkmate-distro', 'desktop']) {
+      try {
+        if (fs.existsSync(path.join(absMain, 'profiles', candidate))) {
+          return candidate
+        }
+      } catch (err) {
+        console.debug('[dsh-isolated-workspaces] resolveMainProfileName probe skipped:', err?.message || err)
+      }
+    }
+  }
+
+  return 'desktop'
+}
+
+/**
+ * 解析主 DSH profile 目录（`<mainHome>/profiles/<profileName>`）。
+ * @param {string} mainHome 主 DSH Home
+ * @param {object} [opts]
+ * @param {string} [opts.profile]
+ * @param {object} [opts.ctx]
+ * @returns {string}
+ */
+export function resolveMainProfileDir(mainHome, opts = {}) {
+  return path.join(path.resolve(expandHome(mainHome)), 'profiles', resolveMainProfileName(mainHome, opts))
+}
+
 /**
  * 获取 dsh-isolated-workspaces 全局数据根目录（落在主 home 下）。
  * 若历史旧目录 `plugin-data/dsh-workspaces/registry.json` 存在而新目录尚未建库，则自动无损迁移。

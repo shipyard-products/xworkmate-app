@@ -25,7 +25,7 @@ import {
   localSettingRows,
   extractMcpServersFromPatchDocs,
 } from './generator.js'
-import { getYamlModule, resolveDshInstall, resolveSpaceHome, getAnchorRequire } from './paths.js'
+import { getYamlModule, resolveDshInstall, resolveMainProfileDir, resolveMainProfileName, resolveSpaceHome, getAnchorRequire } from './paths.js'
 import { createFallbackPool, serviceReason } from './hall/services-pool.js'
 import { readJsonSafe, writeJsonAtomic } from './fs-utils.js'
 import { isSensitiveText } from './resource-inventory.js'
@@ -467,7 +467,7 @@ async function runMainProfile(env, profile) {
 function mainStorageGuard(env) {
   const root = path.resolve(env.mainHome)
   const profiles = path.join(root, 'profiles')
-  const desktop = path.join(profiles, 'desktop')
+  const desktop = path.join(profiles, resolveMainProfileName(root))
   for (const dir of [root, profiles, desktop]) {
     let st
     try { st = fs.lstatSync(dir) } catch { fail('UNAVAILABLE', '主端档案目录不可用 / Desktop profile directory unavailable') }
@@ -481,7 +481,7 @@ function mainStorageGuard(env) {
 }
 
 function withMainLock(env, work) {
-  const dir = path.join(path.resolve(env.mainHome), 'profiles', 'desktop')
+  const dir = resolveMainProfileDir(env.mainHome)
   const lock = path.join(dir, '.main-profile.lock')
   const wait = new Int32Array(new SharedArrayBuffer(4))
   let held = false

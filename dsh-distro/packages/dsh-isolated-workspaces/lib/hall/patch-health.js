@@ -13,6 +13,7 @@ import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { Worker, parentPort, workerData } from 'node:worker_threads'
 import { BEGIN, END, REVISION, assertDesktopBuild, patchMainJsSource, patchPreloadSource, stripPatchedSource } from './desktop-patch.js'
+import { resolveMainProfileDir } from '../paths.js'
 
 const fs = process.versions.electron ? createRequire(import.meta.url)('original-fs') : nodeFs
 const entries = ['lib/main.js', 'lib/preload-app.cjs']
@@ -354,7 +355,7 @@ export function checkDesktopPatchStatus(opts = {}) {
   try {
     readPatchPlan(opts, false, status)
     if (status.state === 'ready' && opts.mainHome) {
-      const profile = path.join(opts.mainHome, 'profiles', 'desktop', 'package.json')
+      const profile = path.join(resolveMainProfileDir(opts.mainHome), 'package.json')
       const bundles = checkPath(profile) && JSON.parse(fs.readFileSync(profile, 'utf8')).dsh?.profile?.bundles
       requireFact(Array.isArray(bundles) && ['dsh-isolated-workspaces', '@deepseek-ai/dsh-desktop-host'].every(name => bundles.includes(name)), 'desktop 档案未声明大厅或官方桌面 Host。')
     }

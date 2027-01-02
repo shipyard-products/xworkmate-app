@@ -9,6 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseDocument } from 'yaml'
+import { resolveMainProfileDir } from './paths.js'
 
 export const KINDS = Object.freeze(['plugin', 'mcp', 'skill', 'tool', 'model', 'preset', 'prompt'])
 export const MODE_ORDER = Object.freeze(['shared', 'scoped', 'independent'])
@@ -547,7 +548,7 @@ export function scanInventory({ registry, mainHome, installAnchor = null, onErro
 
   // --- main desktop profile ---
   try {
-    const profileDir = path.join(mainHome, 'profiles', 'desktop')
+    const profileDir = resolveMainProfileDir(mainHome)
     const sourceId = 'main'
     rows.push(...scanPlugins(profileDir, sourceId, { main: true }))
     rows.push(...scanMcpSource({ mainHome, profileDir, sourceId, main: true, rawById }))

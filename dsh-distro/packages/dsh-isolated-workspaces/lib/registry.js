@@ -23,6 +23,7 @@ import {
 } from './fs-utils.js'
 import {
   canonicalizeDirectory,
+  expandHome,
   isValidSpaceId,
   registryFilePath,
   resolveMainHome,
@@ -384,6 +385,7 @@ export class WorkspaceRegistry {
   /**
    * @param {object} [opts]
    * @param {string} [opts.mainHome] 主 DSH Home 路径
+   * @param {string} [opts.hostMainHome] 宿主运行时主 DSH Home（多租户模式下与租户 storageRoot/.dsh-home 解耦）
    * @param {object} [opts.ctx] Cordis Context
    * @param {object | null} [opts.tenantScope] 可选多租户/账号隔离范围
    */
@@ -395,10 +397,19 @@ export class WorkspaceRegistry {
       this.filePath = assertPathWithinTenant(lexicalRoot, path.join(lexicalRoot, '.registry', 'registry.json'))
       this.storageRoot = path.dirname(path.dirname(this.filePath))
       this.mainHome = path.join(this.storageRoot, '.dsh-home')
+      const explicitHostHome = (typeof opts.hostMainHome === 'string' && opts.hostMainHome.trim())
+        ? opts.hostMainHome
+        : ((typeof opts.mainHome === 'string' && opts.mainHome.trim()) ? opts.mainHome : null)
+      this.hostMainHome = explicitHostHome
+        ? path.resolve(expandHome(explicitHostHome))
+        : resolveMainHome({ ctx: opts.ctx })
       this.trashDir = assertPathWithinTenant(this.storageRoot, path.join(this.storageRoot, '.registry', '_trash'))
       assertLocal(this.storageRoot, this.filePath)
     } else {
       this.mainHome = resolveMainHome({ explicitHome: opts.mainHome, ctx: opts.ctx })
+      this.hostMainHome = (typeof opts.hostMainHome === 'string' && opts.hostMainHome.trim())
+        ? path.resolve(expandHome(opts.hostMainHome))
+        : this.mainHome
       this.storageRoot = this.mainHome
       for (const id of ['dsh-workspaces','dsh-isolated-workspaces']) assertLocal(this.mainHome,path.join(this.mainHome,'plugin-data',id,'registry.json'))
       this.filePath = registryFilePath(this.mainHome)
@@ -661,7 +672,7 @@ export class WorkspaceRegistry {
       id: opts.id || 'default-workspace',
       name: opts.name || '默认工作空间',
       primaryDir: checkedDir,
-      creationMode: 'quick',
+      creationMode: 'custom',
       autoProvisioned: true,
       ...(tenantId ? { tenantId } : {}),
       ...(accountId ? { accountId } : {}),

@@ -3,7 +3,7 @@
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import * as yaml from 'yaml'
-import { resolveSpaceHome } from './paths.js'
+import { resolveMainProfileName, resolveSpaceHome } from './paths.js'
 import { readSettingFile, changeAppSettings, localSettingRows, mergeAppSettings } from './generator.js'
 
 const MODEL = 'subagent-model-selection-settings'
@@ -102,7 +102,8 @@ function describe(main, local, f) {
 export function compareOfficialSettings({ mainHome, space }) {
   const dir = resolveSpaceHome(mainHome, space?.id)
   let main, local
-  try { main = load(mainHome, mainHome, 'desktop') } catch {}
+  const mainProfileName = resolveMainProfileName(mainHome)
+  try { main = load(mainHome, mainHome, mainProfileName) } catch {}
   try { local = load(mainHome, dir, 'web') } catch {}
   return { items: fields.map(f => describe(main, local, f)) }
 }
@@ -148,7 +149,7 @@ export function syncOfficialSettings({ mainHome, space, ids, expectedItems }) {
   const conflict = Error('选项或配置已变化，请刷新 / Options changed. Refresh and review.')
   try {
     return changeAppSettings(dir, existing => {
-      const main = load(mainHome, mainHome, 'desktop')
+      const main = load(mainHome, mainHome, resolveMainProfileName(mainHome))
       const local = load(mainHome, dir, 'web', existing)
       // A competing writer may have committed while we waited for the lock.
       if (expectedItems !== undefined && !isDeepStrictEqual(expectedItems, fields.map(f => describe(main, local, f)))) throw conflict
