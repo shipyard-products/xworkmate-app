@@ -561,8 +561,8 @@ window.__ModuleLoader__.load({
               : filteredModels.map(function (model) {
                   var tags = []
                   if (model.ownedBy) tags.push(model.ownedBy)
-                  if (model.contextWindow) tags.push('ctx ' + number(model.contextWindow))
-                  if (model.maxTokens) tags.push('max ' + number(model.maxTokens))
+                  if (model.contextWindow) tags.push('ctx ' + Number(model.contextWindow).toLocaleString())
+                  if (model.maxTokens) tags.push('max ' + Number(model.maxTokens).toLocaleString())
                   if (model.supportsReasoning) tags.push('reasoning')
                   if (Array.isArray(model.input) && model.input.length) tags.push(model.input.join('/'))
                   return h('div', { key: model.id, className: 'urc-row' },

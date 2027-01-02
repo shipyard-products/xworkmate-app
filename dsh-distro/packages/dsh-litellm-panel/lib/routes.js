@@ -350,7 +350,7 @@ export async function handlePersonalUsage(req, res, deps) {
     quota = { ...quota, allowedModelsCount: readonlyModels.length }
   }
 
-  let readonlySkills = []
+  let readonlySkills
   try {
     const skillMap = new Map()
     const scanTargets = [await skillOptions(deps)]
