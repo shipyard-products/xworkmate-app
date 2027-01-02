@@ -27,49 +27,6 @@ case "$platform" in
       imagemagick \
       xvfb
     ;;
-  android)
-    sudo apt-get update
-    sudo apt-get install -y clang cmake ninja-build libgtk-3-dev pkg-config libx11-dev libgl1-mesa-dev
-
-    android_sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-    export ANDROID_SDK_ROOT="$android_sdk_root"
-    export ANDROID_HOME="$android_sdk_root"
-
-    {
-      echo "ANDROID_SDK_ROOT=$android_sdk_root"
-      echo "ANDROID_HOME=$android_sdk_root"
-    } >> "$GITHUB_ENV"
-
-    for candidate in \
-      "$android_sdk_root/cmdline-tools/latest/bin/sdkmanager" \
-      "$android_sdk_root/cmdline-tools/bin/sdkmanager" \
-      "$android_sdk_root/tools/bin/sdkmanager"; do
-      if [[ -x "$candidate" ]]; then
-        sdkmanager="$candidate"
-        break
-      fi
-    done
-
-    if [[ -z "${sdkmanager:-}" ]]; then
-      echo "Android sdkmanager not found under $android_sdk_root" >&2
-      exit 1
-    fi
-
-    yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
-    "$sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
-
-    flutter_bin="$(command -v flutter)"
-    flutter_root="$(cd "$(dirname "$flutter_bin")/.." && pwd)"
-    eval "$(python3 "$repo_root/scripts/ci/build_version.py" --format shell)"
-
-    cat > android/local.properties <<EOF
-sdk.dir=$android_sdk_root
-flutter.sdk=$flutter_root
-flutter.buildMode=release
-flutter.versionName=$DISPLAY_VERSION
-flutter.versionCode=$BUILD_NUMBER
-EOF
-    ;;
   macos)
     brew install cocoapods create-dmg
     if ! command -v node >/dev/null 2>&1; then
@@ -79,9 +36,6 @@ EOF
       brew install pnpm
     fi
     ;;
-  ios)
-    brew install cocoapods
-    ;;
   windows)
     dotnet tool install --global wix --version 5.0.2
     echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
@@ -89,6 +43,10 @@ EOF
   cloud-web)
     command -v node >/dev/null 2>&1 || { echo "node is required for cloud-web" >&2; exit 1; }
     command -v pnpm >/dev/null 2>&1 || { echo "pnpm is required for cloud-web (enable via corepack enable)" >&2; exit 1; }
+    ;;
+  ios|android)
+    echo "Platform '$platform' builds moved to git@github.com:shipyard-products/Xworkmate-mobile.git." >&2
+    exit 1
     ;;
   *)
     echo "Unsupported platform: $platform" >&2

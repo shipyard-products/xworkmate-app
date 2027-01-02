@@ -48,11 +48,12 @@ p8_path="$private_keys_dir/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
 printf '%s' "$APP_STORE_CONNECT_API_KEY_P8_BASE64" | apple_decode_base64 > "$p8_path"
 
 case "$platform" in
-  ios)
-    artifact_file="$(find "$artifact_root" -type f -name '*.ipa' | head -n 1)"
-    ;;
   macos)
     artifact_file="$(find "$artifact_root" -type f -name '*.pkg' | head -n 1)"
+    ;;
+  ios)
+    echo "iOS TestFlight uploads moved to git@github.com:shipyard-products/Xworkmate-mobile.git." >&2
+    exit 1
     ;;
   *)
     echo "Unsupported TestFlight platform: $platform" >&2
@@ -60,23 +61,14 @@ case "$platform" in
     ;;
 esac
 if [[ -z "$artifact_file" ]]; then
-  echo "No ipa/pkg artifact found under $artifact_root" >&2
+  echo "No pkg artifact found under $artifact_root" >&2
   exit 1
 fi
 
 export API_PRIVATE_KEYS_DIR="$private_keys_dir"
 
-if [[ "$platform" == "ios" ]]; then
-  xcrun altool \
-    --upload-app \
-    -f "$artifact_file" \
-    --api-key "$APP_STORE_CONNECT_API_KEY_ID" \
-    --api-issuer "$APP_STORE_CONNECT_ISSUER_ID" \
-    --show-progress
-else
-  xcrun altool \
-    --upload-package "$artifact_file" \
-    --api-key "$APP_STORE_CONNECT_API_KEY_ID" \
-    --api-issuer "$APP_STORE_CONNECT_ISSUER_ID" \
-    --show-progress
-fi
+xcrun altool \
+  --upload-package "$artifact_file" \
+  --api-key "$APP_STORE_CONNECT_API_KEY_ID" \
+  --api-issuer "$APP_STORE_CONNECT_ISSUER_ID" \
+  --show-progress

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -29,6 +30,12 @@ PRIMARY_FORMATS: dict[str, set[str]] = {
 }
 
 IGNORED_FILES = {"release-matrix.json", "release-manifest.json"}
+
+# Mobile platforms are built and released by shipyard-products/Xworkmate-mobile.
+# When xworkmate-app publishes desktop + cloud-web releases, preserve any
+# existing ios/android platform entries from the live release-matrix.json so
+# mobile download links are not wiped out.
+PRESERVED_EXTERNAL_PLATFORMS: tuple[str, ...] = ("ios", "android")
 
 
 def detect_platform(filename: str) -> str:
@@ -85,6 +92,53 @@ def is_primary_package(platform: str, fmt: str) -> bool:
     return fmt in PRIMARY_FORMATS.get(platform, set())
 
 
+def _merge_preserved_platforms(
+    platforms: list[dict[str, Any]],
+    existing_matrix: dict[str, Any] | None,
+    product: str,
+    channel: str,
+) -> list[dict[str, Any]]:
+    """Preserve ios/android platform entries from existing_matrix when absent in this build."""
+    if not (isinstance(existing_matrix, dict) and existing_matrix.get("product") == product):
+        return platforms
+    old_channels = existing_matrix.get("channels")
+    if not isinstance(old_channels, dict):
+        return platforms
+
+    present_ids = {p["id"] for p in platforms if isinstance(p.get("id"), str)}
+    fallback_channel = "latest" if channel == "stable" else "stable"
+    merged = [copy.deepcopy(p) for p in platforms]
+
+    for pid in PRESERVED_EXTERNAL_PLATFORMS:
+        if pid in present_ids:
+            continue
+        for candidate_channel in (channel, fallback_channel):
+            ch_entry = old_channels.get(candidate_channel)
+            if not isinstance(ch_entry, dict):
+                continue
+            ch_platforms = ch_entry.get("platforms")
+            if not isinstance(ch_platforms, list):
+                continue
+            match = next(
+                (
+                    item
+                    for item in ch_platforms
+                    if isinstance(item, dict)
+                    and item.get("id") == pid
+                    and isinstance(item.get("packages"), list)
+                    and len(item["packages"]) > 0
+                ),
+                None,
+            )
+            if match is not None:
+                merged.append(copy.deepcopy(match))
+                present_ids.add(pid)
+                break
+
+    merged.sort(key=lambda item: str(item.get("id", "")))
+    return merged
+
+
 def build_matrix(
     product: str,
     tag: str,
@@ -127,16 +181,18 @@ def build_matrix(
             pkg["githubUrl"] = f"https://github.com/{repo}/releases/download/{tag}/{name}"
         by_platform.setdefault(platform, []).append(pkg)
 
-    platforms = []
+    base_platforms = []
     for pid, pkgs in sorted(by_platform.items()):
         label, label_zh = PLATFORM_LABELS.get(pid, (pid, pid))
-        platforms.append({
+        base_platforms.append({
             "id": pid,
             "label": label,
             "labelZh": label_zh,
             "supportStatus": "supported",
             "packages": pkgs,
         })
+
+    platforms = _merge_preserved_platforms(base_platforms, existing_matrix, product, channel)
 
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest_path = f"/releases/{product}/{tag}/release-manifest.json"
@@ -181,6 +237,9 @@ def build_matrix(
         channels["stable"] = entry
         latest_entry = dict(entry)
         latest_entry["channel"] = "latest"
+        latest_entry["platforms"] = _merge_preserved_platforms(
+            base_platforms, existing_matrix, product, "latest"
+        )
         channels["latest"] = latest_entry
         default_channel = "stable"
     else:
