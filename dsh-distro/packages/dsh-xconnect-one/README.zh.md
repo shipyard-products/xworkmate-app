@@ -2,7 +2,7 @@
 
 # XConnect One
 
-![XWorkmate v1.2.7](https://img.shields.io/badge/XWorkmate-v1.2.7-1455aa) ![DSH 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.4.0--rc.1-1455aa) ![Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-087554) ![MITNC-1.0](https://img.shields.io/badge/Addendum-MITNC--1.0-875312) ![No-Anthropic](https://img.shields.io/badge/No--Anthropic-087554) ![Desktop](https://img.shields.io/badge/Desktop-local-485569)
+![XWorkmate v1.2.7](https://img.shields.io/badge/XWorkmate-v1.2.7-1455aa) ![DSH 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.4.0--rc.1-1455aa) ![Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-087554) ![No-Anthropic](https://img.shields.io/badge/No--Anthropic-087554) ![Desktop](https://img.shields.io/badge/Desktop-local-485569)
 
 在 XWorkmate 中管理内置远程网络连接。
 
@@ -48,7 +48,7 @@ dsh plugin add @ai-workspace-lab/dsh-xconnect-one
 
 ## 协议与合规声明
 
-[Apache-2.0](./LICENSE) + [MITNC-1.0](./LICENSE-MITNC-1.0). 附加条款仅适用于 Shipyard 原创部分及修改，限制特定主体使用。组合条款属于源码可用许可，保留上游原许可。
+[Apache-2.0](./LICENSE)。保留上游原许可。
 
 **No-Anthropic**。本包不依赖 Anthropic SDK 或模型，无需 Claude Code。
 
@@ -59,4 +59,4 @@ Powered by [XWork Technologies 官网](https://xworktech.com/)
 
 [XWorkmate](https://xworktech.com/products/xworkmate/) 是 DeepSeek Harness 发行版。本插件面向 XWorkmate v1.2.7 和 DSH 0.4.0-rc.1。
 
-Desktop · Apache-2.0 + MITNC-1.0 · No-Anthropic
+Desktop · Apache-2.0 · No-Anthropic

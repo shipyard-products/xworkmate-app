@@ -2,7 +2,7 @@
 
 # Browser Use Bundle
 
-![XWorkmate v1.2.7](https://img.shields.io/badge/XWorkmate-v1.2.7-1455aa) ![DSH 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.4.0--rc.1-1455aa) ![Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-087554) ![MITNC-1.0](https://img.shields.io/badge/Addendum-MITNC--1.0-875312) ![No-Anthropic](https://img.shields.io/badge/No--Anthropic-087554) ![Desktop / Cloud-Web](https://img.shields.io/badge/Desktop-Cloud--Web-485569)
+![XWorkmate v1.2.7](https://img.shields.io/badge/XWorkmate-v1.2.7-1455aa) ![DSH 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.4.0--rc.1-1455aa) ![Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-087554) ![No-Anthropic](https://img.shields.io/badge/No--Anthropic-087554) ![Desktop / Cloud-Web](https://img.shields.io/badge/Desktop-Cloud--Web-485569)
 
 Give a DSH agent a dedicated browser for page inspection.
 
@@ -60,7 +60,7 @@ Once listed, search DSH Market (`dshmarket`) for `@ai-workspace-lab/dsh-browser-
 
 ## License & Compliance
 
-[Apache-2.0](./LICENSE) + [MITNC-1.0](./LICENSE-MITNC-1.0). The addendum restricts certain parties and applies only to Shipyard original work and modifications. Those terms are source-available. Upstream licenses remain intact.
+[Apache-2.0](./LICENSE). Upstream licenses remain intact.
 
 **No-Anthropic**. The package has no Anthropic SDK or model dependency and does not require Claude Code.
 
@@ -71,4 +71,4 @@ Powered by [XWork Technologies 官网](https://xworktech.com/)
 
 [XWorkmate](https://xworktech.com/products/xworkmate/) is a DeepSeek Harness distribution. This plugin targets XWorkmate v1.2.7 and DSH 0.4.0-rc.1.
 
-Desktop + Cloud-Web · Apache-2.0 + MITNC-1.0 · No-Anthropic
+Desktop + Cloud-Web · Apache-2.0 · No-Anthropic

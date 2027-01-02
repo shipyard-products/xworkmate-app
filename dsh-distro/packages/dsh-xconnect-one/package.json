@@ -2,7 +2,7 @@
   "name": "@ai-workspace-lab/dsh-xconnect-one",
   "version": "0.1.0",
   "description": "Built-in XConnect-One zero-trust overlay remote connection plugin for XWorkmate DSH distro (default enabled, user-toggleable, non-removable)",
-  "license": "Apache-2.0 AND LicenseRef-MITNC-1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -23,7 +23,6 @@
     "README.md",
     "README.zh.md",
     "LICENSE",
-    "LICENSE-MITNC-1.0",
     "docs/screenshots/overview.png"
   ],
   "repository": {
