@@ -21,6 +21,8 @@ class AppDelegate: FlutterAppDelegate, NSWindowDelegate {
   private var statusBarController: StatusBarController?
   private var terminationInFlight = false
   private var terminationTimeoutWorkItem: DispatchWorkItem?
+  private var pendingDeepLinkUrl: String?
+  private var dartDeepLinkReady = false
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     super.applicationDidFinishLaunching(notification)
@@ -76,6 +78,20 @@ class AppDelegate: FlutterAppDelegate, NSWindowDelegate {
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     showMainWindow()
     return true
+  }
+
+  override func application(_ application: NSApplication, open urls: [URL]) {
+    guard let deepLink = urls.first(where: { $0.scheme?.lowercased() == "xworkmate" }) else {
+      super.application(application, open: urls)
+      return
+    }
+    showMainWindow()
+    let rawUrl = deepLink.absoluteString
+    if dartDeepLinkReady, let channel = appLifecycleChannel {
+      channel.invokeMethod("openDeepLink", arguments: rawUrl)
+    } else {
+      pendingDeepLinkUrl = rawUrl
+    }
   }
 
   override func applicationWillTerminate(_ notification: Notification) {
@@ -160,10 +176,26 @@ class AppDelegate: FlutterAppDelegate, NSWindowDelegate {
     if appLifecycleMessengerId == messengerId {
       return
     }
-    appLifecycleChannel = FlutterMethodChannel(
+    let channel = FlutterMethodChannel(
       name: appLifecycleChannelName,
       binaryMessenger: controller.engine.binaryMessenger
     )
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "consumePendingDeepLink":
+        self.dartDeepLinkReady = true
+        let pending = self.pendingDeepLinkUrl
+        self.pendingDeepLinkUrl = nil
+        result(pending)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    appLifecycleChannel = channel
     appLifecycleMessengerId = messengerId
     statusViewModel.bind(channel: appLifecycleChannel)
   }

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import {
   CloudHandoffEnvironmentRow,
+  CloudHandoffFooterButton,
   CloudHandoffHeaderAction,
   CloudHandoffPanel,
   HANDOFF_TAB_ID,
@@ -10,6 +11,7 @@ import {
   INITIAL_HANDOFF_STATUS,
   apply,
   createHandoffStore,
+  detectClientEditionFallback,
   formatMaterializationHint,
   maybeAutoHydrateFromUrl,
   type CloudHandoffClientTransport,
@@ -170,8 +172,17 @@ describe('dsh-cloud-handoff client UI & slots', () => {
       />,
     )
     expect(cloudWebHtml).toContain('cloud-web')
+    expect(cloudWebHtml).toContain('云端同步 (Cloud Sync)')
     expect(cloudWebHtml).toContain('sess-ui-1')
-    expect(cloudWebHtml).toContain('云端接力 (cloud-relay)')
+    expect(cloudWebHtml).toContain('云端工作台 (cloud-web)')
+    expect(cloudWebHtml).toContain('拉取云端最新')
+    expect(cloudWebHtml).toContain('在本地 App 打开')
+    expect(cloudWebHtml).toContain('Cloud-Web Agent Teams (即将支持)')
+    expect(cloudWebHtml).not.toContain('同步到云端')
+    expect(cloudWebHtml).not.toContain('一键同步并切云端接力')
+    expect(cloudWebHtml).not.toContain('切云端接力')
+    expect(cloudWebHtml).not.toContain('在云端打开')
+    expect(cloudWebHtml).not.toContain('云端接力')
     expect(cloudWebHtml).not.toContain('BRIDGE_AUTH_TOKEN')
     expect(cloudWebHtml).not.toContain('xc_session')
   })
@@ -444,5 +455,160 @@ describe('dsh-cloud-handoff client UI & slots', () => {
 
     expect(formatMaterializationHint(first?.materialized, true)).toContain('无重复会话')
     expect(formatMaterializationHint(first?.materialized, false)).toContain('no duplicate')
+  })
+
+  it('detectClientEditionFallback distinguishes Cloud-Web browser origins from Desktop loopback/native hosts', () => {
+    expect(
+      detectClientEditionFallback({
+        hostname: 'xworkmate-cloud.svc.plus',
+        protocol: 'https:',
+        hasNativeBridge: false,
+        hasWebkitMessageHandlers: false,
+      }),
+    ).toBe('cloud-web')
+
+    expect(
+      detectClientEditionFallback({
+        hostname: '127.0.0.1',
+        protocol: 'http:',
+        hasNativeBridge: false,
+      }),
+    ).toBe('desktop')
+
+    expect(
+      detectClientEditionFallback({
+        hostname: 'xworkmate-cloud.svc.plus',
+        protocol: 'https:',
+        hasNativeBridge: true,
+      }),
+    ).toBe('desktop')
+
+    expect(
+      detectClientEditionFallback({
+        hostname: 'xworkmate-cloud.svc.plus',
+        protocol: 'https:',
+        hasWebkitMessageHandlers: true,
+      }),
+    ).toBe('desktop')
+
+    expect(
+      detectClientEditionFallback({
+        hostname: 'xworkmate-cloud.svc.plus',
+        protocol: 'https:',
+        dataPlatform: 'darwin',
+      }),
+    ).toBe('desktop')
+  })
+
+  it('renders Cloud-Web Pull-first + Switch-to-Local-App UI across header, env row, panel, and footer with zero push/relay labels', () => {
+    const enLocale = {
+      getSnapshot: () => ({ active: 'en' }),
+      subscribe: () => () => undefined,
+    }
+    const cloudUnsynced: HandoffStatusPayload = {
+      ...CLOUD_WEB_STATUS,
+      sessions: [],
+    }
+
+    const headerIdleZh = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} initialStatus={cloudUnsynced} />,
+    )
+    const headerSyncedZh = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} initialStatus={CLOUD_WEB_STATUS} />,
+    )
+    const headerIdleEn = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} initialStatus={cloudUnsynced} locale={enLocale} />,
+    )
+    const headerSyncedEn = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} initialStatus={CLOUD_WEB_STATUS} locale={enLocale} />,
+    )
+    const envZh = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow sessionId="sess-ui-1" transport={noopTransport} initialStatus={CLOUD_WEB_STATUS} />,
+    )
+    const envEn = renderToStaticMarkup(
+      <CloudHandoffEnvironmentRow sessionId="sess-ui-1" transport={noopTransport} initialStatus={CLOUD_WEB_STATUS} locale={enLocale} />,
+    )
+    const footerZh = renderToStaticMarkup(
+      <CloudHandoffFooterButton onOpen={() => {}} initialStatus={CLOUD_WEB_STATUS} />,
+    )
+    const footerEn = renderToStaticMarkup(
+      <CloudHandoffFooterButton onOpen={() => {}} initialStatus={CLOUD_WEB_STATUS} locale={enLocale} />,
+    )
+    const panelEn = renderToStaticMarkup(
+      <CloudHandoffPanel
+        sessionId="sess-ui-1"
+        transport={noopTransport}
+        initialStatus={CLOUD_WEB_STATUS}
+        initialSessions={REMOTE_SESSIONS}
+        locale={enLocale}
+      />,
+    )
+
+    expect(headerIdleZh).toContain('拉取同步')
+    expect(headerSyncedZh).toContain('云端会话 · rev 3')
+    expect(headerIdleEn).toContain('Pull Sync')
+    expect(headerSyncedEn).toContain('Cloud Session · rev 3')
+
+    expect(envZh).toContain('云端工作台 (xworkmate-cloud.svc.plus)')
+    expect(envZh).toContain('拉取最新')
+    expect(envZh).toContain('在本地 App 打开')
+    expect(envEn).toContain('Cloud Workbench (xworkmate-cloud.svc.plus)')
+    expect(envEn).toContain('Pull Latest')
+    expect(envEn).toContain('Open in Local App')
+
+    expect(footerZh).toContain('云端同步')
+    expect(footerEn).toContain('Cloud Sync')
+
+    expect(panelEn).toContain('Cloud Sync')
+    expect(panelEn).toContain('Pull Latest from Cloud')
+    expect(panelEn).toContain('Open in Local App')
+    expect(panelEn).toContain('Copy App Link')
+    expect(panelEn).toContain('Cloud-Web Agent Teams (Coming Soon)')
+    expect(panelEn).not.toMatch(/[\u4e00-\u9fff]/)
+
+    const allCloudZh = [headerIdleZh, headerSyncedZh, envZh, footerZh].join('\n')
+    for (const forbidden of ['同步到云端', '一键同步并切云端接力', '切云端接力', '在云端打开', '>打开云端<', '云端接力']) {
+      expect(allCloudZh).not.toContain(forbidden)
+    }
+  })
+
+  it('propagates header sync failures via HandoffStore.lastError, renders concise 同步失败 without 同步: prefix, and surfaces conflict controls in panel', () => {
+    const store = createHandoffStore(LOCAL_STATUS)
+    store.setError({
+      sessionId: 'sess-ui-1',
+      message: 'sync_conflict: expected revision 1, server revision is 4',
+      errorCode: 'sync_conflict',
+      statusCode: 409,
+      conflictRevision: 4,
+      occurredAtMs: Date.now(),
+    })
+
+    const headerZh = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} store={store} />,
+    )
+    expect(headerZh).toContain('data-error="true"')
+    expect(headerZh).toContain('同步失败')
+    expect(headerZh).not.toContain('同步: 同步失败')
+    expect(headerZh).toContain('sync_conflict: expected revision 1, server revision is 4')
+
+    const enLocale = {
+      getSnapshot: () => ({ active: 'en' }),
+      subscribe: () => () => undefined,
+    }
+    const headerEn = renderToStaticMarkup(
+      <CloudHandoffHeaderAction sessionId="sess-ui-1" transport={noopTransport} store={store} locale={enLocale} />,
+    )
+    expect(headerEn).toContain('Sync failed')
+    expect(headerEn).not.toContain('Synced: Sync failed')
+
+    const panelZh = renderToStaticMarkup(
+      <CloudHandoffPanel sessionId="sess-ui-1" transport={noopTransport} store={store} />,
+    )
+    expect(panelZh).toContain('cloud-handoff-error')
+    expect(panelZh).toContain('sync_conflict: expected revision 1, server revision is 4')
+    expect(panelZh).toContain('cloud-handoff-merge-btn')
+    expect(panelZh).toContain('cloud-handoff-force-btn')
+    expect(panelZh).toContain('cloud-handoff-agent-teams-badge')
+    expect(panelZh).toContain('Cloud-Web Agent Teams (即将支持)')
   })
 })

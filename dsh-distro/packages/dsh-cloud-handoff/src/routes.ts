@@ -8,10 +8,12 @@ import {
 import { CloudHandoffError } from './session-collector.js'
 import type { CloudHandoffService, HandoffCallOptions } from './service.js'
 import type {
+  HandoffAgentTeamContext,
   HandoffMergeStrategy,
   HandoffPullInput,
   HandoffPushInput,
   HandoffRelayTurnInput,
+  HandoffTargetMode,
 } from './types.js'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -35,10 +37,6 @@ export interface CloudHandoffRouteOptions {
 
 function hasVerifiedCloudSsoSession(req: IncomingMessage): boolean {
   return getVerifiedCloudSsoSession(req) !== null
-}
-
-function isCloudWebEdition(): boolean {
-  return (process.env.XWORKMATE_RUNTIME_EDITION ?? '').trim().toLowerCase() === 'cloud-web'
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -128,6 +126,8 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
 
   const { service } = options
   const cloudWebAccountResolver = options.cloudWebAccountResolver ?? createCloudWebAccountResolver()
+
+  const isCloudWebEdition = (): boolean => service.getEffectiveEdition() === 'cloud-web'
 
   const resolveCallOptions = async (req: IncomingMessage): Promise<{
     readonly callOptions: HandoffCallOptions
@@ -225,6 +225,13 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
         const { callOptions, extraSecrets } = await resolveCallOptions(req)
         try {
           const body = await readJsonBody(req)
+          if (body.targetMode !== undefined && typeof body.targetMode !== 'string') {
+            throw new CloudHandoffError({
+              statusCode: 400,
+              errorCode: 'invalid_target_mode',
+              message: 'targetMode must be "cloud-relay" or "cloud-agent-teams"',
+            })
+          }
           const input: HandoffPushInput = {
             sessionId: typeof body.sessionId === 'string' ? body.sessionId : '',
             ...(typeof body.title === 'string' ? { title: body.title } : {}),
@@ -232,6 +239,10 @@ export function applyCloudHandoffRoutes(ctx: Context, options: CloudHandoffRoute
               ? { metadata: body.metadata as Record<string, unknown> }
               : {}),
             ...(Array.isArray(body.events) ? { events: body.events as HandoffPushInput['events'] } : {}),
+            ...(typeof body.targetMode === 'string' ? { targetMode: body.targetMode as HandoffTargetMode } : {}),
+            ...(body.agentTeamContext && typeof body.agentTeamContext === 'object' && !Array.isArray(body.agentTeamContext)
+              ? { agentTeamContext: body.agentTeamContext as HandoffAgentTeamContext }
+              : {}),
             ...(typeof body.force === 'boolean' ? { force: body.force } : {}),
             ...(body.mergeStrategy === 'fail' || body.mergeStrategy === 'pull-and-push' || body.mergeStrategy === 'force'
               ? { mergeStrategy: body.mergeStrategy as HandoffMergeStrategy }

@@ -1,7 +1,24 @@
+import { basename } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { DEFAULT_CLOUD_URL, type SyncEventRecord } from './types.js'
+import {
+  CloudHandoffError,
+  buildCloudHandoffUrl,
+  buildDesktopHandoffUrl,
+  validateSessionId,
+} from './handoff-url.js'
+import type { SyncEventRecord } from './types.js'
 
-const VALID_SESSION_ID_RE = /^[A-Za-z0-9._:@-]{1,128}$/
+export {
+  CloudHandoffError,
+  buildCloudHandoffUrl,
+  buildDesktopHandoffUrl,
+  validateSessionId,
+}
+
+const NATIVE_PREVIEW_MAX_CHARS = 512
+const SYNTHETIC_WORKSPACE_DIR_NAMES = new Set([
+  'dsh-chat-import-workspace',
+])
 
 const HOST_HEADER_WHITELIST = [
   'version',
@@ -15,74 +32,17 @@ const HOST_HEADER_WHITELIST = [
   'agentPreset',
 ] as const
 
-export class CloudHandoffError extends Error {
-  readonly statusCode: number
-  readonly errorCode: string
-  readonly details?: Record<string, unknown>
-
-  constructor(options: {
-    statusCode: number
-    errorCode: string
-    message: string
-    details?: Record<string, unknown>
-  }) {
-    super(options.message)
-    this.name = 'CloudHandoffError'
-    this.statusCode = options.statusCode
-    this.errorCode = options.errorCode
-    if (options.details) {
-      this.details = options.details
-    }
-  }
-}
-
-export function validateSessionId(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed || trimmed === '.' || trimmed === '..' || !VALID_SESSION_ID_RE.test(trimmed)) {
-    throw new CloudHandoffError({
-      statusCode: 400,
-      errorCode: 'invalid_session_id',
-      message: 'sessionId must match [A-Za-z0-9._:@-]{1,128}',
-    })
-  }
-  return trimmed
-}
-
 /**
- * Validates the cloud base URL and builds a strictly zero-token handoff URL.
- * Authentication is performed exclusively by `accounts.svc.plus` SSO cookies.
+ * Returns true for synthetic/non-project working directories (such as DSH chat
+ * import workspaces) that must never be uploaded via workspace file sync.
  */
-export function buildCloudHandoffUrl(cloudBaseUrl: string | null | undefined, sessionId: string): string {
-  const safeId = validateSessionId(sessionId)
-  const raw = (cloudBaseUrl ?? '').trim() || DEFAULT_CLOUD_URL
-  let parsed: URL
-  try {
-    parsed = new URL(raw)
-  } catch {
-    throw new CloudHandoffError({
-      statusCode: 400,
-      errorCode: 'invalid_cloud_url',
-      message: `Invalid cloud handoff URL: ${raw}`,
-    })
-  }
-  const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
-  if (parsed.protocol !== 'https:' && !(isLoopback && parsed.protocol === 'http:' && parsed.port)) {
-    throw new CloudHandoffError({
-      statusCode: 400,
-      errorCode: 'insecure_cloud_url',
-      message: 'Cloud handoff URL must use HTTPS (or loopback HTTP with explicit port)',
-    })
-  }
-  if (parsed.username || parsed.password) {
-    throw new CloudHandoffError({
-      statusCode: 400,
-      errorCode: 'invalid_cloud_url',
-      message: 'Cloud handoff URL must not embed credentials',
-    })
-  }
-  const target = new URL('/', parsed.origin)
-  target.searchParams.set('handoffSession', safeId)
-  return target.toString()
+export function isSyntheticWorkspaceDir(dir: string): boolean {
+  const trimmed = dir.trim()
+  if (!trimmed) return false
+  const leaf = basename(trimmed).toLowerCase()
+  if (SYNTHETIC_WORKSPACE_DIR_NAMES.has(leaf)) return true
+  const segments = trimmed.split(/[\\/]+/).map((s) => s.toLowerCase())
+  return segments.some((seg) => SYNTHETIC_WORKSPACE_DIR_NAMES.has(seg))
 }
 
 /**
@@ -181,6 +141,10 @@ interface SessionPersistenceLike {
 
 interface WorkspaceRegistryLike {
   resolveBySession?(sessionId: string): unknown
+  environments?: {
+    mainDirectory?(envId: string): string | undefined
+    get?(envId: string): unknown
+  }
 }
 
 export function getOptionalHostService<T>(ctx: Context, name: string): T | undefined {
@@ -251,6 +215,38 @@ function extractPreviewFields(obj: Record<string, unknown>): {
   }
 }
 
+function compactNativePreviewContent(raw: unknown): unknown {
+  if (raw === undefined || raw === null) return undefined
+  let text = ''
+  if (typeof raw === 'string') {
+    text = raw
+  } else if (Array.isArray(raw)) {
+    const parts: string[] = []
+    for (const item of raw) {
+      if (typeof item === 'string') {
+        parts.push(item)
+      } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const rec = item as Record<string, unknown>
+        if (typeof rec.text === 'string') {
+          parts.push(rec.text)
+        }
+      }
+      if (parts.join('\n').length >= NATIVE_PREVIEW_MAX_CHARS) break
+    }
+    text = parts.join('\n')
+  } else {
+    try {
+      text = JSON.stringify(sanitizeLosslessJson(raw)) ?? ''
+    } catch {
+      text = ''
+    }
+  }
+  const trimmed = text.trim()
+  if (!trimmed) return undefined
+  if (trimmed.length <= NATIVE_PREVIEW_MAX_CHARS) return trimmed
+  return `${trimmed.slice(0, NATIVE_PREVIEW_MAX_CHARS)}…`
+}
+
 function normalizeRawEvent(raw: unknown, fallbackSeq: number): SyncEventRecord {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const obj = raw as Record<string, unknown>
@@ -280,26 +276,36 @@ function normalizeRawEvent(raw: unknown, fallbackSeq: number): SyncEventRecord {
           ? new Date(obj.timestamp).toISOString()
           : undefined
 
+    // For native DSH events, store the lossless envelope ONCE in __dshNativeEvent
+    // plus a compact preview string in `content` — avoiding 3x payload duplication
+    // of `obj.data` across content, spread payload, and __dshNativeEvent.
+    if (native) {
+      const compactPreview = compactNativePreviewContent(content)
+      return {
+        seq,
+        type,
+        ...(role ? { role } : {}),
+        ...(compactPreview !== undefined ? { content: compactPreview } : {}),
+        payload: {
+          __dshSeq: dshSeq,
+          __dshNativeEvent: sanitizeLosslessJson(obj),
+        },
+        ...(createdAt ? { createdAt } : {}),
+      }
+    }
+
     const basePayload = obj.payload && typeof obj.payload === 'object' && !Array.isArray(obj.payload)
       ? (sanitizeLosslessJson(obj.payload) as Record<string, unknown>)
       : obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)
         ? (sanitizeLosslessJson(obj.data) as Record<string, unknown>)
         : undefined
 
-    const payload = native
-      ? {
-          ...(basePayload ?? {}),
-          __dshSeq: dshSeq,
-          __dshNativeEvent: sanitizeLosslessJson(obj),
-        }
-      : basePayload
-
     return {
       seq,
       type,
       ...(role ? { role } : {}),
       ...(content !== undefined ? { content: sanitizeLosslessJson(content) } : {}),
-      ...(payload ? { payload } : {}),
+      ...(basePayload ? { payload: basePayload } : {}),
       ...(createdAt ? { createdAt } : {}),
     }
   }
@@ -377,8 +383,21 @@ function applyLiveMetadata(
 function resolveWorkspacePath(ctx: Context, sessionId: string, header?: Record<string, unknown>): string | undefined {
   const wsRegistry = getOptionalHostService<WorkspaceRegistryLike>(ctx, 'workspaceRegistry')
   try {
-    const fromRegistry = extractWorkspacePath(wsRegistry?.resolveBySession?.(sessionId))
-    if (fromRegistry) return fromRegistry
+    const resolved = wsRegistry?.resolveBySession?.(sessionId)
+    const direct = extractWorkspacePath(resolved)
+    if (direct) return direct
+    // DSH 0.4.0-rc.1 Workspace resolves its working directory via defaultEnvironmentId.
+    if (resolved && typeof resolved === 'object' && !Array.isArray(resolved)) {
+      const envId = (resolved as Record<string, unknown>).defaultEnvironmentId
+      if (typeof envId === 'string' && envId.trim()) {
+        const fromMainDir = wsRegistry?.environments?.mainDirectory?.(envId.trim())
+        if (typeof fromMainDir === 'string' && fromMainDir.trim()) {
+          return fromMainDir.trim()
+        }
+        const fromEnv = extractWorkspacePath(wsRegistry?.environments?.get?.(envId.trim()))
+        if (fromEnv) return fromEnv
+      }
+    }
   } catch {
     // Ignore optional workspaceRegistry lookup failures.
   }

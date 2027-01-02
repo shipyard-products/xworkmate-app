@@ -569,4 +569,102 @@ describe('applyCloudHandoffRoutes', () => {
 
     dispose()
   })
+
+  it('enforces explicit config edition cloud-web on routes and returns 501 for planned cloud-agent-teams targetMode', async () => {
+    delete process.env.XWORKMATE_RUNTIME_EDITION
+
+    const routes = new Map<string, RouteHandler>()
+    const webServer = {
+      verifyDesktop: vi.fn(async () => true),
+      register: (route: { kind: 'exact'; path: string; handler: RouteHandler }) => {
+        routes.set(route.path, route.handler)
+        return () => routes.delete(route.path)
+      },
+    }
+    const ctx = new Context()
+    const origGet = ctx.get.bind(ctx)
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) =>
+      key === 'webServer' ? webServer : origGet(key as never)
+
+    const account: SvcPlusAccountLike = {
+      getCloudSyncStatus: () => ({
+        enabled: true,
+        edition: 'desktop',
+        tenantId: 'tenant-alpha',
+        bridgeEndpointHost: 'xworkmate-cloud.svc.plus',
+        lastSyncAtMs: null,
+        lastError: null,
+      }),
+      getTenantSessionContext: () => ({
+        authenticated: true,
+        tenantId: 'tenant-alpha',
+        userId: 'user-alpha',
+        role: 'tenant',
+        edition: 'desktop',
+        bridgeServerUrl: 'https://xworkmate-cloud.svc.plus',
+        memoryNamespace: 'tenant:tenant-alpha:user:user-alpha',
+      }),
+      invokeCloudSync: async <T,>() => ({ ok: true } as T),
+    }
+
+    const service = new CloudHandoffService(
+      ctx,
+      { edition: 'cloud-web' },
+      { accountService: account, inMemoryOnly: true },
+    )
+    const dispose = applyCloudHandoffRoutes(ctx, { service })
+
+    // Explicit config edition='cloud-web' rejects desktop-only requests without SSO symbol.
+    const denied = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(
+      makeReq({ method: 'GET', url: '/api/cloud-handoff/status', attachCloudSso: false }),
+      denied.res,
+    )
+    expect(denied.getStatus()).toBe(403)
+
+    // With SSO symbol, status reports cloud-web edition and planned agentTeams capability.
+    const okStatus = makeRes()
+    await routes.get('/api/cloud-handoff/status')!(
+      makeReq({ method: 'GET', url: '/api/cloud-handoff/status', attachCloudSso: true }),
+      okStatus.res,
+    )
+    expect(okStatus.getStatus()).toBe(200)
+    expect(okStatus.getJson()).toMatchObject({
+      ok: true,
+      status: {
+        edition: 'cloud-web',
+        capabilities: {
+          supportedTargetModes: ['cloud-relay'],
+          agentTeams: {
+            status: 'planned',
+            pluginId: '@nanmicoder/dsh-agent-teams',
+          },
+        },
+      },
+    })
+
+    // Requesting targetMode='cloud-agent-teams' returns HTTP 501 target_mode_not_enabled.
+    const notEnabled = makeRes()
+    await routes.get('/api/cloud-handoff/handoff')!(
+      makeReq({
+        method: 'POST',
+        url: '/api/cloud-handoff/handoff',
+        attachCloudSso: true,
+        body: {
+          sessionId: 'sess-teams-1',
+          targetMode: 'cloud-agent-teams',
+          agentTeamContext: { scenarioId: 'sc-ops', teamId: 't-1' },
+        },
+      }),
+      notEnabled.res,
+    )
+    expect(notEnabled.getStatus()).toBe(501)
+    expect(notEnabled.getJson()).toMatchObject({
+      ok: false,
+      errorCode: 'target_mode_not_enabled',
+    })
+
+    dispose()
+    await ctx.fiber.dispose()
+  })
 })

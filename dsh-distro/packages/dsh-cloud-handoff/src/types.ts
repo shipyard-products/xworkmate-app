@@ -2,6 +2,24 @@ export type ExecutionMode = 'local' | 'cloud-relay'
 
 export type RuntimeEdition = 'desktop' | 'cloud-web'
 
+export type EditionSetting = 'auto' | RuntimeEdition
+
+export type HandoffTargetMode = 'cloud-relay' | 'cloud-agent-teams'
+
+export interface HandoffAgentTeamContext {
+  readonly scenarioId?: string
+  readonly teamId?: string
+  readonly roleHint?: string
+}
+
+export interface HandoffCapabilities {
+  readonly supportedTargetModes: readonly HandoffTargetMode[]
+  readonly agentTeams: {
+    readonly status: 'planned' | 'preview' | 'enabled'
+    readonly pluginId: '@nanmicoder/dsh-agent-teams'
+  }
+}
+
 export const DEFAULT_CLOUD_URL = 'https://xworkmate-cloud.svc.plus'
 
 export interface SyncEventRecord {
@@ -17,6 +35,8 @@ export interface HandoffSessionRecord {
   readonly sessionId: string
   readonly title: string
   readonly mode: ExecutionMode
+  readonly targetMode?: HandoffTargetMode
+  readonly agentTeamContext?: HandoffAgentTeamContext
   readonly revision: number
   readonly lastSeq: number
   readonly updatedAt: string
@@ -88,6 +108,8 @@ export interface HandoffPushInput {
   readonly title?: string
   readonly metadata?: Record<string, unknown>
   readonly events?: readonly SyncEventRecord[]
+  readonly targetMode?: HandoffTargetMode
+  readonly agentTeamContext?: HandoffAgentTeamContext
   readonly force?: boolean
   readonly mergeStrategy?: HandoffMergeStrategy
   readonly expectedRevision?: number
@@ -108,6 +130,7 @@ export interface HandoffPushResult {
   readonly mergedFromCloud?: boolean
   readonly materialized?: HandoffMaterializationSummary
   readonly workspaceSync?: HandoffWorkspaceSyncSummary
+  readonly workspaceSyncWarning?: string
   readonly memorySync?: HandoffMemorySyncSummary
   readonly envPreflight?: HandoffEnvPreflightResult
 }
@@ -160,12 +183,14 @@ export interface HandoffStatusPayload {
   readonly cloudBaseUrl: string
   readonly activeRelayCount: number
   readonly sessions: HandoffSessionRecord[]
+  readonly capabilities?: HandoffCapabilities
 }
 
 export interface CloudHandoffConfig {
   readonly defaultCloudUrl: string
   readonly syncWorkspaceOnHandoff: boolean
   readonly syncMemoryOnHandoff: boolean
+  readonly edition: EditionSetting
 }
 
 export interface CloudSyncStatusLike {

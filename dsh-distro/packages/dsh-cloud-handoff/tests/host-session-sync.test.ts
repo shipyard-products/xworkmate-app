@@ -1,9 +1,11 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  buildDesktopHandoffUrl,
   collectLocalSessionSnapshotAsync,
   convertSyncEventsToDshEvents,
   inspectLocalSessionLength,
+  isSyntheticWorkspaceDir,
   materializePulledSession,
   sanitizeLosslessJson,
 } from '../src/index.js'
@@ -364,5 +366,78 @@ describe('host-session-sync & lossless DSH 0.4.0 round-trip', () => {
     expect(res.envelopes[0]?.type).toBe('user/message')
     expect(res.envelopes[1]?.type).toBe('assistant/message')
     expect(res.inputs).toHaveLength(2)
+  })
+
+  it('resolves DSH 0.4.0-rc.1 workspace path via defaultEnvironmentId before header.cwd and eliminates 3x native payload bloat', async () => {
+    const bigText = 'x'.repeat(2000)
+    const nativeEvents = [
+      {
+        type: 'user/message',
+        seq: 0,
+        time: 1_766_934_000_000,
+        surfaceOp: 'append',
+        data: {
+          id: 'u-big',
+          role: 'user',
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: bigText }],
+        },
+      },
+    ]
+
+    const ctx = new Context()
+    const origGet = ctx.get.bind(ctx)
+    ;(ctx as unknown as { get: (key: string) => unknown }).get = (key: string) => {
+      if (key === 'sessions') {
+        return {
+          get: (id: string) =>
+            id === 'sess-env-01'
+              ? {
+                  id,
+                  header: { cwd: '/Users/dev/.dsh/dsh-chat-import-workspace' },
+                  readEvents: async () => nativeEvents,
+                }
+              : undefined,
+        }
+      }
+      if (key === 'workspaceRegistry') {
+        return {
+          resolveBySession: (id: string) =>
+            id === 'sess-env-01' ? { id: 'ws-1', defaultEnvironmentId: 'env-main-1' } : undefined,
+          environments: {
+            mainDirectory: (envId: string) => (envId === 'env-main-1' ? '/Users/dev/real-project' : undefined),
+          },
+        }
+      }
+      return origGet(key as never)
+    }
+
+    const snap = await collectLocalSessionSnapshotAsync(ctx, 'sess-env-01')
+    expect(snap.workspacePath).toBe('/Users/dev/real-project')
+
+    const ev = snap.events[0]!
+    // Payload holds ONLY __dshSeq + __dshNativeEvent (no duplicate spread of obj.data keys).
+    expect(Object.keys(ev.payload ?? {}).sort()).toEqual(['__dshNativeEvent', '__dshSeq'])
+    // Content preview is compactly capped instead of duplicating multi-KB native payloads.
+    expect(typeof ev.content).toBe('string')
+    expect((ev.content as string).length).toBeLessThanOrEqual(520)
+    // Lossless native event still carries the entire 2000-char text.
+    const restored = convertSyncEventsToDshEvents(snap.events, 0)
+    expect(restored.envelopes[0]).toEqual(nativeEvents[0])
+
+    expect(isSyntheticWorkspaceDir('/Users/dev/.dsh/dsh-chat-import-workspace')).toBe(true)
+    expect(isSyntheticWorkspaceDir('/Users/dev/real-project')).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it('buildDesktopHandoffUrl generates strictly zero-token xworkmate://handoff URIs and rejects invalid IDs', () => {
+    expect(buildDesktopHandoffUrl('sess_01:abc-9')).toBe('xworkmate://handoff?handoffSession=sess_01%3Aabc-9')
+    expect(buildDesktopHandoffUrl('import-08bb6622-0001')).toBe('xworkmate://handoff?handoffSession=import-08bb6622-0001')
+    expect(buildDesktopHandoffUrl('sess-1')).not.toContain('token')
+
+    expect(() => buildDesktopHandoffUrl('')).toThrow()
+    expect(() => buildDesktopHandoffUrl('..')).toThrow()
+    expect(() => buildDesktopHandoffUrl('sess-1&token=evil')).toThrow()
+    expect(() => buildDesktopHandoffUrl('sess/slash')).toThrow()
   })
 })

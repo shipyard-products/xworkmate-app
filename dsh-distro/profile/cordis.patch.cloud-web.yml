@@ -9,3 +9,7 @@
 
 - id: cua-runtime
   disabled: true
+
+- id: cloud-handoff
+  config:
+    edition: 'cloud-web'

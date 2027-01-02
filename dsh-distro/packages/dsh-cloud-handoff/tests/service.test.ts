@@ -832,4 +832,150 @@ describe('CloudHandoffService', () => {
     expect(merged.record.lastSeq).toBe(3)
     await ctx.fiber.dispose()
   })
+
+  it('resolves runtime edition with strict precedence: config > env > account > desktop', async () => {
+    const originalEnv = process.env.XWORKMATE_RUNTIME_EDITION
+    const contexts: Context[] = []
+    const nextCtx = () => {
+      const c = new Context()
+      contexts.push(c)
+      return c
+    }
+    try {
+      const { account: cloudAccount } = createMockAccount({ edition: 'cloud-web' })
+      const { account: desktopAccount } = createMockAccount({ edition: 'desktop' })
+
+      // 1) Explicit config overrides env and account.
+      process.env.XWORKMATE_RUNTIME_EDITION = 'desktop'
+      const cfgCloud = new CloudHandoffService(nextCtx(), { edition: 'cloud-web' }, { accountService: desktopAccount, inMemoryOnly: true })
+      expect(cfgCloud.getEffectiveEdition()).toBe('cloud-web')
+      expect((await cfgCloud.getStatus()).edition).toBe('cloud-web')
+
+      process.env.XWORKMATE_RUNTIME_EDITION = 'cloud-web'
+      const cfgDesktop = new CloudHandoffService(nextCtx(), { edition: 'desktop' }, { accountService: cloudAccount, inMemoryOnly: true })
+      expect(cfgDesktop.getEffectiveEdition()).toBe('desktop')
+
+      // 2) Auto config defers to XWORKMATE_RUNTIME_EDITION over account.
+      const autoEnv = new CloudHandoffService(nextCtx(), { edition: 'auto' }, { accountService: desktopAccount, inMemoryOnly: true })
+      expect(autoEnv.getEffectiveEdition()).toBe('cloud-web')
+
+      // 3) Unset env defers to svcplusAccount.edition.
+      delete process.env.XWORKMATE_RUNTIME_EDITION
+      const autoAcct = new CloudHandoffService(nextCtx(), {}, { accountService: cloudAccount, inMemoryOnly: true })
+      expect(autoAcct.getEffectiveEdition()).toBe('cloud-web')
+
+      // 4) No account defaults to desktop.
+      const fallbackSvc = new CloudHandoffService(nextCtx(), {}, { inMemoryOnly: true })
+      expect(fallbackSvc.getEffectiveEdition()).toBe('desktop')
+    } finally {
+      for (const c of contexts) {
+        await c.fiber.dispose()
+      }
+      if (originalEnv === undefined) delete process.env.XWORKMATE_RUNTIME_EDITION
+      else process.env.XWORKMATE_RUNTIME_EDITION = originalEnv
+    }
+  })
+
+  it('skips synthetic dsh-chat-import-workspace dirs and treats pushWorkspaceToCloud errors as non-fatal workspaceSyncWarning', async () => {
+    const secretToken = 'bridge_tok_super_secret_ws'
+    const ctx1 = new Context()
+    const { account, invokeSpy } = createMockAccount({
+      secrets: [secretToken],
+      invokeCloudSync: async <T,>(method: string, _params?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<T> => {
+        if (method === 'xworkmate.sync.session.push') {
+          expect(opts?.timeoutMs).toBe(30_000)
+          return {
+            ok: true,
+            tenantId: 'tenant-alpha',
+            sessionId: 'import-08bb6622-0001',
+            revision: 1,
+            lastSeq: 1,
+            updatedAt: '2026-12-31T07:00:00Z',
+          } as T
+        }
+        throw new Error(`Unexpected RPC: ${method}`)
+      },
+    })
+
+    const workspaceSync: WorkspaceSyncAdapter = {
+      pushWorkspaceToCloud: vi.fn(async () => {
+        throw new Error(`ENOENT while syncing ${secretToken}`)
+      }),
+      pullWorkspaceFromCloud: vi.fn(),
+    }
+
+    const svc = new CloudHandoffService(ctx1, {}, { accountService: account, workspaceSync, inMemoryOnly: true })
+
+    // 1) Synthetic dsh-chat-import-workspace skips pushWorkspaceToCloud entirely.
+    const syntheticRes = await svc.handoffToCloud({
+      sessionId: 'import-08bb6622-0001',
+      events: [{ seq: 1, type: 'message', role: 'user', content: 'imported chat' }],
+      workspaceDir: '/Users/dev/.dsh/dsh-chat-import-workspace',
+      includeMemory: false,
+      skipEnvPreflight: true,
+    })
+    expect(syntheticRes.ok).toBe(true)
+    expect(syntheticRes.record.revision).toBe(1)
+    expect(syntheticRes.workspaceSync).toBeUndefined()
+    expect(syntheticRes.workspaceSyncWarning).toContain('synthetic directory')
+    expect(workspaceSync.pushWorkspaceToCloud).not.toHaveBeenCalled()
+    expect(svc.getSessionRecord('import-08bb6622-0001')?.revision).toBe(1)
+
+    // 2) Real project workspace error is caught, redacted, and NEVER fails session push.
+    const failedWsRes = await svc.handoffToCloud({
+      sessionId: 'import-08bb6622-0001',
+      events: [{ seq: 1, type: 'message', role: 'user', content: 'imported chat' }],
+      workspaceDir: '/Users/dev/project-alpha',
+      includeMemory: false,
+      skipEnvPreflight: true,
+    })
+    expect(failedWsRes.ok).toBe(true)
+    expect(workspaceSync.pushWorkspaceToCloud).toHaveBeenCalledTimes(1)
+    expect(failedWsRes.workspaceSync).toBeUndefined()
+    expect(failedWsRes.workspaceSyncWarning).toContain('[REDACTED]')
+    expect(failedWsRes.workspaceSyncWarning).not.toContain(secretToken)
+    expect(invokeSpy).toHaveBeenCalledTimes(2)
+    await ctx1.fiber.dispose()
+  })
+
+  it('exposes planned agentTeams capabilities and rejects cloud-agent-teams targetMode with 501', async () => {
+    const ctx = new Context()
+    const { account, invokeSpy } = createMockAccount()
+    const svc = new CloudHandoffService(ctx, {}, { accountService: account, inMemoryOnly: true })
+
+    const status = await svc.getStatus()
+    expect(status.capabilities).toEqual({
+      supportedTargetModes: ['cloud-relay'],
+      agentTeams: {
+        status: 'planned',
+        pluginId: '@nanmicoder/dsh-agent-teams',
+      },
+    })
+
+    await expect(
+      svc.handoffToCloud({
+        sessionId: 'sess-team-1',
+        targetMode: 'cloud-agent-teams',
+        agentTeamContext: { scenarioId: 'sc-1', teamId: 'team-ops', roleHint: 'lead' },
+      }),
+    ).rejects.toMatchObject({
+      name: 'CloudHandoffError',
+      statusCode: 501,
+      errorCode: 'target_mode_not_enabled',
+    })
+
+    await expect(
+      svc.handoffToCloud({
+        sessionId: 'sess-team-1',
+        targetMode: 'invalid-mode' as never,
+      }),
+    ).rejects.toMatchObject({
+      name: 'CloudHandoffError',
+      statusCode: 400,
+      errorCode: 'invalid_target_mode',
+    })
+
+    expect(invokeSpy).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
 })

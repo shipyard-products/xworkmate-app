@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { type Context, Service } from '@deepseek-ai/cordis'
@@ -6,6 +6,7 @@ import {
   CloudHandoffError,
   buildCloudHandoffUrl,
   collectLocalSessionSnapshotAsync,
+  isSyntheticWorkspaceDir,
   validateSessionId,
 } from './session-collector.js'
 import {
@@ -16,7 +17,10 @@ import { runHandoffEnvPreflight, type EnvSyncPreflightLike } from './env-preflig
 import {
   DEFAULT_CLOUD_URL,
   type CloudHandoffConfig,
+  type EditionSetting,
   type ExecutionMode,
+  type HandoffAgentTeamContext,
+  type HandoffCapabilities,
   type HandoffCloudSessionSummary,
   type HandoffMaterializationSummary,
   type HandoffMemorySyncSummary,
@@ -29,6 +33,7 @@ import {
   type HandoffRelayTurnResult,
   type HandoffSessionRecord,
   type HandoffStatusPayload,
+  type HandoffTargetMode,
   type HandoffWorkspacePullSummary,
   type HandoffWorkspaceSyncSummary,
   type RuntimeEdition,
@@ -40,6 +45,15 @@ export type { EnvSyncPreflightLike }
 
 const STATE_SCHEMA_VERSION = 1
 const DEFAULT_ENV_PREFLIGHT_TIMEOUT_MS = 2_500
+const SESSION_SYNC_TIMEOUT_MS = 30_000
+
+export const DEFAULT_HANDOFF_CAPABILITIES: HandoffCapabilities = {
+  supportedTargetModes: ['cloud-relay'],
+  agentTeams: {
+    status: 'planned',
+    pluginId: '@nanmicoder/dsh-agent-teams',
+  },
+}
 
 interface PersistedStateFile {
   readonly v: number
@@ -162,9 +176,32 @@ function defaultStateFilePath(): string {
   return join(dshHome, 'cloud-handoff', 'state.json')
 }
 
-function resolveRuntimeEdition(env: Readonly<Record<string, string | undefined>> = process.env): RuntimeEdition {
+function normalizeEditionSetting(raw: unknown): EditionSetting {
+  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+  if (normalized === 'desktop' || normalized === 'cloud-web') return normalized
+  return 'auto'
+}
+
+function resolveEnvRuntimeEdition(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): RuntimeEdition | undefined {
   const raw = (env.XWORKMATE_RUNTIME_EDITION ?? '').trim().toLowerCase()
-  return raw === 'cloud-web' ? 'cloud-web' : 'desktop'
+  if (raw === 'cloud-web' || raw === 'desktop') return raw
+  return undefined
+}
+
+function sanitizeAgentTeamContext(raw: unknown): HandoffAgentTeamContext | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const rec = raw as Record<string, unknown>
+  const scenarioId = typeof rec.scenarioId === 'string' && rec.scenarioId.trim() ? rec.scenarioId.trim() : undefined
+  const teamId = typeof rec.teamId === 'string' && rec.teamId.trim() ? rec.teamId.trim() : undefined
+  const roleHint = typeof rec.roleHint === 'string' && rec.roleHint.trim() ? rec.roleHint.trim() : undefined
+  if (!scenarioId && !teamId && !roleHint) return undefined
+  return {
+    ...(scenarioId ? { scenarioId } : {}),
+    ...(teamId ? { teamId } : {}),
+    ...(roleHint ? { roleHint } : {}),
+  }
 }
 
 export function resolveAccountService(ctx: Context): SvcPlusAccountLike | undefined {
@@ -283,6 +320,7 @@ export class CloudHandoffService extends Service {
       defaultCloudUrl: (config.defaultCloudUrl ?? '').trim() || DEFAULT_CLOUD_URL,
       syncWorkspaceOnHandoff: config.syncWorkspaceOnHandoff !== false,
       syncMemoryOnHandoff: config.syncMemoryOnHandoff !== false,
+      edition: normalizeEditionSetting(config.edition),
     }
     this.#explicitAccount = deps.accountService
     this.#explicitWorkspaceSync = deps.workspaceSync
@@ -338,8 +376,31 @@ export class CloudHandoffService extends Service {
     return redactText(message, this.getKnownSecretsForRedaction(extraSecrets))
   }
 
+  /**
+   * Resolves effective runtime edition with strict precedence:
+   * explicit plugin config (`desktop` | `cloud-web`) -> `XWORKMATE_RUNTIME_EDITION` -> `svcplusAccount.edition` -> `'desktop'`.
+   */
+  getEffectiveEdition(options?: HandoffCallOptions): RuntimeEdition {
+    if (this.#config.edition === 'desktop' || this.#config.edition === 'cloud-web') {
+      return this.#config.edition
+    }
+    const envEdition = resolveEnvRuntimeEdition()
+    if (envEdition) {
+      return envEdition
+    }
+    const accountEdition = this.#getOptionalAccount(options)?.getCloudSyncStatus()?.edition
+    if (accountEdition === 'cloud-web' || accountEdition === 'desktop') {
+      return accountEdition
+    }
+    return 'desktop'
+  }
+
+  getCapabilities(): HandoffCapabilities {
+    return DEFAULT_HANDOFF_CAPABILITIES
+  }
+
   async ensureLoaded(options?: HandoffCallOptions): Promise<void> {
-    if (options?.userScopeKey?.trim() || resolveRuntimeEdition() === 'cloud-web') {
+    if (options?.userScopeKey?.trim() || this.getEffectiveEdition(options) === 'cloud-web') {
       return
     }
     if (this.#loaded) return
@@ -363,7 +424,7 @@ export class CloudHandoffService extends Service {
   }
 
   async #persist(options?: HandoffCallOptions): Promise<void> {
-    if (this.#inMemoryOnly || options?.userScopeKey?.trim() || resolveRuntimeEdition() === 'cloud-web') {
+    if (this.#inMemoryOnly || options?.userScopeKey?.trim() || this.getEffectiveEdition(options) === 'cloud-web') {
       return
     }
     const payload: PersistedStateFile = {
@@ -381,7 +442,7 @@ export class CloudHandoffService extends Service {
     await this.ensureLoaded(options)
     const account = this.#getOptionalAccount(options)
     const syncStatus = account?.getCloudSyncStatus()
-    const edition = syncStatus?.edition ?? resolveRuntimeEdition()
+    const edition = this.getEffectiveEdition(options)
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
     const sessionMap = this.#getSessionMap(options)
     const sessions = [...sessionMap.values()].sort((a, b) => b.lastSyncedAtMs - a.lastSyncedAtMs)
@@ -395,6 +456,7 @@ export class CloudHandoffService extends Service {
       cloudBaseUrl,
       activeRelayCount,
       sessions,
+      capabilities: this.getCapabilities(),
     }
   }
 
@@ -440,6 +502,24 @@ export class CloudHandoffService extends Service {
   }
 
   async handoffToCloud(input: HandoffPushInput, options?: HandoffCallOptions): Promise<HandoffPushResult> {
+    const rawTargetMode = input.targetMode ?? 'cloud-relay'
+    if (rawTargetMode !== 'cloud-relay' && rawTargetMode !== 'cloud-agent-teams') {
+      throw new CloudHandoffError({
+        statusCode: 400,
+        errorCode: 'invalid_target_mode',
+        message: 'targetMode must be "cloud-relay" or "cloud-agent-teams"',
+      })
+    }
+    const targetMode: HandoffTargetMode = rawTargetMode
+    if (targetMode === 'cloud-agent-teams' && this.getCapabilities().agentTeams.status !== 'enabled') {
+      throw new CloudHandoffError({
+        statusCode: 501,
+        errorCode: 'target_mode_not_enabled',
+        message: `Target mode "${targetMode}" is planned and not enabled yet (${this.getCapabilities().agentTeams.pluginId})`,
+      })
+    }
+    const agentTeamContext = sanitizeAgentTeamContext(input.agentTeamContext)
+
     await this.ensureLoaded(options)
     const account = this.#getAccount(options)
     const sessionMap = this.#getSessionMap(options)
@@ -461,7 +541,7 @@ export class CloudHandoffService extends Service {
     const existing = sessionMap.get(snapshot.sessionId)
     const nowMs = this.#now()
     const nowIso = new Date(nowMs).toISOString()
-    const edition = status.edition ?? resolveRuntimeEdition()
+    const edition = this.getEffectiveEdition(options)
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
     const cloudUrl = buildCloudHandoffUrl(cloudBaseUrl, snapshot.sessionId)
     const mergeStrategy: HandoffMergeStrategy = input.force ? 'force' : (input.mergeStrategy ?? 'fail')
@@ -484,6 +564,8 @@ export class CloudHandoffService extends Service {
         metadata: {
           ...snapshot.metadata,
           executionMode: 'cloud-relay',
+          targetMode,
+          ...(agentTeamContext ? { agentTeamContext } : {}),
           handoffSource: edition,
           handoffAt: nowIso,
         },
@@ -508,16 +590,21 @@ export class CloudHandoffService extends Service {
       pushed = await account.invokeCloudSync<BridgePushSessionResponse>(
         'xworkmate.sync.session.push',
         buildPushParams(initialExpectedRev),
+        { timeoutMs: SESSION_SYNC_TIMEOUT_MS },
       )
     } catch (error) {
       const normalized = normalizeBridgeError(error)
       if (normalized.statusCode === 409 && normalized.errorCode === 'sync_conflict' && mergeStrategy === 'pull-and-push') {
         let pulledRemote: BridgePullSessionResponse
         try {
-          pulledRemote = await account.invokeCloudSync<BridgePullSessionResponse>('xworkmate.sync.session.pull', {
-            sessionId: snapshot.sessionId,
-            afterSeq: 0,
-          })
+          pulledRemote = await account.invokeCloudSync<BridgePullSessionResponse>(
+            'xworkmate.sync.session.pull',
+            {
+              sessionId: snapshot.sessionId,
+              afterSeq: 0,
+            },
+            { timeoutMs: SESSION_SYNC_TIMEOUT_MS },
+          )
         } catch (pullErr) {
           throw normalizeBridgeError(pullErr)
         }
@@ -565,6 +652,7 @@ export class CloudHandoffService extends Service {
           pushed = await account.invokeCloudSync<BridgePushSessionResponse>(
             'xworkmate.sync.session.push',
             buildPushParams(remoteRevision),
+            { timeoutMs: SESSION_SYNC_TIMEOUT_MS },
           )
           mergedFromCloud = true
         } catch (retryErr) {
@@ -582,37 +670,67 @@ export class CloudHandoffService extends Service {
     let workspaceRevision = existing?.workspaceRevision
     let workspaceId = input.workspaceId ?? existing?.workspaceId
     let workspaceSyncSummary: HandoffWorkspaceSyncSummary | undefined
+    let workspaceSyncWarning: string | undefined
     const shouldSyncWorkspace = input.includeWorkspace ?? this.#config.syncWorkspaceOnHandoff
     const targetWorkspaceDir = (input.workspaceDir ?? snapshot.workspacePath ?? '').trim()
     if (shouldSyncWorkspace) {
       const wsId = (workspaceId ?? `ws-${snapshot.sessionId}`).trim()
       if (targetWorkspaceDir) {
-        const adapter = this.#explicitWorkspaceSync ?? await loadDefaultWorkspaceSync()
-        if (adapter) {
-          workspaceSyncSummary = await adapter.pushWorkspaceToCloud(buildAdapterCtx(this.ctx, account), {
-            workspaceId: wsId,
-            localDir: targetWorkspaceDir,
-          })
-          workspaceId = workspaceSyncSummary.workspaceId || wsId
-          workspaceRevision = workspaceSyncSummary.revision
+        if (isSyntheticWorkspaceDir(targetWorkspaceDir)) {
+          workspaceSyncWarning = `Skipped workspace file sync for synthetic directory (${targetWorkspaceDir})`
+        } else {
+          let dirExists = true
+          // Only probe the host filesystem when using the real workspace sync adapter
+          // (injected test adapters intentionally pass virtual paths like /tmp/fake-workspace).
+          if (!this.#explicitWorkspaceSync) {
+            try {
+              const info = await stat(targetWorkspaceDir)
+              dirExists = info.isDirectory()
+            } catch {
+              dirExists = false
+            }
+          }
+          if (!dirExists) {
+            workspaceSyncWarning = 'Skipped workspace file sync because the local workspace directory does not exist'
+          } else {
+            const adapter = this.#explicitWorkspaceSync ?? await loadDefaultWorkspaceSync()
+            if (adapter) {
+              try {
+                workspaceSyncSummary = await adapter.pushWorkspaceToCloud(buildAdapterCtx(this.ctx, account), {
+                  workspaceId: wsId,
+                  localDir: targetWorkspaceDir,
+                })
+                workspaceId = workspaceSyncSummary.workspaceId || wsId
+                workspaceRevision = workspaceSyncSummary.revision
+              } catch (wsErr) {
+                const rawMsg = wsErr instanceof Error ? wsErr.message : String(wsErr)
+                workspaceSyncWarning = `Workspace file sync skipped: ${this.redactMessage(rawMsg)}`
+              }
+            }
+          }
         }
       } else if (Array.isArray(input.workspaceFiles) && input.workspaceFiles.length > 0) {
-        const wsRes = await account.invokeCloudSync<BridgeRevisionResponse>(
-          'xworkmate.sync.workspace.manifest.push',
-          {
+        try {
+          const wsRes = await account.invokeCloudSync<BridgeRevisionResponse>(
+            'xworkmate.sync.workspace.manifest.push',
+            {
+              workspaceId: wsId,
+              files: input.workspaceFiles,
+              metadata: { sourceEdition: edition, sessionId: snapshot.sessionId },
+            },
+          )
+          workspaceId = wsId
+          if (typeof wsRes.revision === 'number') workspaceRevision = wsRes.revision
+          workspaceSyncSummary = {
             workspaceId: wsId,
-            files: input.workspaceFiles,
-            metadata: { sourceEdition: edition, sessionId: snapshot.sessionId },
-          },
-        )
-        workspaceId = wsId
-        if (typeof wsRes.revision === 'number') workspaceRevision = wsRes.revision
-        workspaceSyncSummary = {
-          workspaceId: wsId,
-          revision: workspaceRevision ?? 1,
-          uploaded: [],
-          unchanged: [],
-          skipped: [],
+            revision: workspaceRevision ?? 1,
+            uploaded: [],
+            unchanged: [],
+            skipped: [],
+          }
+        } catch (wsErr) {
+          const rawMsg = wsErr instanceof Error ? wsErr.message : String(wsErr)
+          workspaceSyncWarning = `Workspace manifest sync skipped: ${this.redactMessage(rawMsg)}`
         }
       }
     }
@@ -654,6 +772,8 @@ export class CloudHandoffService extends Service {
       sessionId: snapshot.sessionId,
       title: snapshot.title,
       mode: 'cloud-relay',
+      targetMode,
+      ...(agentTeamContext ? { agentTeamContext } : {}),
       revision,
       lastSeq,
       updatedAt,
@@ -676,6 +796,7 @@ export class CloudHandoffService extends Service {
       ...(mergedFromCloud ? { mergedFromCloud: true } : {}),
       ...(materialized ? { materialized } : {}),
       ...(workspaceSyncSummary ? { workspaceSync: workspaceSyncSummary } : {}),
+      ...(workspaceSyncWarning ? { workspaceSyncWarning } : {}),
       ...(memorySyncSummary ? { memorySync: memorySyncSummary } : {}),
       ...(envPreflight ? { envPreflight } : {}),
     }
@@ -717,10 +838,14 @@ export class CloudHandoffService extends Service {
 
     let pulled: BridgePullSessionResponse
     try {
-      pulled = await account.invokeCloudSync<BridgePullSessionResponse>('xworkmate.sync.session.pull', {
-        sessionId,
-        afterSeq,
-      })
+      pulled = await account.invokeCloudSync<BridgePullSessionResponse>(
+        'xworkmate.sync.session.pull',
+        {
+          sessionId,
+          afterSeq,
+        },
+        { timeoutMs: SESSION_SYNC_TIMEOUT_MS },
+      )
     } catch (error) {
       throw normalizeBridgeError(error)
     }
@@ -728,17 +853,21 @@ export class CloudHandoffService extends Service {
     // If bridge reports a truncated incremental range, retry once from seq 0.
     if (pulled.truncated && afterSeq > 0) {
       try {
-        pulled = await account.invokeCloudSync<BridgePullSessionResponse>('xworkmate.sync.session.pull', {
-          sessionId,
-          afterSeq: 0,
-        })
+        pulled = await account.invokeCloudSync<BridgePullSessionResponse>(
+          'xworkmate.sync.session.pull',
+          {
+            sessionId,
+            afterSeq: 0,
+          },
+          { timeoutMs: SESSION_SYNC_TIMEOUT_MS },
+        )
       } catch (error) {
         throw normalizeBridgeError(error)
       }
     }
 
     const nowMs = this.#now()
-    const edition = status.edition ?? resolveRuntimeEdition()
+    const edition = this.getEffectiveEdition(options)
     const cloudBaseUrl = this.#resolveCloudBaseUrl(account)
     const cloudUrl = buildCloudHandoffUrl(cloudBaseUrl, sessionId)
     const revision = typeof pulled.revision === 'number' ? pulled.revision : (existing?.revision ?? 0)
@@ -854,7 +983,7 @@ export class CloudHandoffService extends Service {
     const nextSeq = prevLastSeq + 1
     const nowMs = this.#now()
     const nowIso = new Date(nowMs).toISOString()
-    const edition = status.edition ?? resolveRuntimeEdition()
+    const edition = this.getEffectiveEdition(options)
 
     const appended: SyncEventRecord = {
       seq: nextSeq,

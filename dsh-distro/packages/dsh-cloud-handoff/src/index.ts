@@ -10,6 +10,11 @@ export const Config = Schema.object({
   defaultCloudUrl: Schema.string().default(DEFAULT_CLOUD_URL),
   syncWorkspaceOnHandoff: Schema.boolean().default(true),
   syncMemoryOnHandoff: Schema.boolean().default(true),
+  edition: Schema.union([
+    Schema.const('auto' as const),
+    Schema.const('desktop' as const),
+    Schema.const('cloud-web' as const),
+  ]).default('auto'),
 })
 
 export function apply(ctx: Context, config: Partial<CloudHandoffConfig> = {}): void {
@@ -43,7 +48,12 @@ export function apply(ctx: Context, config: Partial<CloudHandoffConfig> = {}): v
   }
 }
 
-export { CloudHandoffService, resolveAccountService, type HandoffCallOptions } from './service.js'
+export {
+  CloudHandoffService,
+  DEFAULT_HANDOFF_CAPABILITIES,
+  resolveAccountService,
+  type HandoffCallOptions,
+} from './service.js'
 export { applyCloudHandoffRoutes } from './routes.js'
 export {
   createCloudWebAccountResolver,
@@ -55,8 +65,10 @@ export {
 export {
   CloudHandoffError,
   buildCloudHandoffUrl,
+  buildDesktopHandoffUrl,
   collectLocalSessionSnapshot,
   collectLocalSessionSnapshotAsync,
+  isSyntheticWorkspaceDir,
   sanitizeDshHeader,
   sanitizeLosslessJson,
   validateSessionId,
