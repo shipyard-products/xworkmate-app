@@ -11,7 +11,7 @@
 %global _build_id_links none
 
 Name:           xworkmate
-Version:        1.2.10
+Version:        1.2.11
 Release:        1%{?dist}
 Summary:        XWorkmate Linux desktop shell with GNOME/KDE proxy and tunnel integration
 License:        Apache-2.0
@@ -70,6 +70,8 @@ gtk-update-icon-cache -q %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 %{_datadir}/%{name}
 
 %changelog
+* Sat Jan 02 2027 Shipyard Products <dev@svc.plus> - 1.2.11-1
+- Fix isolated workspace model/provider inheritance (dynamic main profile resolution, cloud provider auto-mount, Cloud-Web hostMainHome separation & DSH_LITELLM_KEY allowlist), add dual-edition Desktop/Cloud-Web Cloud Handoff defaults & xworkmate://handoff deep link, and fix bidirectional session sync.
 * Thu Dec 31 2026 Shipyard Products <dev@svc.plus> - 1.2.10-1
 - Add 17-plugin awesome-dsh-plugin ecosystem catalog, wire dsh-xworkmate-account into isolated workspaces, replace inverted sidebar language toggle with segmented 中文 | EN control, and localize first-party Cloud-Web plugins.
 * Wed Dec 30 2026 Shipyard Products <dev@svc.plus> - 1.2.9-1

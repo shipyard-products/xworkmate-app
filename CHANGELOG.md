@@ -12,6 +12,26 @@
   Main, tag, and manual release lanes require the Vault-backed upload keystore;
   pull request verification builds retain an explicit debug-signing fallback.
 
+## 1.2.11 (1.2.11+16) — 2027-01-02
+
+发版分支：`main` · Tag：`v1.2.11` · `pubspec.yaml`: `1.2.11+16` · 开源协议：`Apache-2.0 AND LicenseRef-MITNC-1.0`（上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
+
+### Fixes
+
+- **修复隔离工作空间无法继承用户模型与云端 Provider 配置（`#404`）**：
+  - `dsh-distro/dist/host.mjs` 导出 `DSH_PROFILE`；`dsh-isolated-workspaces/lib/paths.js` 新增 `resolveMainProfileName` / `resolveMainProfileDir`（优先解析 `xworkmate-distro`），清除 20+ 文件中硬编码的 `profiles/desktop`。
+  - 修复 `models.allowed: []`（不限制）被误判为空列表的问题，自动继承主端脱敏后的 `llm-pi-ai` provider、`agent-default-model`、`subagent-model-selection-settings` 与 `llm-deepseek`，并对既有 `mainProfileFingerprint: "missing"` 的子空间自动自愈；默认工作空间改为 `custom` 模式以继承用户模型。
+  - 按发行版边界自动挂载主端已启用的桌面云模型插件（`dsh-aistudio-cloud-provider`、`dsh-nvidia-cloud-provider`、`dsh-ollama-cloud-provider`）并脱敏同步安全配置（不含任何明文密钥）。
+  - **Cloud-Web 多租户安全加固**：分离只读宿主 `hostMainHome` 与租户私有 `<tenant>/.dsh-home`，仅按最小权限白名单透传 `DSH_LITELLM_KEY`；移除子空间 `dsh-litellm-panel` 自动挂载并在 `/space-proxy/` 对非管理员访问 `/litellm-panel*` 返回 `403`。
+- **修复 Cloud Handoff 双向原位同步与桌面端导入会话推送失败（`#402`、`#403`）**：支持双向原位同步不产生重复会话；跳过 `dsh-chat-import-workspace` 等合成目录的工作区文件推送并将工作区同步异常降级为非致命 `workspaceSyncWarning`；去除 3× 重复事件载荷膨胀并放宽同步 RPC 超时至 `30s`；共享 `HandoffStore.lastError` 展示真实错误与 `409` 冲突处理。
+
+### Highlights
+
+- **Cloud Handoff 双端独立默认配置预设与原生 `xworkmate://handoff` 深链（`#403`）**：
+  - 新增 `CLOUD_HANDOFF_EDITION_DEFAULTS`，在 `dsh-distro/profile/cordis.patch.yml`（Desktop：`defaultMode: 'push'`、`syncWorkspaceOnHandoff: true`、`syncMemoryOnHandoff: true`、`allowPushToCloud: true`、`allowOpenInLocalApp: false`）与 `dsh-distro/profile/cordis.patch.cloud-web.yml`（Cloud-Web：`defaultMode: 'pull'`、`syncWorkspaceOnHandoff: false`、`syncMemoryOnHandoff: false`、`allowPushToCloud: false`、`allowOpenInLocalApp: true`、`desktopAppScheme: 'xworkmate://handoff'`）分别显式声明；服务端在 Cloud-Web 拦截推送返回 `403 push_disabled_on_edition`。
+  - 新增零 Token 协议链接 `xworkmate://handoff?handoffSession=<id>`（严格正则校验、拒绝任何凭据参数及非回环跳转），接入 macOS（`Info.plist` + `AppDelegate.swift`）、Linux（`xworkmate.desktop`）、Windows（`main.wxs`）及 Flutter 冷/热启动路由；浏览器端提供未拉起时的降级提示与复制按钮。
+  - 预留 `HandoffTargetMode = 'cloud-relay' | 'cloud-agent-teams'`、`capabilities.agentTeams`（`status: 'planned'`）及 `501 target_mode_not_enabled` 保护。
+
 ## 1.2.10 (1.2.10+15) — 2026-12-31
 
 发版分支：`main` · Tag：`v1.2.10` · `pubspec.yaml`: `1.2.10+15` · 开源协议：`Apache-2.0 AND LicenseRef-MITNC-1.0`（上游内核 `DSH 0.4.0-rc.1` 原有协议不变）
