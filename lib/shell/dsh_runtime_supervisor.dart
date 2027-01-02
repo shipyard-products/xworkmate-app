@@ -220,13 +220,11 @@ typedef ClearLoopbackCookiesFn = Future<void> Function();
 /// Configuration for [DshRuntimeSupervisor].
 class DshRuntimeConfig {
   const DshRuntimeConfig({
-    this.isMobilePlatform,
     this.isDebugMode = kDebugMode,
     this.devRuntimeDir,
     this.bundledRuntimeDir,
     this.userHomeDir,
     this.nodeExecutable,
-    this.remoteEndpointUri,
     this.healthPath = '/healthz',
     this.startupTimeout = const Duration(seconds: 20),
     this.healthPollInterval = const Duration(milliseconds: 150),
@@ -243,7 +241,6 @@ class DshRuntimeConfig {
     this.maxCrashesInWindow = 2,
   });
 
-  final bool? isMobilePlatform;
   final bool isDebugMode;
 
   /// Explicit dev runtime path (or `XWORKMATE_DSH_DEV_DIR` when [isDebugMode] is true).
@@ -257,9 +254,6 @@ class DshRuntimeConfig {
 
   /// Override for Node executable path.
   final String? nodeExecutable;
-
-  /// Explicit remote HTTPS endpoint used when running on mobile platforms.
-  final Uri? remoteEndpointUri;
 
   final String healthPath;
   final Duration startupTimeout;
@@ -275,9 +269,6 @@ class DshRuntimeConfig {
   final ClearLoopbackCookiesFn? clearLoopbackCookiesFn;
   final Duration crashWindow;
   final int maxCrashesInWindow;
-
-  bool get effectiveIsMobile =>
-      isMobilePlatform ?? (Platform.isIOS || Platform.isAndroid);
 }
 
 /// Parsed metadata from bundled `runtime-meta.json` if present.
@@ -339,8 +330,7 @@ String joinPath(String base, String child, [String? third, String? fourth]) {
   return result;
 }
 
-/// Manages the local DSH Node host lifecycle on desktop and remote HTTPS
-/// endpoint validation on mobile.
+/// Manages the local DSH Node host lifecycle on desktop.
 class DshRuntimeSupervisor extends ChangeNotifier {
   DshRuntimeSupervisor({
     DshRuntimeConfig config = const DshRuntimeConfig(),
@@ -616,8 +606,7 @@ class DshRuntimeSupervisor extends ChangeNotifier {
     return result;
   }
 
-  /// Starts the runtime (spawns local Node host on desktop, or validates the
-  /// configured HTTPS remote endpoint on mobile).
+  /// Starts the local desktop DSH Node host.
   Future<void> start({bool safeMode = false}) async {
     if (_disposed) {
       return;
@@ -626,16 +615,8 @@ class DshRuntimeSupervisor extends ChangeNotifier {
     _crashTimestamps.clear();
     final epoch = ++_launchEpoch;
 
-    if (_config.effectiveIsMobile) {
-      _startMobileMode();
-      return;
-    }
-
     await _startDesktopHost(epoch: epoch, restartCount: 0, safeMode: safeMode);
   }
-
-  /// Whether this supervisor is operating in mobile remote-endpoint mode.
-  bool get isMobileMode => _config.effectiveIsMobile;
 
   /// Retries startup from an error or disconnected state.
   Future<void> retry() async {
@@ -782,95 +763,6 @@ class DshRuntimeSupervisor extends ChangeNotifier {
     await manager.exportDiagnosticsBundle(
       logs: _state.logs,
       destinationPath: outputPath,
-    );
-  }
-
-  /// Connects mobile mode to an explicit, strict `https://` Xconnect-one host.
-  void connectMobileEndpoint(Uri endpointUri) {
-    if (_disposed || !_config.effectiveIsMobile) {
-      return;
-    }
-    if (endpointUri.scheme.toLowerCase() != 'https' ||
-        endpointUri.host.isEmpty ||
-        endpointUri.userInfo.isNotEmpty) {
-      _updateState(
-        _state.copyWith(
-          phase: DshRuntimePhase.error,
-          clearEndpointUri: true,
-          clearLaunchToken: true,
-          clearPid: true,
-          errorMessage:
-              'Invalid remote endpoint: mobile mode requires an https:// URL without embedded credentials.',
-        ),
-      );
-      return;
-    }
-    _updateState(
-      _state.copyWith(
-        phase: DshRuntimePhase.ready,
-        endpointUri: endpointUri,
-        clearLaunchToken: true,
-        clearErrorMessage: true,
-        clearPid: true,
-      ),
-    );
-  }
-
-  /// Disconnects mobile mode explicitly (signed-out / user-initiated disconnect).
-  void disconnectMobile() {
-    if (_disposed || !_config.effectiveIsMobile) {
-      return;
-    }
-    _updateState(
-      _state.copyWith(
-        phase: DshRuntimePhase.disconnected,
-        clearEndpointUri: true,
-        clearLaunchToken: true,
-        clearErrorMessage: true,
-        clearPid: true,
-      ),
-    );
-  }
-
-  void _startMobileMode() {
-    final remote = _config.remoteEndpointUri;
-    if (remote == null || remote.toString().trim().isEmpty) {
-      _updateState(
-        _state.copyWith(
-          phase: DshRuntimePhase.disconnected,
-          clearEndpointUri: true,
-          clearLaunchToken: true,
-          clearErrorMessage: true,
-          clearPid: true,
-        ),
-      );
-      return;
-    }
-
-    if (remote.scheme.toLowerCase() != 'https' ||
-        remote.host.isEmpty ||
-        remote.userInfo.isNotEmpty) {
-      _updateState(
-        _state.copyWith(
-          phase: DshRuntimePhase.error,
-          clearEndpointUri: true,
-          clearLaunchToken: true,
-          clearPid: true,
-          errorMessage:
-              'Invalid remote endpoint: mobile mode requires an https:// URL without embedded credentials.',
-        ),
-      );
-      return;
-    }
-
-    _updateState(
-      _state.copyWith(
-        phase: DshRuntimePhase.ready,
-        endpointUri: remote,
-        clearLaunchToken: true,
-        clearErrorMessage: true,
-        clearPid: true,
-      ),
     );
   }
 
@@ -1294,9 +1186,6 @@ class DshRuntimeSupervisor extends ChangeNotifier {
     }
     if (_resolvedSnapshotManager != null) {
       return _resolvedSnapshotManager;
-    }
-    if (_config.effectiveIsMobile) {
-      return null;
     }
     try {
       final resolvedHome =

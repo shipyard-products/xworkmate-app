@@ -66,7 +66,7 @@ apple_register_cleanup "rm -f \"$profile_path\""
 mkdir -p "$DIST_DIR"
 archive_path="$tmp_dir/$APP_NAME.xcarchive"
 export_options_path="$tmp_dir/ExportOptions.plist"
-sed "s|\${EXPORT_METHOD}|app-store|g" "$ROOT_DIR/ios/ExportOptions.plist" > "$export_options_path"
+sed "s|\${EXPORT_METHOD}|app-store|g" "$ROOT_DIR/macos/ExportOptions.plist" > "$export_options_path"
 
 flutter pub get
 endpoint_defines=()

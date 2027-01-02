@@ -2,7 +2,6 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IOS_SOURCE_PLIST="$ROOT_DIR/ios/Runner/Info.plist"
 MACOS_SOURCE_PLIST="$ROOT_DIR/macos/Runner/Info.plist"
 TARGET_PATH="${1:-}"
 
@@ -11,8 +10,8 @@ usage() {
 Usage:
   scripts/check-apple-export-compliance.sh [artifact-path]
 
-Without an artifact path, the script validates the source plist values for iOS
-and macOS. With an artifact path, it also validates the built bundle/archive:
+Without an artifact path, the script validates the source plist value for macOS.
+With an artifact path, it also validates the built bundle/archive:
 
 Supported artifact paths:
   - *.xcarchive
@@ -97,13 +96,10 @@ assert_false() {
   fi
 }
 
-source_ios_value="$(read_bool "$IOS_SOURCE_PLIST" ITSAppUsesNonExemptEncryption)"
 source_macos_value="$(read_bool "$MACOS_SOURCE_PLIST" ITSAppUsesNonExemptEncryption)"
 
-assert_false "iOS source" "$IOS_SOURCE_PLIST" "$source_ios_value"
 assert_false "macOS source" "$MACOS_SOURCE_PLIST" "$source_macos_value"
 
-report_value "iOS source" "$IOS_SOURCE_PLIST" "$source_ios_value"
 report_value "macOS source" "$MACOS_SOURCE_PLIST" "$source_macos_value"
 
 if [[ -z "$TARGET_PATH" ]]; then

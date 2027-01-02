@@ -52,7 +52,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -123,7 +122,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -170,31 +168,6 @@ void main() {
       expect(find.byKey(const Key('shell_webview')), findsOneWidget);
     });
 
-    testWidgets('shows shell_disconnected_view on mobile when unconfigured', (
-      tester,
-    ) async {
-      final supervisor = DshRuntimeSupervisor(
-        config: const DshRuntimeConfig(
-          isMobilePlatform: true,
-          remoteEndpointUri: null,
-        ),
-      );
-      addTearDown(supervisor.dispose);
-
-      await tester.pumpWidget(
-        XWorkmateShellApp(
-          supervisor: supervisor,
-          nativeBridge: NativeBridgeDispatcher(operatingSystem: 'ios'),
-          webViewBuilder: (_, _, _, _) =>
-              const SizedBox(key: Key('shell_webview')),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('shell_disconnected_view')), findsOneWidget);
-      expect(find.byKey(const Key('shell_webview')), findsNothing);
-    });
-
     test('origin and loopback launch header helpers enforce strict boundaries', () {
       final loopback = Uri.parse('http://127.0.0.1:49152');
       expect(
@@ -231,7 +204,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -292,7 +264,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -380,7 +351,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -433,7 +403,6 @@ void main() {
       final httpClient = MockClient((_) async => http.Response('ok', 200));
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -561,7 +530,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,

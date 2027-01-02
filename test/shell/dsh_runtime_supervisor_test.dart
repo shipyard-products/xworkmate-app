@@ -161,7 +161,6 @@ void main() {
     test('resolveRuntimeDirectory honors XWORKMATE_DSH_DEV_DIR only in debug mode', () {
       final debugSupervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: true,
           environment: <String, String>{
             'XWORKMATE_DSH_DEV_DIR': '/tmp/dev-dsh',
@@ -175,7 +174,6 @@ void main() {
 
       final releaseSupervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           environment: <String, String>{
             'XWORKMATE_DSH_DEV_DIR': '/tmp/dev-dsh',
@@ -201,9 +199,7 @@ void main() {
       final userMemory = File(joinPath(memoryDir.path, 'notes.md'))
         ..writeAsStringSync('# User memory');
 
-      final supervisor = DshRuntimeSupervisor(
-        config: const DshRuntimeConfig(isMobilePlatform: false),
-      );
+      final supervisor = DshRuntimeSupervisor();
       await supervisor.prepareUserHome(
         runtimeDir: runtimeDir,
         userHomeDir: homeDir,
@@ -241,7 +237,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -287,7 +282,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -325,7 +319,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -387,7 +380,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -414,51 +406,6 @@ void main() {
       expect(supervisor.state.launchToken, isNull);
     });
 
-    test('mobile mode skips local node spawn and requires https remote endpoint', () async {
-      final runner = FakeDshProcessRunner((_, _) => FakeDshProcessHandle());
-
-      // Unconfigured -> disconnected
-      final unconfigured = DshRuntimeSupervisor(
-        config: const DshRuntimeConfig(
-          isMobilePlatform: true,
-          remoteEndpointUri: null,
-        ),
-        processRunner: runner,
-      );
-      await unconfigured.start();
-      expect(unconfigured.state.phase, DshRuntimePhase.disconnected);
-      expect(runner.calls, isEmpty);
-
-      // Insecure http:// -> error (no TLS downgrade)
-      final insecure = DshRuntimeSupervisor(
-        config: DshRuntimeConfig(
-          isMobilePlatform: true,
-          remoteEndpointUri: Uri.parse('http://ai-desktop.svc.plus'),
-        ),
-        processRunner: runner,
-      );
-      await insecure.start();
-      expect(insecure.state.phase, DshRuntimePhase.error);
-      expect(runner.calls, isEmpty);
-
-      // Valid https:// -> ready
-      final valid = DshRuntimeSupervisor(
-        config: DshRuntimeConfig(
-          isMobilePlatform: true,
-          remoteEndpointUri: Uri.parse('https://ai-desktop.svc.plus'),
-        ),
-        processRunner: runner,
-      );
-      await valid.start();
-      expect(valid.state.phase, DshRuntimePhase.ready);
-      expect(
-        valid.state.endpointUri,
-        Uri.parse('https://ai-desktop.svc.plus'),
-      );
-      expect(valid.state.launchToken, isNull);
-      expect(runner.calls, isEmpty);
-    });
-
     test('captures dsh web authenticated URL from stdout and scrubs token', () async {
       late FakeDshProcessHandle handle;
       final runner = FakeDshProcessRunner((_, _) {
@@ -483,7 +430,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -522,7 +468,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -572,7 +517,6 @@ void main() {
 
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
@@ -622,7 +566,6 @@ void main() {
       final snapshotManager = ProfileSnapshotManager(userHomeDir: homeDir.path);
       final supervisor = DshRuntimeSupervisor(
         config: DshRuntimeConfig(
-          isMobilePlatform: false,
           isDebugMode: false,
           bundledRuntimeDir: runtimeDir.path,
           userHomeDir: homeDir.path,
