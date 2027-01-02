@@ -51,6 +51,8 @@
         zh: {
           workspaces: '工作空间',
           mainView: '主界面',
+          exitToMain: '返回主界面',
+          currentSpace: '当前空间',
           spaceSettings: '空间设置',
           openHall: '打开工作空间大厅',
           hallSub: '按白名单隔离插件、MCP、模型、Skills、多目录与两层上下文的独立工作空间',
@@ -118,6 +120,8 @@
         en: {
           workspaces: 'Workspaces',
           mainView: 'Main app',
+          exitToMain: 'Return to main app',
+          currentSpace: 'Current workspace',
           spaceSettings: 'Workspace Settings',
           openHall: 'Open Workspace Hall',
           hallSub: 'Isolate plugins, MCP, models and skills with allowlists. Use multiple directories and two layers of context.',
@@ -713,9 +717,13 @@
           '@keyframes dshws-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:0.45;transform:scale(1.25)}}',
           '@media(prefers-reduced-motion:reduce){.dshws-root *{transition:none !important;animation:none !important}}',
           '.dshws-switcher-backdrop{position:fixed;inset:0;z-index:1190;background:transparent}',
-          '.dshws-switcher-pop{position:fixed;z-index:1200;width:284px;max-height:72vh;overflow:auto;border-radius:12px;padding:8px;background:var(--dsw-alias-bg-layer-2,#1c202c);color:var(--dsw-alias-label-primary,#f3f4f6);border:1px solid var(--dsw-alias-border-l2,rgba(148,163,184,0.20));box-shadow:0 16px 40px rgba(0,0,0,0.42)}',
-          '.dshws-switcher-row{display:flex;align-items:center;gap:8px;min-height:32px;padding:6px 10px;border-radius:7px;cursor:pointer;font-size:13px;color:var(--dsw-alias-label-primary,#f3f4f6);position:relative;transition:background-color 120ms ease}',
+          '.dshws-switcher-pop{position:fixed;z-index:1200;width:284px;max-height:72vh;overflow:auto;border-radius:12px;padding:6px;background:var(--dsw-alias-bg-layer-2,#1c202c);color:var(--dsw-alias-label-primary,#f3f4f6);border:1px solid var(--dsw-alias-border-l2,rgba(148,163,184,0.20));box-shadow:0 16px 40px rgba(0,0,0,0.42)}',
+          '.dshws-switcher-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 10px 6px;font-size:11.5px;color:var(--dsw-alias-label-secondary,#9ca3af);border-bottom:1px solid var(--dsw-alias-border-l2,rgba(148,163,184,0.16));margin-bottom:4px}',
+          '.dshws-switcher-head strong{font-weight:600;color:var(--dsw-alias-label-primary,#f3f4f6);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}',
+          '.dshws-switcher-sep{height:1px;margin:5px 4px;background:var(--dsw-alias-border-l2,rgba(148,163,184,0.18))}',
+          '.dshws-switcher-row{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-height:34px;padding:6px 10px;border:0;border-radius:7px;background:transparent;cursor:pointer;font:inherit;font-size:13px;text-align:left;color:var(--dsw-alias-label-primary,#f3f4f6);position:relative;transition:background-color 120ms ease}',
           '.dshws-switcher-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(148,163,184,0.12))}',
+          '.dshws-switcher-row:focus-visible{outline:2px solid #3b82f6;outline-offset:-1px}',
           '.dshws-switcher-row[data-active="true"]{background:var(--dsw-alias-interactive-bg-hover,rgba(59,130,246,0.16));font-weight:600}',
 
           '.dshws-views-layer{position:fixed;inset:0;z-index:80;pointer-events:none}',
@@ -876,6 +884,31 @@
         return Boolean(window.dshWorkspaceTabs && typeof window.dshWorkspaceTabs.switchTo === 'function')
       }
 
+      function isSpaceProxyLocation() {
+        try {
+          var pathname = (window.location && window.location.pathname) || ''
+          return /\/dsh-isolated-workspaces\/space-proxy\/[^/]+/.test(pathname)
+        } catch (_e) {
+          return false
+        }
+      }
+
+      function navigateBackToMainHost() {
+        try {
+          if (window.top && window.top !== window && window.top.location && typeof window.top.location.assign === 'function') {
+            window.top.location.assign('/')
+            return true
+          }
+        } catch (_e) {}
+        try {
+          if (window.location && typeof window.location.assign === 'function') {
+            window.location.assign('/')
+            return true
+          }
+        } catch (_e) {}
+        return false
+      }
+
       var hydratedRunningTabs = false
 
       function triggerSpaceSelfReload() {
@@ -936,11 +969,14 @@
           return tabId === 'main' ? shellAction(shell => shell.main('start')) : openSpaceTab(tabId)
         }
         if (store.state.mode === 'space') {
-          // 空间视图内点击切换：通知外层主窗口执行标签页切换
+          // 空间视图内点击切换：通知外层主窗口执行标签页切换；同窗 space-proxy 模式下直接退回主端 /
           store.set({ switcherOpen: false, contextMenu: null })
           try {
             if (window.dshWorkspaceTabs && typeof window.dshWorkspaceTabs.switchTo === 'function') {
               window.dshWorkspaceTabs.switchTo(tabId)
+              return
+            }
+            if (tabId === 'main' && isSpaceProxyLocation() && navigateBackToMainHost()) {
               return
             }
             store.toast(roleText('请从打开此空间的窗口切换。','Switch from the window that opened this workspace.'),'info')
@@ -978,9 +1014,13 @@
             store.set({switcherOpen:false,contextMenu:null})
             return shellAction(shell => shell.showHall(sidebarWidth ? {sidebarWidth} : {}))
           }
+          store.set({ switcherOpen: false, contextMenu: null })
           try {
             if (window.dshWorkspaceTabs && typeof window.dshWorkspaceTabs.openHall === 'function') {
               window.dshWorkspaceTabs.openHall(subView || 'home')
+              return
+            }
+            if (isSpaceProxyLocation() && navigateBackToMainHost()) {
               return
             }
             store.toast(roleText('请从主界面打开大厅。','Open the hall from the main app.'),'info')
@@ -1282,15 +1322,29 @@
           const close=()=>store.set({switcherOpen:false,contextMenu:null})
           const current=st.mode==='space'?st.spaceInfo?.spaceId:st.activeTabId!=='main'?st.activeTabId:null
           const guest=st.mode==='space'
-          const popStyle={left:Math.max(4,Math.min(rect.left,window.innerWidth-292)),top:Math.max(4,Math.min(rect.top,window.innerHeight-340)),maxWidth:'calc(100vw - 8px)',boxSizing:'border-box',maxHeight:'min(330px,95vh)',overflowY:'auto'}
+          const spaceLabel=(st.spaceInfo && (st.spaceInfo.spaceName || st.spaceInfo.name || st.spaceInfo.spaceId)) || ''
+          const canExitToMain=guest && (Boolean(window.dshHallShell) || hasNativeTabsBridge() || isSpaceProxyLocation())
+          const popStyle={left:Math.max(4,Math.min(rect.left,window.innerWidth-292)),top:Math.max(4,Math.min(rect.top,window.innerHeight-340)),maxWidth:'calc(100vw - 8px)',boxSizing:'border-box',maxHeight:'min(360px,95vh)',overflowY:'auto'}
           els.push(h('div',{key:'shadow',className:'dshws-switcher-backdrop',onClick:close}),
-            h('div',{key:'switcher',className:'dshws-switcher-pop',style:popStyle,role:'dialog','aria-label':t('workspaces'),
+            h('div',{key:'switcher',className:'dshws-switcher-pop',style:popStyle,role:'menu','aria-label':t('workspaces'),
               onKeyDown:e=>{if(e.key==='Escape'){e.preventDefault();close()}}},
-              roleButton(t('openHall'),()=>openHallView('home')),
-              h(LaunchBar,{side:true,popup:true}),
-              current && h('div',{className:'dshws-next-actions'},
-                roleButton(t('restart'),()=>{close();return guest?triggerSpaceSelfReload():reloadSpaceById(current)}),
-                !guest && roleButton(t('closeTab'),()=>{close();return requestCloseTab(current,false)}))))
+              guest && spaceLabel && h('div',{className:'dshws-switcher-head'},
+                h('span',null,t('currentSpace')),
+                h('strong',{title:spaceLabel},spaceLabel)),
+              canExitToMain && h('button',{type:'button',role:'menuitem',className:'dshws-switcher-row',onClick:()=>{close();return activateTab('main')}},
+                h('span',{'aria-hidden':'true'},'←'),
+                h('span',null,t('exitToMain'))),
+              h('button',{type:'button',role:'menuitem',className:'dshws-switcher-row',onClick:()=>openHallView('home')},
+                h('span',{'aria-hidden':'true'},'⊞'),
+                h('span',null,t('openHall'))),
+              h(LaunchBar,{side:true,popup:true,hideMain:canExitToMain}),
+              current && h('div',{className:'dshws-switcher-sep',role:'separator'}),
+              current && h('button',{type:'button',role:'menuitem',className:'dshws-switcher-row',onClick:()=>{close();return guest?triggerSpaceSelfReload():reloadSpaceById(current)}},
+                h('span',{'aria-hidden':'true'},'↻'),
+                h('span',null,t('restart'))),
+              current && !guest && h('button',{type:'button',role:'menuitem',className:'dshws-switcher-row',onClick:()=>{close();return requestCloseTab(current,false)}},
+                h('span',{'aria-hidden':'true'},'×'),
+                h('span',null,t('closeTab')))))
         }
 
         // 右键菜单（重启空间 / 停止 host / 安全模式 / 打开详情）
@@ -9875,7 +9929,7 @@ function MigrationPanel(props) {
           return {ok:false,error}
         }
       }
-      function LaunchBar({side=false,popup=false}) {
+      function LaunchBar({side=false,popup=false,hideMain=false}) {
         const st=useWsStore(), tr=roleText, shell=window.dshHallShell
         const [main,setMain]=React.useState(null), [rows,setRows]=React.useState(null)
         const [busy,setBusy]=React.useState(''), [failure,fail]=React.useState('')
@@ -9909,14 +9963,15 @@ function MigrationPanel(props) {
         const state=shell?main?.state:st.mode==='main'&&!window.__DSH_INDEPENDENT_HALL__?'running':'unknown'
         const status=state==='running'?t('running'):state==='stopped'?tr('已停止','Stopped'):state==='starting'?tr('启动中…','Starting…'):state==='stopping'?tr('退出中…','Stopping…'):tr('状态未知','Unknown')
         const spaces=(rows || st.spaces).filter(s=>!s.archived)
-        const canMain=!!shell || !window.__DSH_INDEPENDENT_HALL__ && (st.mode!=='space'||hasNativeTabsBridge())
+        const canMain=!hideMain && (!!shell || !window.__DSH_INDEPENDENT_HALL__ && (st.mode!=='space'||hasNativeTabsBridge()||isSpaceProxyLocation()))
         const active=owner || (popup && st.activeTabId!=='main'?st.activeTabId:null)
+        const hasLaunchItems=canMain || spaces.length>0
         function chooseMain(){
           if (!shell || shell.kind==='main')return activateTab('main')
           return command('start')
         }
         return h(React.Fragment,null,
-          h('nav',{className:'dshws-launch'+(side?' dshws-launch-side':''),'aria-label':tr('切换工作空间','Switch workspace')},
+          hasLaunchItems && h('nav',{className:'dshws-launch'+(side?' dshws-launch-side':''),'aria-label':tr('切换工作空间','Switch workspace')},
             canMain && h('button',{type:'button','data-main':'true',disabled:!!busy,onClick:chooseMain},
               h('span',null,t('mainView')),h('small',null,busy?tr('处理中…','Working…'):status)),
             spaces.map(sp=>{
